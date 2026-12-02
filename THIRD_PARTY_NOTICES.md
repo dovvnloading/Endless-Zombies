@@ -15,6 +15,8 @@ The vendored library is served from this repository; the game does not import it
 
 ## Original game assets and code
 
+The bundled instrumental **Bunker Combat** was generated for Dead Signal in Suno Studio using v6. The horde mix uses one recording. The eight bunker and creature effects under `assets/audio/` were generated for this game with ElevenLabs Sound Effects v3.
+
 The environment geometry, voxel character and weapon geometry, procedural textures, particle effects, shaders, interface, gameplay logic, and synthesized audio were created for this project. No Call of Duty game assets, maps, recordings, logos, or proprietary source code are included. Historical weapon designations are used as identifiers for original procedural game models.
 
 The repository's existing [GNU Affero General Public License, version 3](LICENSE) is retained for the original project code. Source is available at <https://github.com/dovvnloading/Endless-Zombies>. The game is provided without warranty under the applicable license terms.

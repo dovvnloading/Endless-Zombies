@@ -5,6 +5,7 @@ import { getWeaponProfile, sampleReloadPose, sampleShotPose, ShotMotion } from '
 const CUBE = new THREE.BoxGeometry(1, 1, 1);
 const TEMP = new THREE.Object3D();
 const MAT = new THREE.Matrix4();
+const HIDDEN_DETAIL = new THREE.Matrix4().makeScale(0, 0, 0);
 const FORWARD = new THREE.Vector3(0, 0, 1);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const damp = (a, b, s, dt) => THREE.MathUtils.lerp(a, b, 1 - Math.exp(-s * dt));
@@ -14,7 +15,9 @@ function seeded(seed) {
 }
 function cell(cells, bone, x, y, z, sx, sy, sz, color, rotation = 0) {
   TEMP.position.set(x, y, z); TEMP.rotation.set(0, 0, rotation); TEMP.scale.set(sx, sy, sz); TEMP.updateMatrix();
-  cells.push({ bone, matrix: TEMP.matrix.clone(), color: color instanceof THREE.Color ? color : new THREE.Color(color) });
+  const voxel = { bone, matrix: TEMP.matrix.clone(), color: color instanceof THREE.Color ? color : new THREE.Color(color) };
+  cells.push(voxel);
+  return voxel;
 }
 function voxels(cells, bone, center, size, step, palette, rand, options = {}) {
   const n = size.map(s => Math.max(1, Math.round(s / step))), s = size.map((v, i) => v / n[i]);
@@ -25,7 +28,11 @@ function voxels(cells, bone, center, size, step, palette, rand, options = {}) {
     const z = center[2] + (iz + .5) * s[2] - size[2] / 2;
     if (options.trim && !options.trim(x, y, z)) continue;
     const value = options.color?.(x, y, z) ?? palette[Math.floor(rand() * palette.length)];
-    cell(cells, bone, x, y, z, s[0] * .985, s[1] * .985, s[2] * .985, new THREE.Color(value).multiplyScalar(.81 + rand() * .31));
+    const shade = .81 + rand() * .31;
+    const voxel = cell(cells, bone, x, y, z, s[0] * .985, s[1] * .985, s[2] * .985, new THREE.Color(value).multiplyScalar(shade));
+    // Torn fabric and exposed skin revert to their underlying palette.
+    if (options.color && (value >> 16) > 1.5 * ((value >> 8) & 255))
+      voxel.clean = new THREE.Color(palette[(ix + iy + iz) % palette.length]).multiplyScalar(shade);
   }
 }
 function createZombie(id, type, materials) {
@@ -45,7 +52,17 @@ function createZombie(id, type, materials) {
   cell(cells, torso, .19, .13, .147, .04, .39, .03, 0x222b25, .10);
   cell(cells, torso, 0, -.14, .145, .45, .05, .032, 0x26241e);
   cell(cells, torso, -.025, -.14, .17, .065, .045, .025, 0x7c7461);
-  for (let i = 0; i < 4; i++) cell(cells, torso, .038, .04 + i * .053, .15, .19 - i * .014, .022, .026, i % 2 ? 0xa79b7b : 0xb0a388, -.12);
+  for (let i = 0; i < 4; i++)
+    cell(cells, torso, .038, .04 + i * .053, .15, .19 - i * .014, .022, .026, i % 2 ? 0xa79b7b : 0xb0a388, -.12).wound = true;
+  // Give each contact a different injury silhouette at flashlight range.
+  const injured = type === 'runner' ? head : torso;
+  for (let i = 0; i < 4; i++) {
+    const x = type === 'runner' ? .09 - i * .021 : .10 - i * .034;
+    const y = type === 'runner' ? -.018 : -.064;
+    const length = .055 + rand() * (type === 'runner' ? .055 : .14);
+    cell(cells, injured, x, y - length / 2, brute ? .215 : .156, .022, length, .031,
+      i === 1 ? 0xa45b46 : 0x681e20, .15 - i * .09).wound = true;
+  }
   cell(cells, torso, -.155, .23, .165, .07, .06, .023, 0x76765e);
   cell(cells, torso, -.155, .235, .18, .045, .01, .005, 0xbdb89b);
   voxels(cells, head, [0, .10, .015], [.295, .34, .265], .073, skin, rand, { color(x, y, z) {
@@ -145,7 +162,18 @@ export class ActorSystem {
     this.debrisMesh = new THREE.InstancedMesh(CUBE, this.debrisMaterial, this.maxParticles); this.sparkMesh = new THREE.InstancedMesh(CUBE, this.sparkMaterial, this.maxSparks);
     for (const mesh of [this.debrisMesh, this.sparkMesh]) { mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.frustumCulled = false; mesh.count = 0; scene.add(mesh); }
     this.smokeMesh = makeSmoke(this.maxSmoke); scene.add(this.smokeMesh);
-    this.puddleGeometry = new THREE.CircleGeometry(1, 13);
+    const stains = [], stainRand = seeded('contact-spatter');
+    for (let i = 0; i < 8; i++) {
+      const shape = new THREE.Shape(), x = i ? (stainRand() - .5) * 2.8 : 0;
+      const y = i ? (stainRand() - .5) * 2.3 : 0, radius = i ? .05 + stainRand() * .12 : .84;
+      for (let j = 0; j < 22; j++) {
+        const a = j * 2 * Math.PI / 22, r = radius * (.55 + stainRand() * .59);
+        const px = x + r * Math.cos(a), py = y + r * Math.sin(a);
+        if (j) shape.lineTo(px, py); else shape.moveTo(px, py);
+      }
+      shape.closePath(); stains.push(shape);
+    }
+    this.puddleGeometry = new THREE.ShapeGeometry(stains);
     this.puddleMaterial = new THREE.MeshStandardMaterial({ color: 0x3a0708, roughness: .26, metalness: .10, transparent: true, opacity: .91, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
     this.puddleMesh = new THREE.InstancedMesh(this.puddleGeometry, this.puddleMaterial, 42); this.puddleMesh.frustumCulled = false; this.puddleMesh.count = 0; this.puddleMesh.visible = gore; scene.add(this.puddleMesh);
     this.tracerMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 2.7, .7), transparent: true, opacity: .65, toneMapped: false, depthWrite: false });
@@ -184,7 +212,11 @@ export class ActorSystem {
       if (direction) v.addScaledVector(new THREE.Vector3(direction.x || 0, direction.y || 0, direction.z || 0), 1.5);
       this._particle(pos, v, [0x5e0f10, 0x8b2020, 0x381014, 0x70231c][i % 4], .025 + Math.random() * (heavy ? .07 : .035), .6 + Math.random() * 1.2, { blood: true, gravity: 9 });
     }
-    if (heavy) { if (this.puddles.length >= 42) this.puddles.shift(); this.puddles.push({ x: pos.x, z: pos.z, size: .22 + Math.random() * .28, angle: Math.random() * 6.28, age: 0 }); }
+    if (heavy || direction) {
+      if (this.puddles.length >= 42) this.puddles.shift();
+      this.puddles.push({ x: pos.x, z: pos.z, size: heavy ? .32 + Math.random() * .31 : .08 + Math.random() * .09,
+        angle: Math.random() * 6.28, age: heavy ? 0 : 2 });
+    }
   }
   _sparks(pos, count = 10, speed = 3) {
     for (let i = 0; i < count; i++) this._particle(pos, new THREE.Vector3((Math.random() - .5) * speed, Math.random() * speed * .8, (Math.random() - .5) * speed), new THREE.Color(4 + Math.random() * 3, 1 + Math.random() * 1.8, .14), .014 + Math.random() * .015, .16 + Math.random() * .4, { spark: true, gravity: 5, stretch: 3 });
@@ -290,13 +322,19 @@ export class ActorSystem {
     }
     if (enemy?.hitFlash > 0 && actor.hitTime <= 0) actor.hitTime = .08;
     actor.hitTime = Math.max(0, actor.hitTime - dt);
-    if ((actor.hitTime > 0) !== actor.flashed) {
+    if ((actor.hitTime > 0) !== actor.flashed || actor.gore !== this.gore) {
+      actor.gore = this.gore;
       actor.flashed = actor.hitTime > 0;
-      for (let i = 0; i < cells.length; i++) mesh.setColorAt(i, actor.flashed ? cells[i].color.clone().lerp(new THREE.Color(.7, .25, .12), .42) : cells[i].color);
+      const flash = new THREE.Color(.7, .25, .12);
+      for (let i = 0; i < cells.length; i++) {
+        const color = (!this.gore && cells[i].clean) || cells[i].color;
+        mesh.setColorAt(i, actor.flashed ? color.clone().lerp(flash, .42) : color);
+      }
       mesh.instanceColor.needsUpdate = true;
     }
     rig.updateMatrixWorld(true);
-    for (let i = 0; i < cells.length; i++) mesh.setMatrixAt(i, MAT.multiplyMatrices(cells[i].bone.matrixWorld, cells[i].matrix));
+    for (let i = 0; i < cells.length; i++)
+      mesh.setMatrixAt(i, !this.gore && cells[i].wound ? HIDDEN_DETAIL : MAT.multiplyMatrices(cells[i].bone.matrixWorld, cells[i].matrix));
     mesh.instanceMatrix.needsUpdate = true;
     for (let i = 0; i < 2; i++) { TEMP.position.set(i ? .073 : -.073, .151, .179); TEMP.rotation.set(0, 0, 0); TEMP.scale.set(.032, .025, .015); TEMP.updateMatrix(); actor.eyes.setMatrixAt(i, MAT.multiplyMatrices(bones.head.matrixWorld, TEMP.matrix)); }
     actor.eyes.instanceMatrix.needsUpdate = true;

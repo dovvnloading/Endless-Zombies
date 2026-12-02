@@ -1,8 +1,9 @@
 /**
  * Endless Zombies — procedural audio, created December 2026.
- * Original synthesis; no recordings, external assets, or network requests.
+ * Weapon and movement synthesis, mixed with local encounter recordings.
  * Distributed under the repository's AGPL-3.0 license.
  */
+import { EncounterAudio } from './encounter-audio.js';
 
 const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
 const randomBetween = (a, b) => a + Math.random() * (b - a);
@@ -107,6 +108,7 @@ export class AudioEngine {
     this.compressor.connect(c.destination);
     this.buffers = this._noiseBuffers();
     this._buildAmbience();
+    if (typeof Audio !== 'undefined' && c.createMediaElementSource) this.encounter = new EncounterAudio(c, this.gameGate);
   }
 
   _noiseBuffers() {
@@ -244,6 +246,7 @@ export class AudioEngine {
 
   setPaused(paused) {
     this.paused = Boolean(paused);
+    if (this.paused) this.encounter?.pause(); else this.encounter?.resume();
     if (this.paused) this.resetWeaponHandling();
     if (!this.context || !this.gameGate) return;
     const now = this.context.currentTime;
@@ -495,6 +498,7 @@ export class AudioEngine {
 
   event(event = {}) {
     event = event || {};
+    this.encounter?.event(event);
     const type = typeof event === 'string' ? event : event.type;
     // Keep the cursor correct even before audio unlocks or while it is paused.
     if (type === 'reload') {
@@ -589,6 +593,7 @@ export class AudioEngine {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.encounter?.stop();
     this.resetWeaponHandling();
     for (const voice of [...this.voices]) voice.finish();
     for (const node of this.ambientNodes) {
