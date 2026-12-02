@@ -5,6 +5,7 @@ import { ActorSystem } from '../src/actors.js';
 import { Simulation } from '../src/simulation.js';
 import { BunkerWorld, createBunkerLayout } from '../src/world.js';
 import { buildNorthWing } from '../src/north-wing.js';
+import { buildServiceBays } from '../src/service-bays.js';
 import { buildReceivingHall } from '../src/receiving-hall.js';
 
 function create(world = {}, random = () => 0.5) {
@@ -30,8 +31,9 @@ function productionMap() {
   world._box = world._pipe = world._sign = world._stationMarker = () => {};
   world._mesh = () => new THREE.Object3D();
   for (const build of ['_architecture', '_furnace', '_industrial', '_props', '_stations']) world[build]();
-  buildNorthWing(world);
   world.receiving = {};
+  buildNorthWing(world);
+  buildServiceBays(world);
   buildReceivingHall(world);
   return world.collision;
 }
@@ -70,6 +72,20 @@ test('receiving hall keeps freight and flank lanes open and intercepts shots at 
   assert.ok(across(7.65,2.17,5.8,-1.3),'dispatch glazing stops a projectile');
   assert.equal(across(1.0,2.2,5.8,-7),null,'the rail approach has an open firing lane');
   assert.ok(sim.sweepEnvironment({x:0,y:4.7,z:2.35},{x:0,y:2,z:0},.06),'bridge lower chord catches a rising grenade');
+});
+
+test('service bench, issue counters and raised gantry preserve the outer circulation', () => {
+  const { sim } = create(productionMap());
+  for (const [x,z,endX,endZ] of [[-10.5,-23,-10.5,-37],[-10.5,-37,-3.6,-37],[4.6,-26,4.6,-38]]) {
+    assert.ok(sim._pathOpen({x,z},{x:endX,z:endZ},.47), 'clear two-way route at '+x+','+z);
+  }
+  assert.equal(sim._walkable(-7.02,-30.16,.32),false,'solid reel bench');
+  assert.equal(sim._walkable(7.12,-30.6,.32),true,'walk beneath the overhead staging');
+  const overhead=sim.sweepEnvironment({x:7.12,y:1.72,z:-30.6},{x:0,y:2,z:0},.015);
+  assert.ok(overhead && Math.abs(1.72 + 2 * overhead.t - 2.864) < .002,'underside of the deck');
+  for(const station of sim.world.stations) {
+    assert.ok(sim._walkable(station.x,station.z,.28),'clear interaction mark '+station.id);
+  }
 });
 
 test('normal and brute flow fields distinguish a narrow doorway and choose legal detours', () => {
@@ -256,7 +272,7 @@ test('bunker projectiles follow the visible silhouettes of overhead, floor and w
   close(fire(2.4,1,0,0,-1,0).end.y,.165);
   close(fire(0,1,-1,0,-1,0).end.y,.0625);
   close(fire(1,1,-2,0,-1,0).end.y,.035);
-  close(fire(0,1.7,-18,0,0,-1).end.z,-30.537);
+  close(fire(0,1.7,-18,0,0,-1).end.z,-30.5005);
   close(fire(-16.1,1.7,-20.2,0,0,1).end.z,-19.22);
   assert.equal(sim._walkable(-16.1,-19,.3),false);
   close(fire(14,3.4,-8.25,1,0,0).end.x,17.415);
@@ -272,8 +288,8 @@ test('bunker projectiles follow the visible silhouettes of overhead, floor and w
   close(fire(7,.85,19.5,-1,0,0).end.x,3.725);
   assert.ok(fire(-12,1.7,3.36,-4.1,1.35,0).end.x > -16.1);
   assert.ok(fire(-12,3.05,2.8,-1,0,0).end.x < -16.5);
-  close(fire(15,2.3,-5,1,0,0).end.x,16.61);
-  close(fire(-15,2.1,15,-1,0,0).end.x,-17.26);
+  close(fire(15,2.3,-5,1,0,0).end.x,16.461);
+  close(fire(-15,2.1,15,-1,0,0).end.x,-17.111);
   assert.equal(sim._walkable(16.9,-5,.3),false);
 });
 

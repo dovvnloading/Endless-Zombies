@@ -1,5 +1,6 @@
 import * as THREE from '../vendor/three.module.js';
 import { buildNorthWing, lightNorthWing, northBrickPieces, northWallSpans, WING } from './north-wing.js';
+import { buildServiceBays } from './service-bays.js';
 import { buildAftermath } from './bunker-aftermath.js';
 import { buildReceivingHall, lightReceivingHall, receivingMaterials } from './receiving-hall.js';
 
@@ -101,7 +102,7 @@ export function createBunkerLayout() {
     { id: 'smg', type: 'smg', x: -16, z: 15, cost: 1200, label: 'MP-40 / SUBMACHINE GUN' },
     { id: 'shotgun', type: 'shotgun', x: 15, z: -5, cost: 1800, label: 'M1897 / TRENCH GUN' },
     { id: 'ammo', type: 'ammo', x: 14, z: 17, cost: 300, label: 'AMMUNITION' },
-    { id: 'upgrade', type: 'upgrade', x: -15, z: 2.8, cost: 2500, label: 'OVERCLOCK WEAPON' },
+    { id: 'upgrade', type: 'upgrade', x: -14.81, z: 2.8, cost: 2500, label: 'OVERCLOCK WEAPON' },
     { id: 'health', type: 'health', x: 0, z: 19.3, cost: 200, label: 'FIELD MEDIC' },
     { id: REPAIR_WINDOW.id, type: 'repair', x: -16, z: REPAIR_WINDOW.z, cost: 0,
       integrity: 3, maxIntegrity: REPAIR_WINDOW.maxIntegrity, label: 'REPAIR BARRICADE' },
@@ -137,6 +138,7 @@ export class BunkerWorld {
     this._props();
     this._stations();
     buildReceivingHall(this);
+    buildServiceBays(this);
     this._debris();
     const decalReceivers = [];
     this._flushBatches(decalReceivers);
@@ -408,7 +410,7 @@ export class BunkerWorld {
     // Headless map fixtures may supply placeholder stations.
     if (!station) return;
     this.barricadePlanks ||= new Map();
-    const mesh = new THREE.InstancedMesh(BOX, this.mat.wood, station.maxIntegrity);
+    const mesh = new THREE.InstancedMesh(BOX, this.receiving?.timber || this.mat.wood, station.maxIntegrity);
     mesh.userData.dynamicShadow = true;
     mesh.name = 'Repairable west window planks'; mesh.castShadow = true; mesh.receiveShadow = true;
     mesh.frustumCulled = false;
@@ -513,7 +515,8 @@ export class BunkerWorld {
 
   _crate(x, z, sx = 1.5, sy = 1.35, sz = 1.4, y = 0) {
     const m = this.mat;
-    this._box(x, y + sy / 2, z, sx, sy, sz, m.wood, 0.85);
+    const timber=this.receiving?.timber || m.wood;
+    this._box(x, y + sy / 2, z, sx, sy, sz, timber, 0.85);
     for (const dx of [-sx / 2 + 0.1, sx / 2 - 0.1]) {
       this._box(x + dx, y + sy / 2, z + sz / 2 + 0.025, 0.14, sy + 0.05, 0.09, m.wood, 1.25);
       this._box(x + dx, y + sy / 2, z - sz / 2 - 0.025, 0.14, sy + 0.05, 0.09, m.wood, 1.25);
@@ -653,30 +656,15 @@ export class BunkerWorld {
     this._box(-14, 0.25, -17.5, 3.4, 0.5, 2.1, m.concrete, 0.68);
     this._box(-14, 1.2, -17.5, 2.8, 1.5, 1.7, m.darkSteel);
     this._solid(-14, -17.5, 3.4, 2.1, 2.2);
-    for (const x of [-14.72, -13.28]) {
-      const rotor = this._mesh(new THREE.CylinderGeometry(0.55, 0.55, 1.35, 12), m.steel, x, 1.58, -17.5);
-      rotor.rotation.x = Math.PI / 2;
-      for (let i = 0; i < 9; i++) this._box(x, 2.12, -18.06 + i * 0.14, 0.86, 0.08, 0.065, m.rust);
-    }
-    this._box(-14, 1.6, -16.58, 0.55, 0.9, 0.18, m.rust);
-    this._stationIndicator(stations[0].id ?? 'power', -14, 1.83, -16.46, 0.32, 0.2, 0.04);
-    this._box(-14, 1.44, -16.35, 0.10, 0.30, 0.10, m.red);
+    this._stationIndicator(stations[0].id ?? 'power', -14, 1.85, -16.415, .15, .10, .035);
     this._stationMarker(stations[0], -14, 3.0, -17.1);
     this._solid(-17.57, 15, 0.62, 2.1, 1.5, 0.85, true);
     this._coverBox(-17.57, 1.6, 15, 0.38, 1.3, 1.95, m.darkSteel);
     this._coverBox(-17.35, 1.6, 15, 0.18, 1.5, 2.1, m.darkSteel);
-    this._coverBox(-17.20, 1.7, 15, 0.13, 0.18, 1.3, m.steel);
-    this._coverBox(-17.18, 1.74, 14.05, 0.09, 0.1, 0.65, m.steel);
-    this._coverBox(-17.17, 1.39, 15.1, 0.12, 0.5, 0.16, m.darkSteel);
-    this._coverBox(-17.16, 1.48, 15.49, 0.1, 0.34, 0.14, m.wood);
-    this._coverBox(-17.18, 1.63, 15.77, 0.11, 0.24, 0.35, m.wood);
     this._stationMarker(stations[1], -17.18, 2.8, 15, Math.PI / 2);
     this._coverBox(17.23, 1.7, -5, 1, 1.6, 2.6, m.darkSteel);
     this._solid(17.16, -5, 1.25, 2.7, 1.7, 0.85, true);
     this._coverBox(16.7, 1.7, -5, 0.18, 1.7, 2.7, m.darkSteel);
-    this._coverBox(16.55, 1.8, -5.25, 0.11, 0.13, 1.9, m.steel);
-    this._coverBox(16.53, 1.68, -5.75, 0.14, 0.12, 0.8, m.wood);
-    this._coverBox(16.53, 1.62, -4.1, 0.17, 0.31, 0.54, m.wood);
     this._stationMarker(stations[2], 16.5, 3.0, -5, -Math.PI / 2);
     this._crate(14.3, 18.35, 2.3, 0.65, 1.15);
     for (const x of [13.6, 14.3, 15]) {
@@ -689,7 +677,7 @@ export class BunkerWorld {
     this._box(-16.1, 0.35, 2.8, 1.7, 0.7, 2, m.steel);
     this._box(-16.1, 1.4, 2.8, 1.25, 1.8, 1.5, m.darkSteel);
     this._solid(-16.1, 2.8, 1.7, 2, 2.6);
-    this._stationIndicator(stations[4].id ?? 'upgrade', -15.43, 1.5, 2.8, 0.08, 0.85, 0.85);
+    this._stationIndicator(stations[4].id ?? 'upgrade', -15.422, 1.57, 2.8, .071, .18, .56);
     for (const z of [2.24, 3.36]) {
       this._cylinderSurface(-16.1, z, 0.12, 2, 3.5);
       this._pipe([-16.1, 2.0, z], [-16.1, 3.5, z], 0.12, m.steel);
@@ -698,7 +686,7 @@ export class BunkerWorld {
         this._mesh(new THREE.TorusGeometry(0.25, 0.045, 4, 12), m.rust, -16.1, y, z).rotation.x = Math.PI / 2;
       }
     }
-    this._stationMarker(stations[4], -15.14, 3.2, 2.8, Math.PI / 2);
+    this._stationMarker(stations[4], -16.74, 4.24, 2.8, Math.PI / 2);
     this._box(0, 1.2, 20.64, 1.5, 2.0, 0.5, m.bone, 0.77);
     this._solid(0, 20.64, 1.6, 0.6, 2.3);
     this._box(0, 1.35, 20.36, 0.62, 0.16, 0.04, m.red);
@@ -813,6 +801,10 @@ export class BunkerWorld {
     this.moon.shadow.bias = -0.0005;
     this.moon.shadow.normalBias = 0.06;
     scene.add(this.moon, this.moon.target);
+    const inspectionLamp = new THREE.SpotLight(0xffca97, 36, 7.4, 1.03, .76, 2);
+    inspectionLamp.position.set(-16.68,3.94,8.70);
+    inspectionLamp.target.position.set(-17.44,1.95,6.84);
+    scene.add(inspectionLamp,inspectionLamp.target);
     lightNorthWing(this);
     lightReceivingHall(this);
     this.fireLight = new THREE.PointLight(0xff7e30, 22, 6.4, 2);
@@ -820,15 +812,15 @@ export class BunkerWorld {
     scene.add(this.fireLight);
     this.lights.push(this.fireLight);
     const practicals = [
-      [-16.1, 3.7, -16.2, 0xffaa59, 12, [-14, 1.6, -16.7]],
-      [15.3, 4.7, -5.1, 0xffa466, 16, [16.6, 2, -5]],
-      [-16, 4.6, 12.5, 0x6ac8b1, 15, [-17.2, 1.9, 15]],
-      [12, 4.3, 16.6, 0xffb879, 13, [14.3, 1, 18.35]],
-      [-16.4, 4.4, 3.9, 0x4ee6a8, 8, [-15, 1.5, 2.8]],
+      [-12.6, 4.85, -14.35, 0xffcb91, 85, [-14.35, 1.65, -17.2]],
+      [14.35, 3.8, -6.35, 0xffcf94, 49, [16.6, 2, -5]],
+      [-14.8, 3.85, 13.4, 0xb8d6c3, 55, [-17.2, 1.9, 15]],
+      [12.6, 4.55, 15.8, 0xffcd98, 68, [14.3, 1, 18.35]],
+      [-13.7, 4.25, 4.95, 0xaedbc9, 59, [-16.1, 1.55, 2.85]],
     ];
     this.practicals = [];
     practicals.forEach(([x, y, z, c, intensity, target], i) => {
-      const light = new THREE.SpotLight(c, intensity, 5.8, .62, .75, 2);
+      const light = new THREE.SpotLight(c, intensity, 9.2, .94, .68, 2);
       light.position.set(x, y - .08, z);
       light.target.position.set(...target);
       scene.add(light, light.target);
@@ -966,7 +958,7 @@ export class BunkerWorld {
     const flicker = reducedMotion ? 1 : 0.94 + Math.sin(time * 13.4) * 0.045 + Math.sin(time * 7.9) * 0.035;
     this.fireLight.intensity = 22 * flicker;
     for (const p of this.practicals) {
-      const powered = p.powered ? (power ? 1 : 0.20) : (power ? 1 : .67);
+      const powered = p.powered ? (power ? 1 : 0.38) : (power ? 1 : .67);
       const pulse = reducedMotion ? 1 : 0.96 + Math.sin(time * 3.5 + p.phase) * 0.035;
       p.light.intensity = p.intensity * powered * pulse;
       if (p.glow) p.glow.material.opacity = 0.45 * Math.min(powered, 1.3);

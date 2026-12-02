@@ -378,7 +378,7 @@ export class ActorSystem {
   }
 }
 
-function buildWeapon(id, materials) {
+function buildWeapon(id, materials, mounted = false) {
   const rand = seeded(`weapon:${id}`), group = new THREE.Group(), anchor = new THREE.Object3D();
   const steel = [0x343d40, 0x414b4d, 0x2a3437, 0x525b5a], wood = [0x50372a, 0x604331, 0x473025, 0x75503a], glove = [0x3c4239, 0x4b4d3f, 0x565543];
   const parts = Object.fromEntries(['body', 'hands', 'support', 'slide', 'magazine', 'pump', 'bolt', 'shell'].map(name => [name, []]));
@@ -490,6 +490,17 @@ function buildWeapon(id, materials) {
       add(0, -.046, -.17, .083, .018, .111, 0x687163);
     });
   }
+  if (mounted) {
+    const cells = [...parts.body, ...parts.magazine, ...parts.bolt, ...parts.pump];
+    const display = new THREE.InstancedMesh(CUBE, materials.voxel, cells.length);
+    for (const [i, cell] of cells.entries()) {
+      display.setMatrixAt(i, cell.matrix);
+      display.setColorAt(i, cell.color);
+    }
+    display.castShadow = display.receiveShadow = true;
+    display.name = id + ' / rack display';
+    return display;
+  }
   // Fabric, fingers and both sleeves retain their own matte surface. Separating
   // the support arm allows reload and pump motion without moving the firing hand.
   part('hands', () => {
@@ -536,6 +547,10 @@ function buildWeapon(id, materials) {
   group.add(mesh, hands, slide, magazine, supportHand, pump, bolt);
   group.userData = { muzzleZ, muzzleY, slide, magazine, mesh, hands, supportHand, pump, bolt, shell, instanceMeshes };
   return group;
+}
+
+export function mountedWeapon(id, material) {
+  return buildWeapon(id, {voxel: material}, true);
 }
 
 export class WeaponView {
