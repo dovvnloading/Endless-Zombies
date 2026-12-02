@@ -55,6 +55,28 @@ function surfaceTexture(kind, rng) {
 }
 
 /** A detailed instanced voxel bunker and its authoritative collision layout. */
+// Pure authored layout metadata shared by runtime and headless map QA.
+export function createBunkerLayout() {
+  return {
+  bounds: { minX: -17.6, maxX: 17.6, minZ: -21.5, maxZ: 21.4 },
+  obstacles: [],
+  stations: [
+    { id: 'power', type: 'power', x: -14, z: -16, cost: 1000, label: 'RESTORE POWER' },
+    { id: 'smg', type: 'smg', x: -16, z: 15, cost: 1200, label: 'MP-40 / SUBMACHINE GUN' },
+    { id: 'shotgun', type: 'shotgun', x: 15, z: -5, cost: 1800, label: 'M1897 / TRENCH GUN' },
+    { id: 'ammo', type: 'ammo', x: 14, z: 17, cost: 300, label: 'AMMUNITION' },
+    { id: 'upgrade', type: 'upgrade', x: -15, z: 2.8, cost: 2500, label: 'OVERCLOCK WEAPON' },
+    { id: 'health', type: 'health', x: 0, z: 19.3, cost: 200, label: 'FIELD MEDIC' },
+    { id: 'repair', type: 'repair', x: -16, z: 7, cost: 0, label: 'REPAIR BARRICADE' },
+  ],
+  spawnPoints: [
+    { x: -16.7, z: -20.1 }, { x: 16.7, z: -19.4 }, { x: -16.3, z: -7.4 },
+    { x: 16.4, z: 5 }, { x: -16.5, z: 7.4 }, { x: 14.1, z: 20.2 }, { x: -10, z: 20.4 },
+  ],
+  playerStart: { x: 1, z: 12, yaw: 0 },
+};
+}
+
 export class BunkerWorld {
   constructor(scene, { quality = 'high' } = {}) {
     this.scene = scene;
@@ -67,24 +89,7 @@ export class BunkerWorld {
     this.batches = new Map();
     this.lights = [];
     this.animated = [];
-    this.collision = {
-      bounds: { minX: -17.6, maxX: 17.6, minZ: -21.5, maxZ: 21.4 },
-      obstacles: [],
-      stations: [
-        { id: 'power', type: 'power', x: -14, z: -16, cost: 1000, label: 'RESTORE POWER' },
-        { id: 'smg', type: 'smg', x: -16, z: 15, cost: 1200, label: 'MP-40 / SUBMACHINE GUN' },
-        { id: 'shotgun', type: 'shotgun', x: 15, z: -5, cost: 1800, label: 'M1897 / TRENCH GUN' },
-        { id: 'ammo', type: 'ammo', x: 14, z: 17, cost: 300, label: 'AMMUNITION' },
-        { id: 'upgrade', type: 'upgrade', x: -15, z: 2.8, cost: 2500, label: 'OVERCLOCK WEAPON' },
-        { id: 'health', type: 'health', x: 0, z: 19.3, cost: 200, label: 'FIELD MEDIC' },
-        { id: 'repair', type: 'repair', x: -16, z: 7, cost: 0, label: 'REPAIR BARRICADE' },
-      ],
-      spawnPoints: [
-        { x: -16.7, z: -20.1 }, { x: 16.7, z: -19.4 }, { x: -16.3, z: -7.4 },
-        { x: 16.4, z: 5 }, { x: -16.5, z: 7.4 }, { x: 15.5, z: 20 }, { x: -10, z: 20.4 },
-      ],
-      playerStart: { x: 1, z: 12, yaw: 0 },
-    };
+    this.collision = createBunkerLayout();
     this._materials();
     this._architecture();
     this._furnace();

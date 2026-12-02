@@ -41,6 +41,51 @@ function raySphere(origin, direction, center, radius) {
   return t >= 0 ? t : c < 0 ? 0 : Infinity;
 }
 
+// Exact swept horizontal circle vs. rectangle. Unlike an expanded AABB, this
+// permits travel around rounded corners while rejecting crossings of thin solids.
+function footprintBlocked(a, b, box, radius) {
+  if (Math.max(a.x, b.x) < box.minX - radius || Math.min(a.x, b.x) > box.maxX + radius ||
+      Math.max(a.z, b.z) < box.minZ - radius || Math.min(a.z, b.z) > box.maxZ + radius) return false;
+  const dx = b.x - a.x, dz = b.z - a.z, r2 = radius * radius - 1e-9;
+  let near = 0, far = 1;
+  for (const [p, d, lo, hi] of [[a.x, dx, box.minX, box.maxX], [a.z, dz, box.minZ, box.maxZ]]) {
+    if (Math.abs(d) < 1e-9) { if (p < lo || p > hi) { near = 2; break; } continue; }
+    const t1 = (lo - p) / d, t2 = (hi - p) / d;
+    near = Math.max(near, Math.min(t1, t2)); far = Math.min(far, Math.max(t1, t2));
+  }
+  if (near <= far) return true;
+  for (const p of [a, b]) {
+    if ((p.x - clamp(p.x, box.minX, box.maxX)) ** 2 + (p.z - clamp(p.z, box.minZ, box.maxZ)) ** 2 < r2) return true;
+  }
+  const lengthSq = dx * dx + dz * dz;
+  if (lengthSq < 1e-12) return false;
+  for (const x of [box.minX, box.maxX]) for (const z of [box.minZ, box.maxZ]) {
+    const t = clamp(((x - a.x) * dx + (z - a.z) * dz) / lengthSq, 0, 1);
+    if ((x - a.x - dx * t) ** 2 + (z - a.z - dz * t) ** 2 < r2) return true;
+  }
+  return false;
+}
+
+const NAV_STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]];
+const ENEMY_RADII = [0.32, 0.47];
+const GRENADE_RADIUS = 0.12;
+
+// Sweep the grenade's conservative box-shaped clearance envelope through
+// static geometry. Return the entering face and normalized impact time.
+function sweepBox(origin, delta, box, radius) {
+  let near = -Infinity, far = Infinity, axis = null, sign = 0;
+  for (const key of ['x', 'y', 'z']) {
+    const cap = key.toUpperCase(), d = delta[key], p = origin[key];
+    const lo = (box['min' + cap] ?? 0) - radius, hi = (box['max' + cap] ?? 4) + radius;
+    if (Math.abs(d) < 1e-9) { if (p < lo || p > hi) return null; continue; }
+    const t1 = (lo - p) / d, t2 = (hi - p) / d, entry = Math.min(t1, t2);
+    if (entry > near) { near = entry; axis = key; sign = d > 0 ? -1 : 1; }
+    far = Math.min(far, Math.max(t1, t2));
+    if (near > far) return null;
+  }
+  return axis && near >= -1e-8 && near <= 1 ? { t: Math.max(0, near), axis, sign } : null;
+}
+
 export class Simulation {
   constructor({ random = Math.random, onEvent = () => {} } = {}) {
     this.random = random;
@@ -199,10 +244,28 @@ export class Simulation {
     const brute = type === 'brute', runner = type === 'runner';
     const radius = brute ? 0.47 : 0.32;
     // Resolve collision clearance before measuring spawn distance, using the actual enemy radius.
-    const candidates = this.world.spawnPoints.map(p => this._closestOpen(p.x, p.z, radius)).filter(Boolean);
-    if (!candidates.length) return null;
-    let points = candidates.filter(p => distance(p, this.player) > 5);
-    if (!points.length) points = candidates;
+    const anchors = this.world.spawnPoints.map(p => this._closestOpen(p.x, p.z, radius)).filter(Boolean);
+    if (!anchors.length) return null;
+    const playerCell = this._cell(this.player.x, this.player.z);
+    if (this._flowCell !== playerCell) this._updateFlow(playerCell);
+    const available = p => distance(p, this.player) >= radius + 0.3 + 0.13 &&
+      !this.enemies.some(e => !e.dead && distance(e, p) < e.radius + radius + 0.13) &&
+      (this._pathOpen(p, this.player, radius) || this._flowTarget({ ...p, radius }) !== null);
+    const clearAnchors = anchors.filter(available);
+    // Prefer authored anchors, then local positions around them. Never stack
+    // new enemies on occupied points or teleport through a wall to an offset.
+    let points = clearAnchors.filter(p => distance(p, this.player) > 5);
+    if (!points.length) {
+      const offsets = [];
+      for (const anchor of anchors) for (const ring of [0.85, 1.7]) for (let i = 0; i < 8; i++) {
+        const angle = i * Math.PI / 4;
+        const p = { x: anchor.x + Math.cos(angle) * ring, z: anchor.z + Math.sin(angle) * ring };
+        if (this._pathOpen(anchor, p, radius) && available(p)) offsets.push(p);
+      }
+      points = offsets.filter(p => distance(p, this.player) > 5);
+      if (!points.length) points = [...clearAnchors, ...offsets];
+    }
+    if (!points.length) return null;
     const safe = points[Math.min(points.length - 1, Math.floor(spawnRoll * points.length))];
     const maxHealth = Math.round((brute ? 240 : runner ? 62 : 74) * (1 + Math.min(20, this.round - 1) * 0.12));
     const enemy = { id: ++this._serial, x: safe.x, z: safe.z, y: 0, health: maxHealth, maxHealth, type, phase: this.random() * Math.PI * 2, attackTimer: 0.6 + this.random() * 0.4, hitFlash: 0, dead: false, deathTime: 0, deathAge: 0, speed: (brute ? 1.16 : runner ? 2.85 : 1.25) * (1 + Math.min(15, this.round - 1) * 0.035), radius, height: brute ? 2.25 : 1.83, yaw: 0, stagger: 0 };
@@ -214,7 +277,7 @@ export class Simulation {
   _updateEnemies(dt) {
     this._flowTimer -= dt;
     const playerCell = this._cell(this.player.x, this.player.z);
-    if (this._flowTimer <= 0 && playerCell !== this._flowCell) {
+    if (this._flowTimer <= 0 || this._flowCell < 0) {
       this._updateFlow(playerCell); this._flowTimer = 0.3;
     }
     for (const enemy of this.enemies) {
@@ -234,25 +297,35 @@ export class Simulation {
       if (toPlayer < (enemy.type === 'brute' ? 1.55 : 1.25) && this._lineOpen(enemy, this.player, 0.05)) {
         if (enemy.attackTimer <= 0) {
           enemy.attackTimer = enemy.type === 'runner' ? 0.9 : 1.25;
-          this._hurt(enemy.type === 'brute' ? 28 : 16, enemy);
           this._emit('attack', { id: enemy.id, x: enemy.x, z: enemy.z });
+          this._hurt(enemy.type === 'brute' ? 28 : 16, enemy);
+          if (this.phase === 'gameover') break;
         }
         continue;
       }
       if (enemy.stagger > 0) continue;
-      let target = this.player;
-      if (!this._lineOpen(enemy, this.player, enemy.radius + 0.04)) target = this._flowTarget(enemy);
+      const target = this._pathOpen(enemy, this.player, enemy.radius) ? this.player : this._flowTarget(enemy);
+      if (!target) continue;
       let dx = target.x - enemy.x, dz = target.z - enemy.z;
-      let length = Math.hypot(dx, dz);
-      if (length > 0.03) { dx /= length; dz /= length; } else { dx = 0; dz = 0; }
+      const length = Math.hypot(dx, dz);
+      if (length > 0.01) { dx /= length; dz /= length; enemy.yaw = Math.atan2(dx, dz); } else { dx = 0; dz = 0; }
       let separationX = 0, separationZ = 0;
       for (const other of this.enemies) {
         if (other === enemy || other.dead) continue;
         const ox = enemy.x - other.x, oz = enemy.z - other.z, d = Math.hypot(ox, oz);
         const desired = enemy.radius + other.radius + 0.13;
         if (d > 0.001 && d < desired) { separationX += ox / d * (desired - d) * 1.4; separationZ += oz / d * (desired - d) * 1.4; }
+        else if (d <= 0.001) {
+          // Stable opposite impulses also separate legacy/external exact overlaps.
+          const sign = enemy.id < other.id ? -1 : 1;
+          separationX += sign * desired * 1.4;
+        }
       }
-      this._move(enemy, (dx * enemy.speed + separationX) * dt, (dz * enemy.speed + separationZ) * dt, enemy.radius);
+      const step = Math.min(length, enemy.speed * dt);
+      // Keep crowd steering bounded so it cannot overpower pursuit.
+      const separationLength = Math.hypot(separationX, separationZ);
+      const scale = separationLength > enemy.speed * 0.55 ? enemy.speed * 0.55 / separationLength : 1;
+      this._move(enemy, dx * step + separationX * scale * dt, dz * step + separationZ * scale * dt, enemy.radius);
     }
     this.enemies = this.enemies.filter(e => !e.dead || e.deathAge < 3.2);
   }
@@ -379,38 +452,63 @@ export class Simulation {
 
   _updateGrenades(dt) {
     for (const grenade of this.projectiles) {
-      grenade.life -= dt; grenade.age += dt;
-      grenade.vy -= 11 * dt;
-      const oldX = grenade.x, oldZ = grenade.z;
-      grenade.x += grenade.vx * dt; grenade.y += grenade.vy * dt; grenade.z += grenade.vz * dt;
-      if (grenade.y < 0.12) { grenade.y = 0.12; grenade.vy = Math.abs(grenade.vy) > 1 ? Math.abs(grenade.vy) * 0.36 : 0; grenade.vx *= 0.8; grenade.vz *= 0.8; }
-      const b = this.world.bounds;
-      if (grenade.x < b.minX + 0.1 || grenade.x > b.maxX - 0.1) { grenade.x = oldX; grenade.vx *= -0.5; }
-      if (grenade.z < b.minZ + 0.1 || grenade.z > b.maxZ - 0.1) { grenade.z = oldZ; grenade.vz *= -0.5; }
-      for (const o of this.world.obstacles) {
-        if (grenade.y > (o.maxY ?? 4) || grenade.y < (o.minY ?? 0)) continue;
-        if (grenade.x > o.minX - 0.12 && grenade.x < o.maxX + 0.12 && grenade.z > o.minZ - 0.12 && grenade.z < o.maxZ + 0.12) {
-          if (oldX <= o.minX - 0.12 || oldX >= o.maxX + 0.12) { grenade.x = oldX; grenade.vx *= -0.55; }
-          if (oldZ <= o.minZ - 0.12 || oldZ >= o.maxZ + 0.12) { grenade.z = oldZ; grenade.vz *= -0.55; }
+      const step = Math.min(dt, Math.max(0, grenade.life));
+      grenade.life -= step; grenade.age += step;
+      grenade.vy -= 11 * step;
+      let remaining = step;
+      // Resolve the earliest collision, then advance the remaining time with
+      // reflected velocity. The bounded iteration count prevents corner loops.
+      for (let impact = 0; impact < 4 && remaining > 1e-7; impact++) {
+        const delta = { x: grenade.vx * remaining, y: grenade.vy * remaining, z: grenade.vz * remaining };
+        const b = this.world.bounds, r = GRENADE_RADIUS;
+        let hit = null;
+        const consider = candidate => { if (candidate && (!hit || candidate.t < hit.t)) hit = candidate; };
+        for (const [axis, boundary, sign] of [['x', b.minX + r, 1], ['x', b.maxX - r, -1],
+          ['z', b.minZ + r, 1], ['z', b.maxZ - r, -1], ['y', r, 1]]) {
+          if (delta[axis] * sign >= -1e-9) continue;
+          const t = (boundary - grenade[axis]) / delta[axis];
+          if (t >= -1e-8 && t <= 1) consider({ t: Math.max(0, t), axis, sign });
         }
+        for (const obstacle of this.world.obstacles) consider(sweepBox(grenade, delta, obstacle, r));
+        const t = hit ? hit.t : 1;
+        grenade.x += delta.x * t; grenade.y += delta.y * t; grenade.z += delta.z * t;
+        if (!hit) break;
+        grenade[hit.axis] += hit.sign * 1e-5;
+        const velocity = 'v' + hit.axis;
+        if (hit.axis === 'y' && hit.sign === 1) {
+          grenade.vy = Math.abs(grenade.vy) > 1 ? Math.abs(grenade.vy) * 0.36 : 0;
+          grenade.vx *= 0.8; grenade.vz *= 0.8;
+        } else grenade[velocity] *= -0.55;
+        remaining *= 1 - t;
       }
-      if (grenade.life <= 0) this._explode(grenade);
+      if (grenade.life <= 1e-8) {
+        grenade.life = 0;
+        this._explode(grenade);
+        if (this.phase === 'gameover') break;
+      }
     }
     this.projectiles = this.projectiles.filter(g => g.life > 0);
+  }
+
+  _blastClear(origin, target) {
+    const direction = { x: target.x - origin.x, y: target.y - origin.y, z: target.z - origin.z };
+    return !this.world.obstacles.some(o => rayBox(origin, direction, o, 1) < 1);
   }
 
   _explode(grenade) {
     this._emit('explosion', { id: grenade.id, x: grenade.x, y: grenade.y, z: grenade.z, radius: 6.2 });
     for (const enemy of this.enemies) {
       if (enemy.dead) continue;
-      const d = distance(grenade, enemy);
+      const target = { x: enemy.x, y: enemy.height * 0.55, z: enemy.z };
+      const d = Math.hypot(grenade.x - target.x, grenade.y - target.y, grenade.z - target.z);
       if (d > 6.2) continue;
-      const blocked = !this._lineOpen(grenade, enemy, 0);
+      const blocked = !this._blastClear(grenade, target);
       const damage = 260 * (1 - d / 7.2) * (blocked ? 0.16 : 1);
       this._damageEnemy(enemy, damage, { direction: { x: (enemy.x - grenade.x) / Math.max(d, 0.1), y: 0.5, z: (enemy.z - grenade.z) / Math.max(d, 0.1) }, source: 'grenade' });
     }
-    const d = distance(grenade, this.player);
-    if (d < 3.6 && this._lineOpen(grenade, this.player, 0)) this._hurt(Math.ceil(48 * (1 - d / 3.6)), grenade);
+    const target = { x: this.player.x, y: this.player.y * 0.65, z: this.player.z };
+    const d = Math.hypot(grenade.x - target.x, grenade.y - target.y, grenade.z - target.z);
+    if (d < 3.6 && this._blastClear(grenade, target)) this._hurt(Math.ceil(48 * (1 - d / 3.6)), grenade);
   }
 
   _updatePickups(dt) {
@@ -468,7 +566,11 @@ export class Simulation {
       for (const w of this.weapons) if (w.owned) { w.reserve = w.maxReserve; w.ammo = w.magSize; }
       this.reloadTimer = 0; this.reloadWeaponIndex = -1;
     } else if (type === 'power' || type === 'generator') this.power = true;
-    else if (type === 'upgrade') { this.weapon.upgraded = true; this.weapon.magSize += this.weapon.id === 'smg' ? 16 : 4; this.weapon.ammo = this.weapon.magSize; this.weapon.reserve = this.weapon.maxReserve; }
+    else if (type === 'upgrade') {
+      this.weapon.upgraded = true; this.weapon.magSize += this.weapon.id === 'smg' ? 16 : 4;
+      this.weapon.ammo = this.weapon.magSize; this.weapon.reserve = this.weapon.maxReserve;
+      this.reloadTimer = 0; this.reloadWeaponIndex = -1;
+    }
     else if (barrier) {
       if (barrier.cooldown > 0) return false;
       barrier.integrity++; barrier.cooldown = 0.65; this.player.points += 25;
@@ -534,14 +636,40 @@ export class Simulation {
     return !this.world.obstacles.some(o => rayBox(origin, direction, { minX: o.minX - radius, maxX: o.maxX + radius, minZ: o.minZ - radius, maxZ: o.maxZ + radius, minY: -1, maxY: 10 }, length) < length);
   }
 
+  _pathOpen(a, b, radius) {
+    return this._walkable(a.x, a.z, radius) && this._walkable(b.x, b.z, radius) &&
+      !this.world.obstacles.some(o => footprintBlocked(a, b, o, radius));
+  }
+
   _buildNavigation() {
     const b = this.world.bounds;
     this._cellSize = 0.85;
     this._gridWidth = Math.max(1, Math.ceil((b.maxX - b.minX) / this._cellSize));
     this._gridHeight = Math.max(1, Math.ceil((b.maxZ - b.minZ) / this._cellSize));
-    this._grid = new Uint8Array(this._gridWidth * this._gridHeight);
-    this._flow = new Int32Array(this._grid.length).fill(-1);
-    for (let i = 0; i < this._grid.length; i++) { const p = this._cellCenter(i); this._grid[i] = this._walkable(p.x, p.z, 0.38) ? 1 : 0; }
+    const size = this._gridWidth * this._gridHeight;
+    this._navigation = ENEMY_RADII.map(radius => {
+      const grid = new Uint8Array(size), links = new Uint8Array(size), flow = new Int32Array(size).fill(-1);
+      for (let i = 0; i < size; i++) {
+        const p = this._cellCenter(i);
+        grid[i] = this._walkable(p.x, p.z, radius) ? 1 : 0;
+      }
+      // Cache legal edges once per static map; actual swept clearance, not just
+      // clear endpoints, rules out thin-wall crossings and impossible diagonals.
+      for (let i = 0; i < size; i++) {
+        if (!grid[i]) continue;
+        const p = this._cellCenter(i), x = i % this._gridWidth, z = Math.floor(i / this._gridWidth);
+        for (let k = 0; k < NAV_STEPS.length; k += 2) {
+          const [dx, dz] = NAV_STEPS[k], nx = x + dx, nz = z + dz;
+          if (nx < 0 || nz < 0 || nx >= this._gridWidth || nz >= this._gridHeight) continue;
+          const next = nz * this._gridWidth + nx;
+          if (!grid[next] || !this._pathOpen(p, this._cellCenter(next), radius)) continue;
+          links[i] |= 1 << k; links[next] |= 1 << (k + 1);
+        }
+      }
+      return { radius, grid, links, flow };
+    });
+    // Preserve the normal-enemy grid view used by the regression suite.
+    this._grid = this._navigation[0].grid; this._flow = this._navigation[0].flow;
     this._flowCell = -1; this._flowTimer = 0;
   }
 
@@ -571,40 +699,54 @@ export class Simulation {
   }
 
   _updateFlow(cell) {
-    this._flowCell = cell; this._flow.fill(-1);
-    if (!this._grid[cell]) cell = this._closestOpenCell(this.player.x, this.player.z);
-    if (cell < 0) return;
-    const queue = new Int32Array(this._grid.length); let head = 0, tail = 1;
-    queue[0] = cell; this._flow[cell] = 0;
-    const width = this._gridWidth;
-    while (head < tail) {
-      const current = queue[head++], x = current % width, z = Math.floor(current / width);
-      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
-        const nx = x + dx, nz = z + dz;
-        if (nx < 0 || nz < 0 || nx >= width || nz >= this._gridHeight) continue;
-        const next = nz * width + nx;
-        if (!this._grid[next] || this._flow[next] >= 0) continue;
-        if (dx && dz && (!this._grid[z * width + nx] || !this._grid[nz * width + x])) continue;
-        this._flow[next] = this._flow[current] + 1; queue[tail++] = next;
+    this._flowCell = cell;
+    for (const nav of this._navigation) {
+      const { grid, links, flow, radius } = nav;
+      flow.fill(-1);
+      const queue = new Int32Array(grid.length);
+      let head = 0, tail = 0;
+      const reach = radius > 0.32 ? 1.55 : 1.25;
+      // Seed attack-accessible positions rather than an arbitrary nearest cell
+      // (which may lie through a wall or in a passage too narrow for a brute).
+      let closest = -1, best = Infinity;
+      for (let i = 0; i < grid.length; i++) {
+        if (!grid[i]) continue;
+        const p = this._cellCenter(i), d = distance(p, this.player);
+        if (d >= reach && d >= best) continue;
+        if (!this._lineOpen(p, this.player, 0.05)) continue;
+        if (d < best) { closest = i; best = d; }
+        if (d < reach) { flow[i] = 0; queue[tail++] = i; }
+      }
+      if (!tail && closest >= 0) { flow[closest] = 0; queue[tail++] = closest; }
+      while (head < tail) {
+        const current = queue[head++];
+        for (let k = 0; k < NAV_STEPS.length; k++) {
+          if (!(links[current] & (1 << k))) continue;
+          const [dx, dz] = NAV_STEPS[k], next = current + dx + dz * this._gridWidth;
+          if (flow[next] >= 0) continue;
+          flow[next] = flow[current] + 1; queue[tail++] = next;
+        }
       }
     }
   }
 
   _flowTarget(enemy) {
+    const nav = this._navigation[enemy.radius > 0.32 ? 1 : 0];
     const cell = this._cell(enemy.x, enemy.z), x = cell % this._gridWidth, z = Math.floor(cell / this._gridWidth);
-    let bestCell = cell, best = Infinity;
+    const current = nav.flow[cell];
+    let target = null, best = Infinity;
+    // A body can be in a cell whose center is blocked. Reconnect to a nearby
+    // reachable center using swept clearance rather than aiming into the solid.
     for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
-      if (!dx && !dz) continue;
       const nx = x + dx, nz = z + dz;
       if (nx < 0 || nz < 0 || nx >= this._gridWidth || nz >= this._gridHeight) continue;
-      const next = nz * this._gridWidth + nx;
-      if (this._flow[next] < 0 || !this._grid[next]) continue;
-      if (dx && dz && (!this._grid[z * this._gridWidth + nx] || !this._grid[nz * this._gridWidth + x])) continue;
+      const next = nz * this._gridWidth + nx, flow = nav.flow[next];
+      if (flow < 0 || (current >= 0 && flow > current)) continue;
       const p = this._cellCenter(next);
-      if (!this._lineOpen(enemy, p, enemy.radius + 0.015)) continue;
-      const score = this._flow[next] + distance(enemy, p) * 0.16;
-      if (score < best) { bestCell = next; best = score; }
+      if (!this._pathOpen(enemy, p, enemy.radius)) continue;
+      const score = flow + distance(enemy, p) * 0.16;
+      if (score < best) { target = p; best = score; }
     }
-    return this._cellCenter(bestCell);
+    return target;
   }
 }

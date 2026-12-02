@@ -35,7 +35,7 @@ Each weapon has its own magazine, reserve capacity, fire interval, reload durati
 
 Bullets use analytic rays against head and body volumes. Solid world boxes are checked before an enemy hit is accepted, and obstacle height allows a ray to pass over low cover. Headshots award more points and apply a damage multiplier. A shotgun resolves individual pellets with spread and range falloff.
 
-Melee is always available and has a short cooldown, a limited reach, and a facing requirement. It respects cover. Grenades use simulated velocity, gravity, collision, bounces, and a fuse; blasts affect nearby enemies, are attenuated by intervening cover, and can injure the player.
+Melee is always available and has a short cooldown, a limited reach, and a facing requirement. It respects cover. Grenades use simulated velocity, gravity, swept 3D collision against cover and arena boundaries, bounces, and a fuse; blasts measure three-dimensional distance to target torso centers, are attenuated by intervening cover, and can injure the player. A grenade clearance envelope is conservatively box-shaped.
 
 ### Progression
 
@@ -76,7 +76,7 @@ The application controls pointer capture, browser focus, input cleanup, and paus
 
 Movement uses a circular footprint against horizontal box bounds. Axis-separated motion allows sliding along a wall. Additional small movement steps reduce the chance of crossing a thin obstacle during a slower frame.
 
-Enemy navigation uses a grid constructed from the same obstacle data. A reverse breadth-first flow field from the player's cell is shared by the enemies. It refreshes when the target cell changes, with a small update throttle. Enemies take a direct route when line of sight is clear and use the field around obstructions. Diagonal routes cannot cut through blocked corners. Local separation reduces stacking.
+Enemy navigation uses two clearance grids constructed from the same obstacle data: one for shamblers/runners and one for brutes. Legal edges are precomputed using a swept circular footprint, including diagonal edges. Reverse breadth-first fields refresh at a small interval and start from positions within unobstructed attack reach of the player. Enemies take a direct route when their full footprint fits, otherwise they follow the appropriate field. Local separation is bounded so it does not dominate pursuit. Spawns prefer valid unoccupied authored anchors, then nearby accessible offsets; failed attempts retain the wave budget.
 
 The approach is intentionally small and predictable for a single arena. It is not a general navmesh system, a fully destructible physics world, or a streamed open-world pathfinder. Any future destructible doorway must update collision and rebuild navigation together.
 
