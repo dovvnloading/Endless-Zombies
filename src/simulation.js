@@ -455,10 +455,10 @@ export class Simulation {
     const obstacles = [...this.world.obstacles, ...this.world.shotObstacles].filter(o => this._surfaceActive(o));
     for (let pellet = 0; pellet < weapon.pellets; pellet++) {
       const ray = this._spread(direction, spread);
-      let nearest = weapon.range, hitEnemy = null, headshot = false, worldHit = false;
+      let nearest = weapon.range, hitEnemy = null, headshot = false, worldHit = null;
       for (const obstacle of obstacles) {
         const hit = surfaceRay(origin, ray, obstacle, nearest);
-        if (hit < nearest) { nearest = hit; worldHit = true; }
+        if (hit < nearest) { nearest = hit; worldHit = obstacle; }
       }
       for (const enemy of this.enemies) {
         if (enemy.dead) continue;
@@ -477,7 +477,7 @@ export class Simulation {
         this._damageEnemy(hitEnemy, weapon.damage * (weapon.upgraded ? 1.85 : 1) * (headshot ? 2.65 : 1) * falloff, { headshot, position, direction: ray, source: weapon.id });
       }
       traces.push({ origin: { ...origin }, end: position, hit: !!hitEnemy, headshot,
-        impact: hitEnemy ? 'enemy' : worldHit ? 'world' : 'range', enemyId: hitEnemy?.id ?? null });
+        impact: hitEnemy ? 'enemy' : worldHit ? 'world' : 'range', material: !hitEnemy && worldHit ? worldHit.soundMaterial || 'masonry' : null, enemyId: hitEnemy?.id ?? null });
     }
     if (shotConnected) this.shotsHit++;
     this._emit('shoot', { weapon: weapon.id, weaponId: weapon.id, upgraded: weapon.upgraded, origin: { ...origin }, direction: { ...direction }, aiming, traces, hits: traces.filter(t => t.hit), endPoint: traces[0].end, ammo: weapon.ammo });
@@ -500,6 +500,7 @@ export class Simulation {
     if (this.random() < 0.16) {
       const roll = this.random(), type = roll < 0.55 ? 'ammo' : roll < 0.8 ? 'health' : 'points';
       this.pickups.push({ id: ++this._serial, type, x: enemy.x, y: 0.35, z: enemy.z, age: 0, life: 22 });
+      this._emit('pickupdrop', { pickupType: type, x: enemy.x, z: enemy.z });
     }
   }
 
@@ -577,6 +578,10 @@ export class Simulation {
         const t = hit ? hit.t : 1;
         grenade.x += delta.x * t; grenade.y += delta.y * t; grenade.z += delta.z * t;
         if (!hit) break;
+        const normalSpeed = hit.normal
+          ? Math.abs(grenade.vx*hit.normal.x + grenade.vy*hit.normal.y + grenade.vz*hit.normal.z)
+          : Math.abs(grenade['v' + hit.axis]);
+        if (normalSpeed > 1.5) this._emit('grenadebounce', { id: grenade.id, x: grenade.x, z: grenade.z, speed: normalSpeed });
         if (hit.normal) {
           const n = hit.normal;
           if (n.y) { hit.axis = 'y'; hit.sign = n.y; }
@@ -628,7 +633,11 @@ export class Simulation {
 
   _updatePickups(dt) {
     for (const pickup of this.pickups) {
+      const previousLife = pickup.life;
       pickup.age += dt; pickup.life -= dt;
+      if (previousLife > 2 && pickup.life <= 2 && distance(pickup, this.player) < 5) {
+        this._emit('pickupfade', { pickupType: pickup.type, x: pickup.x, z: pickup.z });
+      }
       if (pickup.life > 0 && distance(pickup, this.player) < 1.15 && this._lineOpen(this.player, pickup)) {
         if (pickup.type === 'ammo') {
           for (const weapon of this.weapons) if (weapon.owned) weapon.reserve = Math.min(weapon.maxReserve, weapon.reserve + weapon.magSize * 2);

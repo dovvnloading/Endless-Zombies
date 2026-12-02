@@ -93,7 +93,7 @@ function shoot(){
   if(!fired&&sim.weapon.ammo===0&&sim.weapon.reserve>0&&!sim.reloadTimer)sim.reload();
   return fired;
 }
-function throwGrenade(){if(mode==='playing'&&!sim.grenade({direction:direction()})&&sim.grenades===0)notice('NO GRENADES REMAINING');}
+function throwGrenade(){if(mode==='playing'&&!sim.grenade({direction:direction()})&&sim.grenades===0){audio.event({type:'notice'});notice('NO GRENADES REMAINING');}}
 function applyLook(dx,dy){
   if(mode!=='playing')return;
   const sensitivity=.00235*settings.sensitivity;
@@ -146,6 +146,7 @@ function returnToMenu(){
 function gameOver(){
   if(mode==='dead')return;
   audio.encounter?.stop();
+  audio.encounter?.voice('signal-loss', .38);
   setMode('dead');resetInput();releasePointer();weaponView.setVisible(false);
   hide('hud');hide('touch-controls');hide('pause-screen');hide('death-screen',false);el.announcement.classList.remove('visible');
   byId('death-round').textContent=String(Math.max(1,sim.round)).padStart(2,'0');
@@ -267,10 +268,17 @@ function bindSettings(){
     input.addEventListener(checkbox||id==='quality'?'change':'input',()=>{
       settings[key]=checkbox?input.checked:id==='quality'?input.value:Number(input.value);
       applySettings(id==='quality');
+      if(mode==='menu' && menuAudio)audio?.event({type:'ui'});
     });
   }
 }
 function bindUi(){
+  document.addEventListener('click',event=>{
+    const button=event.target.closest('button');
+    if(mode==='menu' && menuAudio && button && button.id!=='start' && button.id!=='menu-audio') {
+      audio?.event({type:'ui',paper:button.dataset.open==='manual'||!!button.closest('#manual')});
+    }
+  },true);
   showRecords();bindSettings();
   byId('start').addEventListener('click',startRun);byId('retry').addEventListener('click',startRun);
   byId('resume').addEventListener('click',resumeRun);byId('pause-button').addEventListener('click',pauseRun);
@@ -287,6 +295,7 @@ function bindUi(){
   }));
   byId('menu-audio').addEventListener('click',()=>{
     if(!audio)return;menuAudio=!menuAudio;void audio.unlock();audio.setPaused(!menuAudio);
+    if(menuAudio && audio.encounter)audio.encounter.prepareInterface();
     byId('menu-audio').classList.toggle('active',menuAudio);byId('menu-audio').setAttribute('aria-label',menuAudio?'Mute ambient audio':'Enable ambient audio');
   });
 }
@@ -310,7 +319,7 @@ function bindDesktop(){
     else if(event.code==='KeyQ')sim.switchWeapon();
     else if(/^Digit[123]$/.test(event.code)){
       const index=Number(event.code.slice(-1))-1;
-      if(!sim.weapons[index].owned)notice('FIND THIS WEAPON AT THE ARMORY');else sim.switchWeapon(index);
+      if(!sim.weapons[index].owned){audio.event({type:'notice'});notice('FIND THIS WEAPON AT THE ARMORY');}else sim.switchWeapon(index);
     }else if(event.code==='KeyF')toggleFlashlight();
   });
   window.addEventListener('keyup',event=>keys.delete(event.code));
@@ -363,6 +372,7 @@ function bindDesktop(){
 }
 
 function toggleFlashlight(){
+  audio?.event({type:'flashlight'});
   flashlightOn=!flashlightOn;flashlight.visible=flashlightOn;updateLampStatus();
 }
 function updateLampStatus(){
@@ -408,6 +418,7 @@ function frame(now){
       const forward=(keys.has('KeyW')||keys.has('ArrowUp')?1:0)-(keys.has('KeyS')||keys.has('ArrowDown')?1:0)+touch.forward;
       const strafe=(keys.has('KeyD')||keys.has('ArrowRight')?1:0)-(keys.has('KeyA')||keys.has('ArrowLeft')?1:0)+touch.strafe;
       const sprint=keys.has('ShiftLeft')||keys.has('ShiftRight')||(isTouch&&touch.forward>.88);
+      const previousX=sim.player.x,previousZ=sim.player.z;
       sim.update(dt,{forward,strafe,sprint,yaw,pitch,aim:aiming});
       if(mode==='playing'){
         updateCamera(dt);
@@ -417,9 +428,12 @@ function frame(now){
           reloading:sim.reloadTimer>0,reloadProgress:sim.reloadTimer?1-sim.reloadTimer/sim.reloadDuration:0,
           reloadRounds,yaw,pitch,time:renderTime};
         weaponView.update(dt,handling);audio.updateWeapon(handling);
+        if(audio.encounter && audio.encounter.aiming!==handling.aiming){
+          audio.encounter.aiming=handling.aiming;audio.event({type:'aim'});
+        }
         audio.encounter?.update(dt,sim.player,sim.enemies,sim.phase==='wave');
         let nearest=40;for(const e of sim.enemies)if(!e.dead)nearest=Math.min(nearest,Math.hypot(e.x-sim.player.x,e.z-sim.player.z));
-        audio.update(dt,{health:sim.player.health,round:sim.round,threat:clamp(1-nearest/14,0,1),moving:sim.player.moving,sprinting:sim.player.sprinting});
+        audio.update(dt,{health:sim.player.health,round:sim.round,threat:clamp(1-nearest/14,0,1),moving:Math.hypot(sim.player.x-previousX,sim.player.z-previousZ)>.0001,sprinting:sim.player.sprinting,stamina:sim.player.stamina,surface:()=>world.footSurface(sim.player.x,sim.player.z)});
         hudTimer-=dt;if(hudTimer<=0){updateHud();hudTimer=.08;}
         tutorialTime-=dt;if(tutorialTime<=0)byId('tutorial').classList.add('faded');
         announcementTime-=dt;if(announcementTime<=0)el.announcement.classList.remove('visible');

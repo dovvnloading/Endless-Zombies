@@ -91,7 +91,7 @@ The intended palette reserves warm light for heat, danger, and powered equipment
 
 Each zombie uses a skeleton-driven instanced mesh for its voxel pieces, with separate emissive eyes. Combat effects use bounded pools of blood and debris cubes, sparks, and soft smoke billboards. Blood puddles and retained corpses are also capped, and lower presets reduce the budgets. Hits produce spray and fragments; lethal hits create heavier effects and a falling corpse, with a distinct headshot death response. The blood and gore setting controls the relevant presentation without changing combat outcomes.
 
-All geometry and textures are generated locally. The game does not rely on downloaded photographic texture sets, remote models, prerecorded music, or an external content service. Expanding the visual scope should preserve that deterministic loading behavior or explicitly revise the asset pipeline.
+All geometry and textures are generated locally. The game does not rely on downloaded photographic texture sets, remote models or an external content service. Expanding the visual scope should preserve that deterministic loading behavior or explicitly revise the asset pipeline.
 
 ### Weapon handling
 
@@ -109,7 +109,7 @@ For a manual visual pass, inspect each gun while idle, aiming, firing, empty, re
 
 Web Audio generates and mixes the soundscape. Layered noise, oscillators, filters, envelopes, and generated reverberation create gunshots, impacts, mechanical details, footsteps, creature sounds, and ambience. A master gain, filtering, and compression control the mix. Transient voices are bounded and cleaned up, and the system can pause or mute independently from the simulation.
 
-The game streams one bundled death metal cue during close encounters. A single nearby enemy or two contacts within twelve metres bring the music up. It fades out when the player escapes or the wave clears. Eight short bunker and creature recordings share the master volume with weapon foley. The gore switch also suppresses the wet kill impact.
+The game streams one bundled death metal cue during close encounters. A single nearby enemy or two contacts within twelve metres bring the music up. It fades out when the player escapes or the wave clears. The recorded effects, spatial room beds and radio performances share the master volume with weapon Foley. [The sound inventory](SOUND-INVENTORY.md) documents the cues and mix checks. The gore switch also suppresses the wet kill impact.
 
 ## Performance and compatibility
 

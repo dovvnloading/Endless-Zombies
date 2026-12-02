@@ -10,7 +10,7 @@ The Pages link becomes available after the repository's first successful Pages d
 
 ## The experience
 
-The game combines fine voxel character and weapon detail with physically lit materials, a ruined bunker, fog, shadows, glowing practical lights, bloom, cinematic color treatment, and reactive combat effects. Weapon handling and footsteps use local synthesis. Recorded creature calls and bunker effects play in the same mix. A single instrumental death metal track fades in as the horde closes.
+The game combines fine voxel character and weapon detail with physically lit materials, a ruined bunker, fog, shadows, glowing practical lights, bloom, cinematic color treatment, and reactive combat effects. Footsteps follow the floor surface, each enemy has a distinct gait and voice, and three spatial ambience tracks carry the bunker, furnace and generator. [The sound inventory](docs/SOUND-INVENTORY.md) lists the recordings, synthesis and gameplay triggers. A single instrumental death metal track fades in as the horde closes.
 
 The current release is a playable single-map vertical slice. Its art direction targets a detailed cinematic look, while its construction remains visibly voxel based. It is not a claim of photorealistic AAA production, and it does not implement hardware ray tracing.
 

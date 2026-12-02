@@ -65,7 +65,7 @@ function repairPlank(index) {
 function repairPlankBounds(index) {
   const p = repairPlank(index), c = Math.abs(Math.cos(p.tilt)), s = Math.abs(Math.sin(p.tilt));
   const hy = (p.sy * c + p.sz * s) / 2, hz = (p.sz * c + p.sy * s) / 2;
-  return { barrierId: REPAIR_WINDOW.id, plankIndex: index,
+  return { barrierId: REPAIR_WINDOW.id, plankIndex: index, soundMaterial: 'wood',
     minX: p.x - p.sx / 2, maxX: p.x + p.sx / 2, minY: p.y - hy, maxY: p.y + hy,
     minZ: p.z - hz, maxZ: p.z + hz };
 }
@@ -108,6 +108,7 @@ export class BunkerWorld {
     this.scene = scene;
     this.quality = quality;
     this.gore = true;
+    this.puddles = [];
     this.random = seeded();
     this.root = new THREE.Group();
     this.root.name = 'Dead Signal / Research Bunker 04';
@@ -232,17 +233,20 @@ export class BunkerWorld {
 
   _coverBox(x, y, z, sx, sy, sz, material, tint = 1, rotation = 0) {
     this._box(x, y, z, sx, sy, sz, material, tint, rotation);
-    this._boxSurface(x, y, z, sx, sy, sz, rotation);
+    const m = this.mat;
+    const soundMaterial = material === m.wood ? 'wood' : material === m.sandbag ? 'canvas'
+      : [m.steel, m.darkSteel, m.rust].includes(material) ? 'steel' : 'masonry';
+    this._boxSurface(x, y, z, sx, sy, sz, rotation, soundMaterial);
   }
 
-  _boxSurface(x, y, z, sx, sy, sz, rotation = 0) {
+  _boxSurface(x, y, z, sx, sy, sz, rotation = 0, soundMaterial = 'masonry') {
     (this.collision.shotObstacles ||= []).push({ minX: x - sx / 2, maxX: x + sx / 2,
-      minY: y - sy / 2, maxY: y + sy / 2, minZ: z - sz / 2, maxZ: z + sz / 2, rotation });
+      minY: y - sy / 2, maxY: y + sy / 2, minZ: z - sz / 2, maxZ: z + sz / 2, rotation, soundMaterial });
   }
 
   _cylinderSurface(x, z, radius, bottom, top) {
     (this.collision.shotObstacles ||= []).push({ minX: x - radius, maxX: x + radius,
-      minZ: z - radius, maxZ: z + radius, minY: bottom, maxY: top, radius });
+      minZ: z - radius, maxZ: z + radius, minY: bottom, maxY: top, radius, soundMaterial: 'steel' });
   }
 
   _solid(x, z, sx, sz, height = 2, baseY = 0, movementOnly = false) {
@@ -662,6 +666,14 @@ export class BunkerWorld {
     this._stationMarker(stations[6], -17.12, 4.26, 7, Math.PI / 2);
   }
 
+  footSurface(x, z) {
+    if (z >= -21.5 && z <= 17.5 && Math.abs(Math.abs(x) - 2.4) <= .28) return 'rail';
+    for (const p of this.puddles) {
+      if (((x-p.x)/p.width)**2 + ((z-p.z)/p.length)**2 <= 1) return 'water';
+    }
+    return 'stone';
+  }
+
   _decal(x, z, radius, material, stretch = 1) {
     const shape = new THREE.Shape();
     for (let i = 0; i <= 16; i++) {
@@ -701,7 +713,11 @@ export class BunkerWorld {
       groundFragment(x, z, 0.07, 0.08, 0.6 + r() * 1.5, m.wood, 0.5 + r() * 0.5, r() * Math.PI);
     }
     const water = new THREE.MeshPhysicalMaterial({ color: 0x213a3a, roughness: 0.14, metalness: 0.42, transparent: true, opacity: 0.71, clearcoat: 1, clearcoatRoughness: 0.08, depthWrite: false });
-    for (let i = 0; i < 32; i++) this._decal((r() - 0.5) * 31, (r() - 0.5) * 39, 0.45 + r() * 2, water, 0.35 + r() * 0.6);
+    for (let i = 0; i < 32; i++) {
+      const x = (r() - .5) * 31, z = (r() - .5) * 39, radius = .45 + r() * 2, stretch = .35 + r() * .6;
+      this._decal(x, z, radius, water, stretch);
+      this.puddles.push({ x, z, width: radius * .84, length: radius * .84 * stretch });
+    }
     // A dragged casualty left twin streaks and two bloody palm impressions
     // beside the field cot. All marks share the gore-controlled material.
     const trace = seeded(774);
