@@ -62,7 +62,7 @@ Start with **High** on a desktop GPU. Choose **Performance** if frame rate is in
 
 ## Run locally
 
-There are **no npm dependencies to install** and no compilation step. All runtime modules, including Three.js, are checked into the repository.
+There are **no npm dependencies to install** and no compilation step for local development. All runtime modules, including Three.js, are checked into the repository. Deployment uses a small Node script to stage the same files with versioned asset URLs.
 
 ```bash
 python3 -m http.server 8080
@@ -79,6 +79,8 @@ npm test
 
 `npm run check` parses every game source module, verifies the required release files and referenced local assets, checks local module resolution, and rejects external runtime imports. `npm test` runs the browser-independent simulation suite using Node's built-in test runner. `npm start` is an alias for the Python server.
 
+`npm run build` creates `_site` for deployment using Node's built-in modules only. The build appends one shared `?v=` revision to HTML asset links, local ES module imports, and CSS asset URLs. In GitHub Actions the revision is the first twelve characters of `GITHUB_SHA`; a local build uses `local`. Every import of the vendored Three.js module receives the same revision so the browser loads a single module instance. External links, inline data URLs, and directory navigation links remain unchanged. Source files are never rewritten. The generated HTML includes a `build-revision` meta tag for deployment verification.
+
 ## GitHub Pages deployment
 
 The repository includes [`.github/workflows/pages.yml`](.github/workflows/pages.yml). It validates pull requests and deploys successful pushes to `main`.
@@ -89,7 +91,7 @@ The repository includes [`.github/workflows/pages.yml`](.github/workflows/pages.
 4. Wait for validation, artifact preparation, and the `github-pages` deployment to finish.
 5. Open the URL shown by the deployment, normally <https://dovvnloading.github.io/Endless-Zombies/>.
 
-Only the static game runtime and licensing notices are staged into `_site`. Relative URLs allow the same files to work at the project Pages path and on a local server. No API key, database, server process, CDN dependency, or runtime account is required. GitHub Actions is used only to validate and publish the files; it does not run the game simulation.
+Only the static game runtime and licensing notices are staged into `_site`. Each deployment versions its local runtime URLs with the commit revision, so a newly loaded page requests the matching JavaScript, styles, and fonts instead of reusing assets from a previous release. Relative URLs allow the files to work at the project Pages path and on a local server. No API key, database, server process, CDN dependency, runtime npm dependency, or runtime account is required. GitHub Actions is used only to validate and publish the files; it does not run the game simulation.
 
 The workflow uses `actions/configure-pages@v5`, `actions/upload-pages-artifact@v3`, and `actions/deploy-pages@v4`. Pull requests receive read-only repository permissions and do not publish. The main-branch deployment jobs receive the Pages and OpenID Connect permissions needed for publication. See GitHub's [custom Pages workflow documentation](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages), the [Pages artifact action](https://github.com/actions/upload-pages-artifact), and the [deployment action](https://github.com/actions/deploy-pages).
 
@@ -107,6 +109,7 @@ The workflow uses `actions/configure-pages@v5`, `actions/upload-pages-artifact@v
 | `vendor/` | Locally served Three.js r160 and its MIT license |
 | `tests/` | Simulation regression tests |
 | `scripts/check.mjs` | Syntax, asset, and import integrity checks |
+| `scripts/build.mjs` | Static release staging and consistent asset revision URLs |
 | `docs/DESIGN.md` | Design decisions, architecture, boundaries, and expansion plan |
 
 ## Known boundaries
