@@ -95,7 +95,75 @@ export class BunkerWorld {
     this._flushBatches();
     this._lighting();
     this._atmosphere();
+    this._mergeStaticMeshes();
     this.setQuality(quality);
+  }
+
+  _mergeStaticMeshes() {
+    // Transform and concatenate opaque static geometry once. Keep material
+    // identity (including gore visibility), UVs, normals, and shadow behavior.
+    const groups = new Map();
+    let eligible = 0;
+    for (const mesh of [...this.root.children]) {
+      if (!mesh.isMesh || mesh.isInstancedMesh || mesh.isSkinnedMesh || Array.isArray(mesh.material)) continue;
+      if (mesh.material.transparent || mesh.material.isShaderMaterial || mesh.userData.dynamic) continue;
+      if (mesh.geometry.morphAttributes.position || mesh.geometry.attributes.skinIndex) continue;
+      const key = `${mesh.material.uuid}/${mesh.castShadow}/${mesh.receiveShadow}/${mesh.renderOrder}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(mesh);
+      eligible++;
+    }
+    let removed = 0, added = 0;
+    for (const meshes of groups.values()) {
+      if (meshes.length < 2) continue;
+      const geometries = meshes.map((mesh) => {
+        mesh.updateMatrix();
+        const geometry = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+        geometry.applyMatrix4(mesh.matrix);
+        if (!geometry.attributes.normal) geometry.computeVertexNormals();
+        return geometry;
+      });
+      const vertexCount = geometries.reduce((count, geometry) => count + geometry.attributes.position.count, 0);
+      const positions = new Float32Array(vertexCount * 3);
+      const normals = new Float32Array(vertexCount * 3);
+      const uvs = new Float32Array(vertexCount * 2);
+      let offset = 0;
+      for (const geometry of geometries) {
+        const position = geometry.attributes.position;
+        const normal = geometry.attributes.normal;
+        const uv = geometry.attributes.uv;
+        for (let i = 0; i < position.count; i++) {
+          const target = offset + i;
+          positions[target * 3] = position.getX(i);
+          positions[target * 3 + 1] = position.getY(i);
+          positions[target * 3 + 2] = position.getZ(i);
+          normals[target * 3] = normal.getX(i);
+          normals[target * 3 + 1] = normal.getY(i);
+          normals[target * 3 + 2] = normal.getZ(i);
+          if (uv) { uvs[target * 2] = uv.getX(i); uvs[target * 2 + 1] = uv.getY(i); }
+        }
+        offset += position.count;
+        geometry.dispose();
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+      geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      geometry.computeBoundingBox(); geometry.computeBoundingSphere();
+      const first = meshes[0];
+      const combined = new THREE.Mesh(geometry, first.material);
+      combined.name = `Static geometry / ${meshes.length} merged meshes`;
+      combined.castShadow = first.castShadow;
+      combined.receiveShadow = first.receiveShadow;
+      combined.renderOrder = first.renderOrder;
+      for (const mesh of meshes) {
+        this.root.remove(mesh);
+        mesh.geometry.dispose();
+      }
+      this.root.add(combined);
+      removed += meshes.length; added++;
+    }
+    this.staticMergeStats = { eligible, removed, added, drawCallsSaved: removed - added };
   }
 
   _materials() {
@@ -521,7 +589,45 @@ export class BunkerWorld {
   _shaft(top, bottom, radius, tint, opacity) {
     const a = new THREE.Vector3(...top), b = new THREE.Vector3(...bottom);
     const direction = a.clone().sub(b);
-    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.15, radius, direction.length(), 20, 1, true), new THREE.MeshBasicMaterial({ color: tint, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    const material = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(tint).multiplyScalar(0.85) },
+        uOpacity: { value: opacity * 0.5 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vViewNormal;
+        varying vec3 vViewPosition;
+        void main() {
+          vUv = uv;
+          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+          vViewPosition = -mvPosition.xyz;
+          vViewNormal = normalMatrix * normal;
+          gl_Position = projectionMatrix * mvPosition;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        varying vec3 vViewNormal;
+        varying vec3 vViewPosition;
+        void main() {
+          vec3 normal = normalize(vViewNormal);
+          vec3 viewDirection = normalize(vViewPosition);
+          float silhouette = pow(abs(dot(normal, viewDirection)), 2.0);
+          float vertical = smoothstep(0.0, 0.24, vUv.y)
+            * (1.0 - smoothstep(0.66, 1.0, vUv.y));
+          float density = 0.86 + 0.14 * sin(vUv.y * 13.7 + sin(vUv.x * 19.3));
+          gl_FragColor = vec4(uColor, uOpacity * silhouette * vertical * density);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+      transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
+      side: THREE.DoubleSide, toneMapped: true,
+    });
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.15, radius, direction.length(), 32, 1, true), material);
     mesh.position.copy(a.add(b).multiplyScalar(0.5));
     mesh.quaternion.setFromUnitVectors(UP, direction.normalize());
     mesh.renderOrder = 2;

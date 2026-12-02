@@ -58,7 +58,26 @@ export class RenderEngine {
   setReducedMotion(on){this.finalMaterial.uniforms.grain.value=on?.008:.022;}
   render(time,damage=0) {
     const r=this.renderer;
-    r.setRenderTarget(this.sceneTarget);r.clear();r.render(this.scene,this.camera);
+    const cameraMask=this.camera.layers.mask;
+    r.setRenderTarget(this.sceneTarget);
+    this.camera.layers.set(0);
+    try{
+      r.clear();r.render(this.scene,this.camera);
+      if(this.camera.userData.viewModelRoot?.visible){
+        // Three.js selects lights against the camera's layers, not the mesh's.
+        // A separate pass isolates the close gun from the world flashlight.
+        const autoClear=r.autoClear,background=this.scene.background;
+        const shadows=r.shadowMap.enabled,shadowAutoUpdate=r.shadowMap.autoUpdate,shadowNeedsUpdate=r.shadowMap.needsUpdate;
+        try{
+          r.autoClear=false;this.scene.background=null;this.camera.layers.set(1);
+          r.shadowMap.enabled=false;r.shadowMap.autoUpdate=false;r.shadowMap.needsUpdate=false;
+          r.clearDepth();r.render(this.scene,this.camera);
+        }finally{
+          r.autoClear=autoClear;this.scene.background=background;
+          r.shadowMap.enabled=shadows;r.shadowMap.autoUpdate=shadowAutoUpdate;r.shadowMap.needsUpdate=shadowNeedsUpdate;
+        }
+      }
+    }finally{this.camera.layers.mask=cameraMask;}
     this.quad.material=this.blurMaterial;this.blurMaterial.uniforms.source.value=this.sceneTarget.texture;this.blurMaterial.uniforms.threshold.value=.8;this.blurMaterial.uniforms.stepSize.value.set(1.8/this.bloomA.width,0);
     r.setRenderTarget(this.bloomA);r.render(this.postScene,this.postCamera);
     this.blurMaterial.uniforms.source.value=this.bloomA.texture;this.blurMaterial.uniforms.threshold.value=0;this.blurMaterial.uniforms.stepSize.value.set(0,1.8/this.bloomA.height);

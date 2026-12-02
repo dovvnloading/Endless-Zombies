@@ -324,32 +324,47 @@ function buildWeapon(id, materials) {
     for (let i = 0; i < 7; i++) add(.064, .028, -.19 + i * .025, .007, .055, .009, 0x6f776b);
     add(.098, .04, -.10, .095, .024, .035, 0x59645d);
   }
+  // Fabric and gloves use their own matte surface instead of the gun's metalness.
+  const handStart = cells.length;
   // Individual glove fingers, cuffs, and forearm cells are part of the weapon silhouette.
   grid([.016, -.185, .10], [.145, .12, .15], glove, .045);
   for (let i = 0; i < 4; i++) add(.07, -.15 - i * .025, .025, .047, .021, .075, glove[i % 3]);
   add(-.015, -.135, -.015, .05, .035, .10, 0x66624c, -.12); grid([.08, -.25, .245], [.17, .15, .28], [0x2d3632, 0x3d443a, 0x4a4c3d], .05);
   if (id === 'pistol') { grid([-.08, -.20, .075], [.10, .12, .16], glove, .04); grid([-.17, -.28, .24], [.15, .15, .28], [0x3e4438, 0x313b33], .05); }
   else { const z = id === 'shotgun' ? -.47 : -.30; grid([-.033, -.10, z], [.17, .11, .18], glove, .04); for (let i = 0; i < 4; i++) add(-.087, -.05, z - .06 + i * .032, .04, .085, .024, glove[i % 3]); grid([-.17, -.24, z + .16], [.16, .16, .32], [0x394239, 0x424a3c, 0x303a32], .05); }
-  const mesh = new THREE.InstancedMesh(CUBE, materials.voxel, cells.length);
-  for (let i = 0; i < cells.length; i++) { mesh.setMatrixAt(i, cells[i].matrix); mesh.setColorAt(i, cells[i].color); }
-  mesh.instanceMatrix.needsUpdate = true; mesh.instanceColor.needsUpdate = true; mesh.frustumCulled = false; mesh.castShadow = false; mesh.receiveShadow = false;
-  group.add(mesh, slide, magazine); group.userData = { muzzleZ, muzzleY, slide, magazine, mesh }; return group;
+  function instances(parts, material) {
+    const mesh = new THREE.InstancedMesh(CUBE, material, parts.length);
+    for (let i = 0; i < parts.length; i++) { mesh.setMatrixAt(i, parts[i].matrix); mesh.setColorAt(i, parts[i].color); }
+    mesh.instanceMatrix.needsUpdate = true; mesh.instanceColor.needsUpdate = true; mesh.frustumCulled = false; mesh.castShadow = false; mesh.receiveShadow = false;
+    return mesh;
+  }
+  const mesh = instances(cells.slice(0, handStart), materials.voxel);
+  const hands = instances(cells.slice(handStart), materials.hands);
+  group.add(mesh, hands, slide, magazine); group.userData = { muzzleZ, muzzleY, slide, magazine, mesh, hands }; return group;
 }
 
 export class WeaponView {
   constructor(camera) {
-    this.camera = camera; this.root = new THREE.Group(); this.root.position.set(.27, -.27, -.38); camera.add(this.root);
-    this.materials = { voxel: new THREE.MeshStandardMaterial({ roughness: .47, metalness: .44 }), steel: new THREE.MeshStandardMaterial({ color: 0x424c50, roughness: .4, metalness: .75 }) };
+    this.camera = camera; this.root = new THREE.Group(); this.root.name = 'First-person weapon'; this.root.position.set(.27, -.27, -.38); camera.add(this.root);
+    this.previousCameraLayerMask = camera.layers.mask; camera.layers.enable(1); camera.userData.viewModelRoot = this.root;
+    this.materials = { voxel: new THREE.MeshStandardMaterial({ roughness: .47, metalness: .44 }), steel: new THREE.MeshStandardMaterial({ color: 0x424c50, roughness: .4, metalness: .75 }), hands: new THREE.MeshStandardMaterial({ roughness: .94, metalness: .015 }) };
     this.models = new Map(); for (const id of ['pistol', 'smg', 'shotgun']) { const model = buildWeapon(id, this.materials); model.visible = id === 'pistol'; this.models.set(id, model); this.root.add(model); }
     this.current = 'pistol'; this.recoil = 0; this.muzzleTime = 0; this.aim = 0; this.reloadTime = 0; this.reloadDuration = 1.8; this.movePhase = 0; this.meleeTime = 0; this.reducedMotion = false;
     this.light = new THREE.PointLight(0xffc472, 0, 7.5, 2); this.root.add(this.light);
-    this.fill = new THREE.PointLight(0x8caeac, .19, 2.1, 2); this.fill.position.set(-.15, .15, .15); this.root.add(this.fill);
+    // The renderer draws this layer separately. Close world lights such as the
+    // player's flashlight cannot wash out gunmetal and fabric at arm's length.
+    this.lightingRig = new THREE.Group(); this.lightingRig.name = 'Weapon-only neutral lighting'; camera.add(this.lightingRig);
+    this.fill = new THREE.HemisphereLight(0xd4d9d9, 0x333c39, .95); this.lightingRig.add(this.fill);
+    this.key = new THREE.DirectionalLight(0xd8e0df, 2.15); this.key.position.set(-.8, .9, .45);
+    this.key.target.position.set(0, -.16, -.65); this.lightingRig.add(this.key, this.key.target);
     this.flashMaterial = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, toneMapped: false, uniforms: { uAlpha: { value: 0 }, uSeed: { value: 0 } },
       vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
       fragmentShader: 'varying vec2 vUv;uniform float uAlpha;uniform float uSeed;void main(){vec2 p=vUv*2.-1.;float a=atan(p.y,p.x);float r=length(p);float ray=.48+.18*sin(a*6.+uSeed)+.15*sin(a*11.-uSeed);float f=1.-smoothstep(ray*.25,ray,r);float core=1.-smoothstep(0.,.19,r);vec3 c=mix(vec3(5.,1.05,.08),vec3(7.,5.,2.7),core);gl_FragColor=vec4(c,f*uAlpha);}' });
     this.flash = new THREE.Mesh(new THREE.PlaneGeometry(.43, .43), this.flashMaterial); this.flash.visible = false; this.root.add(this.flash);
+    this.root.traverse(object => object.layers.set(1)); this.lightingRig.traverse(object => object.layers.set(1));
+    this.light.layers.set(0); // Muzzle light illuminates the bunker, not the viewmodel.
   }
-  setVisible(value) { this.root.visible = !!value; }
+  setVisible(value) { this.root.visible = !!value; this.lightingRig.visible = !!value; }
   setReducedMotion(value) { this.reducedMotion = !!value; if (value) { this.recoil = 0; this.light.intensity = 0; this.flash.visible = false; } }
   event(event) {
     if (event.type === 'shoot') { this.recoil = this.reducedMotion ? 0 : event.weaponId === 'shotgun' || this.current === 'shotgun' ? 1.5 : 1; this.muzzleTime = this.reducedMotion ? 0 : .062; this.flashMaterial.uniforms.uSeed.value = Math.random() * 20; this.flash.rotation.z = Math.random() * 6.28; }
@@ -378,8 +393,10 @@ export class WeaponView {
     this.flash.scale.setScalar(weaponId === 'shotgun' ? 1.4 : weaponId === 'smg' ? .85 : 1);
   }
   dispose() {
-    this.camera.remove(this.root);
-    for (const model of this.models.values()) { model.userData.mesh.dispose(); for (const part of [model.userData.slide, model.userData.magazine]) part.traverse(child => { if (child.isMesh) child.geometry.dispose(); }); }
+    this.camera.remove(this.root, this.lightingRig);
+    if (this.camera.userData.viewModelRoot === this.root) delete this.camera.userData.viewModelRoot;
+    this.camera.layers.mask = this.previousCameraLayerMask;
+    for (const model of this.models.values()) { model.userData.mesh.dispose(); model.userData.hands.dispose(); for (const part of [model.userData.slide, model.userData.magazine]) part.traverse(child => { if (child.isMesh) child.geometry.dispose(); }); }
     for (const material of Object.values(this.materials)) material.dispose(); this.flash.geometry.dispose(); this.flashMaterial.dispose();
   }
 }
