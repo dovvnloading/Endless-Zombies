@@ -400,8 +400,13 @@ export class BunkerWorld {
     this._solid(7, -17, 5.5, 3.2, 5.8);
     this._box(7, 0.24, -16.4, 6.2, 0.48, 4.5, m.concrete, 0.7);
     this._solid(7, -16.4, 6.2, 4.5, 0.48);
-    this._box(7, 1.42, -15.39, 4.3, 1.34, 0.12, m.orange);
-    this._box(7, 1.52, -15.30, 3.8, 0.52, 0.05, m.fire);
+    this._box(7, 1.42, -15.39, 4.3, 1.34, 0.12, m.grime);
+    const coal = seeded(410);
+    for (let i = 0; i < 52; i++) {
+      const width = .06 + coal() * .32, height = .035 + coal() * .14;
+      const x = 5.1 + coal() * 3.8, y = .83 + coal() * .45;
+      this._box(x, y, -15.25, width, height, .08, i % 6 === 0 ? m.fire : m.orange, .38 + coal() * .48);
+    }
     for (const x of [4.65, 9.35]) this._box(x, 1.5, -15.22, 0.4, 2.0, 0.4, m.rust);
     for (const y of [0.6, 2.32]) this._box(7, y, -15.22, 5, 0.27, 0.4, m.steel);
     for (let x = 5.05; x < 9; x += 0.27) this._box(x, 1.45, -15.07, 0.09, 1.64, 0.2, m.darkSteel);
@@ -697,6 +702,25 @@ export class BunkerWorld {
     }
     const water = new THREE.MeshPhysicalMaterial({ color: 0x213a3a, roughness: 0.14, metalness: 0.42, transparent: true, opacity: 0.71, clearcoat: 1, clearcoatRoughness: 0.08, depthWrite: false });
     for (let i = 0; i < 32; i++) this._decal((r() - 0.5) * 31, (r() - 0.5) * 39, 0.45 + r() * 2, water, 0.35 + r() * 0.6);
+    // A dragged casualty left twin streaks and two bloody palm impressions
+    // beside the field cot. All marks share the gore-controlled material.
+    const trace = seeded(774);
+    for (let i = 0; i < 29; i++) {
+      const t = i / 28, z = 18.65 - t * 8.8;
+      const x = 3.35 - Math.sin(t * 2.7) * .95;
+      for (const side of [-1, 1]) {
+        if (trace() < .23) continue;
+        this._decal(x + side * .18 + trace() * .08, z, .075 + trace() * .115, m.blood, 2.2 + trace() * 1.4);
+      }
+      this._decal(x + (trace() - .5) * 1.65, z + trace() * .26, .02 + .048 * trace(), m.blood);
+    }
+    for (const [x,z,side] of [[2.64,13.1,-1],[3.25,10.8,1]]) {
+      this._decal(x,z,.112,m.blood,1.23);
+      for (let finger=0; finger<4; finger++) {
+        this._decal(x+(finger-1.5)*.054,z-.17+.016*Math.abs(finger-1),.023,m.blood,2.8);
+      }
+      this._decal(x+side*.13,z-.035,.032,m.blood,1.65);
+    }
     for (const [x, z, rad] of [[3.6, 17.7, 0.8], [-4, 3.5, 1.1], [9.4, -10.6, 0.75], [-8, -15, 0.75]]) {
       this._decal(x, z, rad, m.blood, 0.6);
       for (let j = 0; j < 12; j++) this._decal(x + (r() - 0.5) * 2.7, z + (r() - 0.5) * 2.7, 0.025 + r() * 0.12, m.blood);
@@ -706,11 +730,11 @@ export class BunkerWorld {
 
   _lighting() {
     const scene = this.scene;
-    scene.background = new THREE.Color(0x0b151c);
-    scene.fog = new THREE.FogExp2(0x17282d, 0.024);
-    this.hemi = new THREE.HemisphereLight(0xb5cbd4, 0x24241c, 0.95);
+    scene.background = new THREE.Color(0x070c12);
+    scene.fog = new THREE.FogExp2(0x0c171e, 0.031);
+    this.hemi = new THREE.HemisphereLight(0xa6c5d9, 0x26211c, 0.27);
     scene.add(this.hemi);
-    this.moon = new THREE.DirectionalLight(0xb3d6f5, 2.5);
+    this.moon = new THREE.DirectionalLight(0xa5c7ec, 1.15);
     this.moon.position.set(-12, 27, 6);
     this.moon.target.position.set(3, 0, -5);
     this.moon.castShadow = true;
@@ -743,7 +767,7 @@ export class BunkerWorld {
       this._pipe([x, y + 0.25, z], [x, 8.91, z], 0.018, this.mat.grime);
     });
     // Subtle fill keeps dark geometry readable without washing out the fire.
-    const bounce = new THREE.DirectionalLight(0x5b91a0, 0.4);
+    const bounce = new THREE.DirectionalLight(0x678f9c, 0.12);
     bounce.position.set(0, 5, 20); scene.add(bounce);
     this.fill = bounce;
   }
@@ -854,6 +878,10 @@ export class BunkerWorld {
     gradient.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = gradient; ctx.fillRect(0, 0, 64, 64);
     const glowMap = new THREE.CanvasTexture(glowCanvas);
+    this.dust.material.map = glowMap;
+    this.dust.material.size = .043;
+    this.dust.material.opacity = .17;
+    this.embers.material.map = glowMap;
     for (const p of this.practicals) {
       const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowMap, color: p.light.color, transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
       sprite.position.copy(p.light.position); sprite.scale.set(1.7, 1.7, 1.7);
@@ -866,9 +894,9 @@ export class BunkerWorld {
     time = Number(time) || 0;
     const motion = reducedMotion ? 0.12 : 1;
     const flicker = reducedMotion ? 1 : 0.94 + Math.sin(time * 13.4) * 0.045 + Math.sin(time * 7.9) * 0.035;
-    this.fireLight.intensity = 115 * flicker;
+    this.fireLight.intensity = 65 * flicker;
     for (const p of this.practicals) {
-      const powered = p.powered ? (power ? 1.8 : 0.27) : 1;
+      const powered = p.powered ? (power ? 1.6 : 0.20) : (power ? 1.15 : .67);
       const pulse = reducedMotion ? 1 : 0.96 + Math.sin(time * 3.5 + p.phase) * 0.035;
       p.light.intensity = p.intensity * powered * pulse;
       if (p.glow) p.glow.material.opacity = 0.45 * Math.min(powered, 1.3);
@@ -913,7 +941,7 @@ export class BunkerWorld {
   setQuality(quality = 'high') {
     this.quality = quality;
     const low = quality === 'low', medium = quality === 'medium';
-    this.dustCount = low ? 260 : medium ? 600 : 1100;
+    this.dustCount = low ? 120 : medium ? 290 : 490;
     this.emberCount = low ? 45 : medium ? 85 : 140;
     if (this.dust) this.dust.geometry.setDrawRange(0, this.dustCount);
     if (this.embers) this.embers.geometry.setDrawRange(0, this.emberCount);

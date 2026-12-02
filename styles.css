@@ -9,3 +9,9 @@
 @media(max-height:540px){.masthead{top:15px}.hero{top:20vh}.hero .eyebrow{font-size:6px}h1{font-size:63px;margin:15px 0}.premise{margin:12px 0;font-size:10px}.edition{font-size:8px}.primary-button{min-height:44px}.best-record{display:none}.launch-details{font-size:6px}.menu-footer{bottom:10px;padding-top:10px}.location-tag{bottom:18vh}.pause-panel>h2,.death-panel>h2{font-size:40px;margin:12px 0}.pause-panel>p,.death-panel>p{margin-bottom:12px}.secondary-button{padding:12px}.pause-panel>.text-button{margin-top:8px}.pause-panel>.pause-hint{display:none}.death-stats{padding-top:15px;margin:15px 0}.modal{padding:24px}.hud-bottom{bottom:15px}.tutorial{display:none}#move-pad{bottom:95px}#touch-fire{bottom:110px!important}#touch-reload,#touch-melee{bottom:120px}#touch-interact,#touch-grenade{bottom:200px}#touch-switch{bottom:175px}}
 /* Keep the record block above the footer on wide, shallow laptop screens. */
 @media(min-width:1600px) and (min-height:801px) and (max-height:920px){.hero{top:18vh}.best-record{margin-top:18px}.premise{margin:25px 0}}
+
+#touch-light{left:20px;top:78px}
+#lamp-status{flex-basis:100%;text-align:center;color:#a8b3a7;letter-spacing:1px;font-size:7px}
+
+#radio-caption{position:absolute;bottom:23%;left:50%;transform:translateX(-50%);padding:.5em .85em;max-width:85%;width:max-content;background:#071010db;color:#f2ead7;border-left:2px solid #b98057;font:clamp(12px,1.5vw,16px)/1.45 var(--mono);text-align:center;pointer-events:none}#radio-caption:empty{display:none}
+@media(pointer:coarse){#radio-caption{bottom:auto;top:16%;max-width:72%}}

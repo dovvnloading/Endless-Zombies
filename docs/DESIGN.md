@@ -59,7 +59,7 @@ The application ships as native JavaScript ES modules. There is no bundler, npm 
 | Actors and effects | `actors.js` | Reflects simulation state through models, animation, weapon response, gore, and transient effects |
 | Weapon choreography | `weapon-motion.js` | Samples recoil and reload poses without changing gameplay state |
 | Rendering | `renderer.js` | Draws the scene and applies image treatment |
-| Sound | `audio.js` | Converts gameplay and movement events into locally synthesized audio |
+| Sound | `audio.js` | Mixes weapon synthesis, creature recordings and combat music |
 
 The simulation has no dependency on the DOM, Three.js, or Web Audio. It accepts movement and view input, advances state, and emits events. The browser layer uses those events to update presentation. A render effect does not decide whether a shot hit or a purchase succeeded.
 
@@ -109,7 +109,7 @@ For a manual visual pass, inspect each gun while idle, aiming, firing, empty, re
 
 Web Audio generates and mixes the soundscape. Layered noise, oscillators, filters, envelopes, and generated reverberation create gunshots, impacts, mechanical details, footsteps, creature sounds, and ambience. A master gain, filtering, and compression control the mix. Transient voices are bounded and cleaned up, and the system can pause or mute independently from the simulation.
 
-Procedural audio keeps the release self-contained and gives effects a consistent response to gameplay. A later production release could add carefully licensed recordings and authored creature performances; that is a roadmap item rather than a current asset claim.
+The game streams one bundled death metal cue during close encounters. A single nearby enemy or two contacts within twelve metres bring the music up. It fades out when the player escapes or the wave clears. Eight short bunker and creature recordings share the master volume with weapon foley. The gore switch also suppresses the wet kill impact.
 
 ## Performance and compatibility
 
@@ -126,6 +126,15 @@ The Node test suite verifies player collision, pause behavior, wave progression,
 These automated checks do not prove image quality, input feel, WebGL driver compatibility, touch usability, or sustained frame rate. Browser smoke testing and playtesting remain necessary, particularly after changes to event integration, scene complexity, or navigation geometry.
 
 GitHub Actions runs validation for pull requests. A successful main-branch build stages the runtime into `_site`, uploads a Pages artifact, and deploys through the `github-pages` environment. The Pages source must be set to GitHub Actions. GitHub's [custom workflow documentation](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages) describes the hosting configuration; the workflow is included in the repository for reproducibility.
+
+## Radio casting and direction
+
+| Character | ElevenLabs v4 voice | Direction |
+| --- | --- | --- |
+| Lt Vale, station operator | Maven – True Crime & Mystery Narrator (`OtHu0lbpdNTqJVqaxDtR`) | A controlled, quiet count at first contact. After power returns, let the pause between receiver and transmitter carry her realization. |
+| Keller, sentry | Raspy – Convincing and Weary Narrator (`HL6h30e2Rd3SQjMZu1Wz`) | Exhaustion on the locked-door reply, then a short, urgent warning at the first brute. The rough voice distinguishes him over the same radio filter. |
+
+Keep the opening as a single two-speaker take. Keller waits for Vale to finish. The generator and brute lines enter a queue so each can finish if both events occur together. Each plays once per run. Captions follow the speaker change and pausing preserves the position in the take.
 
 ## Expansion plan
 
