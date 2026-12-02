@@ -21,7 +21,7 @@ function advance(sim, seconds, input = {}) {
 function enemy(sim, overrides = {}) {
   sim.round = 1; sim.phase = 'wave';
   const e = sim._spawnEnemy();
-  Object.assign(e, { x: 0, z: 0, speed: 0, ...overrides });
+  Object.assign(e, { x: 0, y: 0, z: 0, speed: 0, arrival: 0, ...overrides });
   sim.unspawned = 0;
   return e;
 }

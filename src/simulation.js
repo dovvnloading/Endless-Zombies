@@ -31,6 +31,43 @@ function rayBox(origin, direction, box, maxDistance = Infinity) {
   return near >= 0 && near <= maxDistance ? near : Infinity;
 }
 
+// Intersect a finite upright cylinder, including its end caps.
+function cylinderHit(p, d, box, clearance, limit) {
+  const cx = (box.minX + box.maxX) / 2, cz = (box.minZ + box.maxZ) / 2;
+  const x = p.x - cx, z = p.z - cz, r = box.radius + clearance;
+  const a = d.x * d.x + d.z * d.z, b = x * d.x + z * d.z, c = x*x + z*z - r*r;
+  let enter = -Infinity, exit = Infinity, cap = false;
+  if (a > 1e-12) {
+    const disc = b*b - a*c;
+    if (disc < 0) return null;
+    const root = Math.sqrt(disc);
+    enter = (-b - root) / a; exit = (-b + root) / a;
+  } else if (c > 0) return null;
+  const lo = box.minY - clearance, hi = box.maxY + clearance;
+  if (Math.abs(d.y) > 1e-9) {
+    const t1 = (lo - p.y) / d.y, t2 = (hi - p.y) / d.y;
+    if (Math.min(t1,t2) > enter) { enter = Math.min(t1,t2); cap = true; }
+    exit = Math.min(exit, Math.max(t1,t2));
+  } else if (p.y < lo || p.y > hi) return null;
+  if (exit < Math.max(0, enter) || enter > limit) return null;
+  const t = Math.max(0, enter);
+  return { t, normal: cap ? { x:0, y:-Math.sign(d.y), z:0 } :
+    { x:(x + d.x*t)/r, y:0, z:(z + d.z*t)/r } };
+}
+
+function localRay(p, d, box) {
+  const cx = (box.minX + box.maxX)/2, cz = (box.minZ + box.maxZ)/2;
+  const c = Math.cos(box.rotation), s = Math.sin(box.rotation);
+  return [{ x:cx + c*(p.x-cx)-s*(p.z-cz), y:p.y, z:cz+s*(p.x-cx)+c*(p.z-cz) },
+    { x:c*d.x-s*d.z, y:d.y, z:s*d.x+c*d.z }];
+}
+
+function surfaceRay(p, d, box, limit) {
+  if (box.radius) return cylinderHit(p, d, box, 0, limit)?.t ?? Infinity;
+  if (box.rotation) [p,d] = localRay(p,d,box);
+  return rayBox(p, d, box, limit);
+}
+
 function raySphere(origin, direction, center, radius) {
   const x = origin.x - center.x, y = origin.y - center.y, z = origin.z - center.z;
   const b = x * direction.x + y * direction.y + z * direction.z;
@@ -72,7 +109,8 @@ const GRENADE_RADIUS = 0.12;
 
 // Sweep the grenade's conservative box-shaped clearance envelope through
 // static geometry. Return the entering face and normalized impact time.
-function sweepBox(origin, delta, box, radius) {
+function sweepBox(origin, delta, box, radius, detectOverlap = false) {
+  if (box.rotation) [origin,delta] = localRay(origin,delta,box);
   let near = -Infinity, far = Infinity, axis = null, sign = 0;
   for (const key of ['x', 'y', 'z']) {
     const cap = key.toUpperCase(), d = delta[key], p = origin[key];
@@ -83,7 +121,13 @@ function sweepBox(origin, delta, box, radius) {
     far = Math.min(far, Math.max(t1, t2));
     if (near > far) return null;
   }
-  return axis && near >= -1e-8 && near <= 1 ? { t: Math.max(0, near), axis, sign } : null;
+  // Effects can originate on a hit face with their clearance already inside it.
+  if (detectOverlap && near < 0 && far > 0) return { t:0, overlapping:true };
+  if (!axis || near < -1e-8 || near > 1) return null;
+  const t = Math.max(0, near);
+  if (!box.rotation || axis === 'y') return { t, axis, sign };
+  const c = Math.cos(box.rotation), s = Math.sin(box.rotation);
+  return { t, normal: axis === 'x' ? { x:c*sign,y:0,z:-s*sign } : { x:s*sign,y:0,z:c*sign } };
 }
 
 export class Simulation {
@@ -106,10 +150,44 @@ export class Simulation {
       spawnPoints: (world.spawnPoints?.length ? world.spawnPoints : DEFAULT_WORLD.spawnPoints).map(p => ({ ...p })),
       playerStart: { x: (bounds.minX + bounds.maxX) / 2, z: bounds.maxZ - 4, yaw: 0, ...(world.playerStart || {}) },
     };
+    // Local broad phase for short particle and grenade sweeps. Overlapping cells share surfaces.
+    this.surfaceCells = new Map();
+    for (const box of [...this.world.obstacles, ...this.world.shotObstacles]) {
+      if (box.movementOnly) continue;
+      const pad = box.rotation ? Math.max(box.maxX-box.minX, box.maxZ-box.minZ)*Math.abs(Math.sin(box.rotation)) : 0;
+      for (let x = Math.floor((box.minX-pad)/4); x <= Math.floor((box.maxX+pad)/4); x++)
+        for (let z = Math.floor((box.minZ-pad)/4); z <= Math.floor((box.maxZ+pad)/4); z++) {
+          const key = x + ',' + z;
+          if (!this.surfaceCells.has(key)) this.surfaceCells.set(key, []);
+          this.surfaceCells.get(key).push(box);
+        }
+    }
     this._buildNavigation();
     this._resetBarricades();
     if (this.player && this.phase === 'menu') this._placePlayer();
     return this;
+  }
+
+  _surfaceActive(box) {
+    return !box.movementOnly && (box.barrierId == null ||
+      this.barricades.some(b => b.id === box.barrierId && box.plankIndex < b.integrity));
+  }
+
+  sweepEnvironment(p, d, radius, detectOverlap = false) {
+    let first = null;
+    const minX = Math.floor((Math.min(p.x,p.x+d.x)-radius)/4), maxX = Math.floor((Math.max(p.x,p.x+d.x)+radius)/4);
+    const minZ = Math.floor((Math.min(p.z,p.z+d.z)-radius)/4), maxZ = Math.floor((Math.max(p.z,p.z+d.z)+radius)/4);
+    for (let x = minX; x <= maxX; x++) for (let z = minZ; z <= maxZ; z++) {
+      const boxes = this.surfaceCells.get(x + ',' + z);
+      if (!boxes) continue;
+      for (const box of boxes) {
+        if (p.y + Math.max(0,d.y) + radius < (box.minY ?? 0) ||
+            p.y + Math.min(0,d.y) - radius > (box.maxY ?? 4) || !this._surfaceActive(box)) continue;
+        const hit = box.radius ? cylinderHit(p,d,box,radius,1) : sweepBox(p,d,box,radius,detectOverlap);
+        if (hit && (!first || hit.t < first.t)) first = hit;
+      }
+    }
+    return first;
   }
 
   _resetBarricades() {
@@ -269,9 +347,18 @@ export class Simulation {
       if (!points.length) points = [...clearAnchors, ...offsets];
     }
     if (!points.length) return null;
+    const facing = this._lookDirection();
+    const concealed = points.filter(p => {
+      const dx = p.x-this.player.x, dz = p.z-this.player.z;
+      return dx*facing.x + dz*facing.z < 0.3*Math.hypot(dx,dz) ||
+        !this._blastClear(this.player, { ...p, y:1.55 });
+    });
+    if (concealed.length) points = concealed;
     const safe = points[Math.min(points.length - 1, Math.floor(spawnRoll * points.length))];
     const maxHealth = Math.round((brute ? 240 : runner ? 62 : 74) * (1 + Math.min(20, this.round - 1) * 0.12));
     const enemy = { id: ++this._serial, x: safe.x, z: safe.z, y: 0, health: maxHealth, maxHealth, type, phase: this.random() * Math.PI * 2, attackTimer: 0.6 + this.random() * 0.4, attackPose: 0, hitFlash: 0, dead: false, deathTime: 0, deathAge: 0, speed: (brute ? 1.16 : runner ? 2.85 : 1.25) * (1 + Math.min(15, this.round - 1) * 0.035), radius, height: brute ? 2.25 : 1.83, yaw: 0, stagger: 0 };
+    enemy.arrival = !concealed.length && this.phase === 'wave' ? 0.65 : 0;
+    enemy.y = enemy.arrival ? -enemy.height-.2 : 0;
     this.enemies.push(enemy);
     this._emit('spawn', { enemy, id: enemy.id, x: enemy.x, z: enemy.z });
     return enemy;
@@ -283,6 +370,11 @@ export class Simulation {
     for (const enemy of this.enemies) {
       enemy.hitFlash = Math.max(0, enemy.hitFlash - dt);
       if (enemy.dead) { enemy.deathAge += dt; continue; }
+      if (enemy.arrival > 0) {
+        enemy.arrival = Math.max(0, enemy.arrival-dt);
+        enemy.y = -(enemy.height+.2)*enemy.arrival/.65;
+        continue;
+      }
       enemy.attackTimer -= dt; enemy.stagger = Math.max(0, enemy.stagger - dt);
       enemy.attackPose = Math.max(0, (enemy.attackPose || 0) - dt);
       const toPlayer = distance(enemy, this.player);
@@ -360,22 +452,21 @@ export class Simulation {
     const traces = []; let shotConnected = false;
     // The same integrity count controls visible planks and their ray blockers.
     // Resolve dynamic surfaces once per shot, not once per shotgun pellet.
-    const shotObstacles = this.world.shotObstacles.filter(o => o.barrierId == null ||
-      this.barricades.some(b => b.id === o.barrierId && o.plankIndex < b.integrity));
-    const obstacles = [...this.world.obstacles, ...shotObstacles];
+    const obstacles = [...this.world.obstacles, ...this.world.shotObstacles].filter(o => this._surfaceActive(o));
     for (let pellet = 0; pellet < weapon.pellets; pellet++) {
       const ray = this._spread(direction, spread);
       let nearest = weapon.range, hitEnemy = null, headshot = false, worldHit = false;
       for (const obstacle of obstacles) {
-        const hit = rayBox(origin, ray, obstacle, nearest);
+        const hit = surfaceRay(origin, ray, obstacle, nearest);
         if (hit < nearest) { nearest = hit; worldHit = true; }
       }
       for (const enemy of this.enemies) {
         if (enemy.dead) continue;
         const brute = enemy.type === 'brute';
-        const headY = brute ? 2.01 : 1.65;
+        const baseY = enemy.y || 0;
+        const headY = baseY + (brute ? 2.01 : 1.65);
         const headDistance = raySphere(origin, ray, { x: enemy.x, y: headY, z: enemy.z }, brute ? 0.27 : 0.22);
-        const bodyDistance = rayBox(origin, ray, { minX: enemy.x - enemy.radius, maxX: enemy.x + enemy.radius, minY: 0.2, maxY: brute ? 1.78 : 1.42, minZ: enemy.z - enemy.radius, maxZ: enemy.z + enemy.radius }, nearest);
+        const bodyDistance = rayBox(origin, ray, { minX: enemy.x - enemy.radius, maxX: enemy.x + enemy.radius, minY: baseY + 0.2, maxY: baseY + (brute ? 1.78 : 1.42), minZ: enemy.z - enemy.radius, maxZ: enemy.z + enemy.radius }, nearest);
         const hitDistance = Math.min(headDistance, bodyDistance);
         if (hitDistance < nearest) { nearest = hitDistance; hitEnemy = enemy; headshot = headDistance <= bodyDistance; }
       }
@@ -443,7 +534,7 @@ export class Simulation {
     const direction = { x: -Math.sin(this.player.yaw), y: 0, z: -Math.cos(this.player.yaw) };
     let closest = null, nearest = 2.0;
     for (const enemy of this.enemies) {
-      if (enemy.dead) continue;
+      if (enemy.dead || (enemy.y || 0) + enemy.height < .35) continue;
       const dx = enemy.x - this.player.x, dz = enemy.z - this.player.z, d = Math.hypot(dx, dz);
       if (d < nearest && (d < 0.01 || (dx * direction.x + dz * direction.z) / d > 0.35) && this._lineOpen(this.player, enemy, 0.04)) { closest = enemy; nearest = d; }
     }
@@ -482,10 +573,21 @@ export class Simulation {
           const t = (boundary - grenade[axis]) / delta[axis];
           if (t >= -1e-8 && t <= 1) consider({ t: Math.max(0, t), axis, sign });
         }
-        for (const obstacle of this.world.obstacles) consider(sweepBox(grenade, delta, obstacle, r));
+        consider(this.sweepEnvironment(grenade, delta, r));
         const t = hit ? hit.t : 1;
         grenade.x += delta.x * t; grenade.y += delta.y * t; grenade.z += delta.z * t;
         if (!hit) break;
+        if (hit.normal) {
+          const n = hit.normal;
+          if (n.y) { hit.axis = 'y'; hit.sign = n.y; }
+          else {
+            const dot = grenade.vx*n.x + grenade.vz*n.z;
+            grenade.vx -= 1.55*dot*n.x; grenade.vz -= 1.55*dot*n.z;
+            grenade.x += n.x*1e-5; grenade.z += n.z*1e-5;
+            remaining *= 1-t;
+            continue;
+          }
+        }
         grenade[hit.axis] += hit.sign * 1e-5;
         const velocity = 'v' + hit.axis;
         if (hit.axis === 'y' && hit.sign === 1) {
@@ -505,14 +607,14 @@ export class Simulation {
 
   _blastClear(origin, target) {
     const direction = { x: target.x - origin.x, y: target.y - origin.y, z: target.z - origin.z };
-    return !this.world.obstacles.some(o => rayBox(origin, direction, o, 1) < 1);
+    return ![...this.world.obstacles, ...this.world.shotObstacles].some(o => this._surfaceActive(o) && surfaceRay(origin, direction, o, 1) < 1);
   }
 
   _explode(grenade) {
     this._emit('explosion', { id: grenade.id, x: grenade.x, y: grenade.y, z: grenade.z, radius: 6.2 });
     for (const enemy of this.enemies) {
-      if (enemy.dead) continue;
-      const target = { x: enemy.x, y: enemy.height * 0.55, z: enemy.z };
+      if (enemy.dead || (enemy.y || 0) + enemy.height < .35) continue;
+      const target = { x: enemy.x, y: Math.max(.15,(enemy.y || 0) + enemy.height * 0.55), z: enemy.z };
       const d = Math.hypot(grenade.x - target.x, grenade.y - target.y, grenade.z - target.z);
       if (d > 6.2) continue;
       const blocked = !this._blastClear(grenade, target);

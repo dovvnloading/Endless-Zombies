@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as THREE from '../vendor/three.module.js';
+import { ActorSystem } from '../src/actors.js';
 import { Simulation } from '../src/simulation.js';
 import { BunkerWorld, createBunkerLayout } from '../src/world.js';
 
@@ -174,4 +176,102 @@ test('fatal attack ends the simulation event stream for that tick', () => {
   assert.equal(sim.phase, 'gameover');
   assert.equal(events.filter(e => e.type === 'attack').length, 1);
   assert.equal(events.at(-1).type, 'gameover');
+});
+
+test('bunker projectiles follow the visible silhouettes of overhead, floor and wall fixtures', () => {
+  const { sim, events } = create(productionMap());
+  function fire(x,y,z,dx,dy,dz) {
+    sim.weapon.ammo = sim.weapon.magSize; sim.shotCooldown = 0;
+    assert.ok(sim.shoot({ origin:{x,y,z}, direction:{x:dx,y:dy,z:dz} }));
+    return events.at(-1).traces[0];
+  }
+  const close = (actual,expected) => assert.ok(Math.abs(actual-expected)<.001, actual+' vs '+expected);
+  assert.ok(fire(1,1.7,13,0,1,0).end.y > 8.6);
+  assert.equal(fire(1,1.7,-7,0,1,0).impact,'range');
+  close(fire(1,1.7,10,0,1,0).end.y,7.95);
+  close(fire(2.4,1,0,0,-1,0).end.y,.165);
+  close(fire(0,1,-1,0,-1,0).end.y,.0625);
+  close(fire(1,1,-2,0,-1,0).end.y,.035);
+  close(fire(0,1.7,-18,0,0,-1).end.z,-20.97);
+  close(fire(-16.1,1.7,-20.2,0,0,1).end.z,-19.22);
+  assert.equal(sim._walkable(-16.1,-19,.3),false);
+  close(fire(14,3.4,-8.25,1,0,0).end.x,17.415);
+  close(fire(14,1.85,-8.25,1,0,0).end.x,17.27);
+  for (const x of [-10.5,10.5]) for (const z of [-12,7]) {
+    assert.ok(fire(x+.7,1.7,z+2,0,0,-1).end.z < z-1);
+    close(fire(x,1.7,z+2,0,0,-1).end.z,z+.525);
+    close(fire(x+.7,.25,z+2,0,0,-1).end.z,z+.825);
+  }
+  assert.ok(fire(16.6,.7,12.3,-1,0,1).end.z > 13);
+  close(fire(16.6,.7,12.3,-1,0,0).end.x,16.19);
+  assert.ok(fire(7,1.7,19.5,-3.7,-1.25,0).end.x < 3);
+  close(fire(7,.85,19.5,-1,0,0).end.x,3.725);
+  assert.ok(fire(-12,1.7,3.36,-4.1,1.35,0).end.x > -16.1);
+  assert.ok(fire(-12,3.05,2.8,-1,0,0).end.x < -16.5);
+  close(fire(15,2.3,-5,1,0,0).end.x,16.61);
+  close(fire(-15,2.1,15,-1,0,0).end.x,-17.26);
+  assert.equal(sim._walkable(16.9,-5,.3),false);
+});
+
+test('swept contacts respect intact roof, track tops, and current barricade integrity', () => {
+  const { sim } = create(productionMap());
+  const sweep = (x,y,z,dx,dy,dz) => sim.sweepEnvironment({x,y,z},{x:dx,y:dy,z:dz},.12);
+  assert.equal(sweep(1,7.6,13,0,2,0).sign,-1);
+  assert.equal(sweep(1,7.6,-7,0,2,0),null);
+  assert.ok(Math.abs(1-sweep(2.4,1,0,0,-1,0).t - (.165+.12))<1e-6);
+  const intact = sweep(-16,1.64,7,-2,0,0);
+  sim.barricades[0].integrity = 0;
+  const broken = sweep(-16,1.64,7,-2,0,0);
+  assert.ok(intact.t < broken.t);
+});
+
+test('spawns favor offscreen anchors and visibly arriving enemies reserve one slot before acting', () => {
+  const { sim } = create({spawnPoints:[{x:0,z:-8},{x:0,z:11}]},()=>0);
+  sim.phase = 'wave'; sim.round = 4;
+  assert.equal(sim._spawnEnemy().z,11);
+  const visible = sim._spawnEnemy();
+  assert.ok(visible.arrival > 0);
+  const start = {x:visible.x,z:visible.z};
+  for (let i=0;i<18;i++) sim._updateEnemies(.04);
+  assert.equal(visible.arrival,0);
+  assert.ok(Math.hypot(visible.x-start.x,visible.z-start.z)>0);
+});
+
+test('shambler and brute falls stay in the arena and clear the furnace, columns and crates', () => {
+  const { sim } = create(productionMap());
+  const actors = new ActorSystem(new THREE.Scene(), { simulation:sim });
+  let id = 0;
+  for (const type of ['shambler','brute']) {
+    for (const [x,z,yaw] of [[-5,-21,0],[7,-13.6,0],[-10.5,-10.6,0],[12.1,11.5,-Math.PI/2]]) {
+      const enemy = { id:++id,x,z,yaw,type,dead:true,deathAge:.65 };
+      actors.update(0,{enemies:[enemy]});
+      const actor = actors.actors.get(id);
+      actor.mesh.computeBoundingBox();
+      actor.group.updateMatrixWorld(true);
+      const bounds = actor.mesh.boundingBox.clone().applyMatrix4(actor.mesh.matrixWorld);
+      assert.ok(bounds.min.z >= -21.7);
+      for (const o of sim.world.obstacles) {
+        if (o.minY > bounds.max.y || o.maxY < bounds.min.y) continue;
+        assert.ok(bounds.max.x <= o.minX || bounds.min.x >= o.maxX ||
+          bounds.max.z <= o.minZ || bounds.min.z >= o.maxZ, JSON.stringify({type,x,z,o,bounds,yaw:actor.group.rotation.y}));
+      }
+    }
+  }
+  actors.dispose();
+});
+
+test('cosmetic fragments settle above the floor, stay on crates and retire on impact faces', () => {
+  const { sim } = create(productionMap());
+  const actors = new ActorSystem(new THREE.Scene(), {simulation:sim});
+  for (const [x,z,top] of [[14.4,-10,1.425],[5,5,.035]]) {
+    actors._particle({x,y:top+.5,z},{x:0,y:-2,z:0},0xffffff,.026,3,{stretch:2});
+    const p = actors.particles.at(-1);
+    for (let i=0;i<40;i++) actors._updateParticles(actors.particles,actors.debrisMesh,.025);
+    assert.ok(actors.particles.includes(p));
+    assert.ok(p.y >= top+.02 && p.y < top+.06);
+  }
+  actors._particle({x:14.4,y:.9,z:-9.23},{x:0,y:0,z:-12},0xffffff,.02,1,{spark:true});
+  actors._updateParticles(actors.sparks,actors.sparkMesh,.05);
+  assert.equal(actors.sparks.length,0);
+  actors.dispose();
 });
