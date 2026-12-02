@@ -107,7 +107,7 @@ function startRun(){
   // These calls stay in the user activation so browsers can unlock sound/capture.
   void audio.unlock();audio.setPaused(false);audio.setMuted(false);
   actors.reset();weaponView.reset();audio.resetWeaponHandling();sim.start();setMode('playing');resetInput();
-  world.syncBarricades(sim.barricades);engine.camera.fov=76;
+  world.syncBarricades(sim.barricades);world.syncStations(sim.stationStates());engine.camera.fov=76;
   yaw=sim.player.yaw;pitch=0;damage=shake=hitTime=scoreTime=0;stepPhase=0;flashlightOn=true;
   hide('menu');hide('menu-shade');hide('pause-screen');hide('death-screen');hide('error-screen');hide('hud',false);
   hide('touch-controls',!isTouch);hide('tutorial',isTouch);
@@ -131,7 +131,7 @@ function resumeRun(){
 }
 function returnToMenu(){
   if(!ready)return;
-  recordRun();setMode('menu');resetInput();releasePointer();sim.reset();actors.reset();weaponView.reset();audio.resetWeaponHandling();world.syncBarricades(sim.barricades);
+  recordRun();setMode('menu');resetInput();releasePointer();sim.reset();actors.reset();weaponView.reset();audio.resetWeaponHandling();world.syncBarricades(sim.barricades);world.syncStations(sim.stationStates());
   damage=shake=hitTime=scoreTime=announcementTime=0;el.announcement.classList.remove('visible');
   hide('hud');hide('pause-screen');hide('death-screen');hide('menu',false);hide('menu-shade',false);
   document.body.classList.remove('aiming','low-health');weaponView.setVisible(false);flashlight.visible=false;
@@ -385,6 +385,7 @@ function frame(now){
     }else if(mode==='dead')damage=Math.max(.22,damage-dt*.2);
     const visualDt=advanceVisuals?dt:0;
     world.syncBarricades(sim.barricades);
+    world.syncStations(sim.stationStates());
     world.update(visualDt,renderTime,mode!=='menu'&&sim.power,settings.reducedMotion);
     actors.update(visualDt,{enemies:mode==='menu'?menuEnemies:sim.enemies,projectiles:mode==='menu'?[]:sim.projectiles,pickups:mode==='menu'?[]:sim.pickups,player:mode==='menu'?engine.camera.position:sim.player,time:renderTime},engine.camera);
     flashlight.visible=flashlightOn&&mode!=='menu';
@@ -417,7 +418,7 @@ async function boot(){
     shotDirection=new THREE.Vector3();shotOrigin=new THREE.Vector3();
     flashlight=new THREE.SpotLight(0xdce8db,65,34,Math.PI/7,.6,1.7);flashlight.position.set(.09,-.06,.05);flashlight.castShadow=false;
     flashTarget=new THREE.Object3D();flashTarget.position.set(0,0,-25);engine.camera.add(flashlight,flashTarget);flashlight.target=flashTarget;flashlight.visible=false;
-    applySettings();audio.setPaused(true);menuCamera();world.update(0,0,false,settings.reducedMotion);
+    applySettings();audio.setPaused(true);menuCamera();world.syncStations(sim.stationStates());world.update(0,0,false,settings.reducedMotion);
     actors.update(0,{enemies:menuEnemies,player:engine.camera.position,time:0},engine.camera);
     engine.render(0,0);
     ready=true;document.body.dataset.ready='true';canvas.dataset.ready='true';

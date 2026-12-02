@@ -6,6 +6,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 const dummy = new THREE.Object3D();
 const color = new THREE.Color();
 const clamp = THREE.MathUtils.clamp;
+const STATION_COLORS = Object.freeze({ offline: 0x96513b, online: 0x87e8c0, unavailable: 0xdfa65b });
 
 function seeded(seed = 1945) {
   let s = seed >>> 0;
@@ -491,42 +492,87 @@ export class BunkerWorld {
     this._sign('ACHTUNG', 'HOCHSPANNUNG  /  LEBENSGEFAHR', -17.5, 4.1, -17, 2.8, 1.2, Math.PI / 2);
   }
 
-  _sign(title, subtitle, x, y, z, width, height, angle = 0, graffiti = false) {
+  _sign(title, subtitle, x, y, z, width, height, angle = 0, graffiti = false, dynamic = false) {
     const canvas = document.createElement('canvas');
     canvas.width = 1024; canvas.height = 384;
     const ctx = canvas.getContext('2d');
-    if (!graffiti) {
-      ctx.fillStyle = '#171e1c'; ctx.fillRect(0, 0, 1024, 384);
-      ctx.strokeStyle = '#737265'; ctx.lineWidth = 9; ctx.strokeRect(14, 14, 996, 356);
-      ctx.strokeStyle = '#b5a778'; ctx.lineWidth = 2; ctx.strokeRect(26, 26, 972, 332);
-    }
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillStyle = graffiti ? '#86362c' : '#d0c7a7';
-    ctx.font = `900 ${graffiti ? 138 : 114}px Arial, sans-serif`;
-    ctx.fillText(title, 512, 152, 920);
-    ctx.font = 'bold 42px Arial, sans-serif';
-    ctx.fillStyle = graffiti ? '#86362c' : '#9b9f8d';
-    ctx.fillText(subtitle, 512, 268, 925);
-    for (let i = 0; i < 160; i++) {
-      ctx.fillStyle = `rgba(13,20,17,${this.random() * 0.45})`;
-      ctx.fillRect(this.random() * 1024, this.random() * 384, 1 + this.random() * 25, 1 + this.random() * 4);
-    }
+    // Sample the weathering once, in the original seeded order. Updating a
+    // station must not flicker its scratches or advance the world RNG.
+    const scratches = Array.from({ length: 160 }, () => [
+      this.random() * 0.45, this.random() * 1024, this.random() * 384,
+      1 + this.random() * 25, 1 + this.random() * 4,
+    ]);
     const map = new THREE.CanvasTexture(canvas); map.colorSpace = THREE.SRGBColorSpace;
-    const mat = new THREE.MeshStandardMaterial({ map, roughness: 0.9, transparent: graffiti, emissive: 0x293b32, emissiveIntensity: 0.16, side: THREE.DoubleSide });
+    let previousTitle, previousSubtitle;
+    const redraw = (nextTitle, nextSubtitle) => {
+      if (nextTitle === previousTitle && nextSubtitle === previousSubtitle) return;
+      previousTitle = nextTitle; previousSubtitle = nextSubtitle;
+      if (!graffiti) {
+        ctx.fillStyle = '#171e1c'; ctx.fillRect(0, 0, 1024, 384);
+        ctx.strokeStyle = '#737265'; ctx.lineWidth = 9; ctx.strokeRect(14, 14, 996, 356);
+        ctx.strokeStyle = '#b5a778'; ctx.lineWidth = 2; ctx.strokeRect(26, 26, 972, 332);
+      }
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = graffiti ? '#86362c' : '#d0c7a7';
+      ctx.font = `900 ${graffiti ? 138 : 114}px Arial, sans-serif`;
+      ctx.fillText(nextTitle, 512, 152, 920);
+      ctx.font = 'bold 42px Arial, sans-serif';
+      ctx.fillStyle = graffiti ? '#86362c' : '#9b9f8d';
+      ctx.fillText(nextSubtitle, 512, 268, 925);
+      for (const [alpha, sx, sy, sw, sh] of scratches) {
+        ctx.fillStyle = `rgba(13,20,17,${alpha})`;
+        ctx.fillRect(sx, sy, sw, sh);
+      }
+      map.needsUpdate = true;
+    };
+    redraw(title, subtitle);
+    const mat = new THREE.MeshStandardMaterial({ map, roughness: 0.9, transparent: graffiti, emissive: 0x293b32, emissiveIntensity: 0.16, side: dynamic ? THREE.FrontSide : THREE.DoubleSide });
     const mesh = this._mesh(new THREE.PlaneGeometry(width, height), mat, x, y, z);
     mesh.rotation.y = angle; mesh.castShadow = false;
+    if (dynamic) {
+      mesh.userData.dynamic = true;
+      mesh.userData.redrawSign = redraw;
+    }
     return mesh;
   }
 
   _stationMarker(station, x, y, z, angle = 0) {
-    const cost = station.cost ? `${station.cost.toLocaleString('en-US')} PTS` : 'HOLD THE LINE';
-    this._sign(station.label, `[ E ]  ${cost}`, x, y, z, 2.55, 0.75, angle);
+    // Permanent equipment name above the live action, not a stale price plaque.
+    const title = station.type === 'power' ? 'GENERATOR' : station.type === 'upgrade' ? 'WEAPON OVERCLOCK' : station.label;
+    const mesh = this._sign(title, '', x, y, z, 2.55, 0.75, angle, false, true);
+    this.stationSigns.set(station.id, { mesh, title });
     const ring = this._mesh(new THREE.RingGeometry(0.42, 0.47, 24), new THREE.MeshBasicMaterial({ color: station.type === 'power' ? 0xdfa65b : 0x63d5b1, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false }), station.x, 0.07, station.z);
     ring.rotation.x = -Math.PI / 2; ring.castShadow = false;
   }
 
+  _stationIndicator(id, x, y, z, sx, sy, sz) {
+    // Dedicated materials: changing a station cannot recolor shared green props.
+    const material = new THREE.MeshBasicMaterial({ color: STATION_COLORS.offline, toneMapped: false });
+    this.stationIndicators.set(id, material);
+    this._box(x, y, z, sx, sy, sz, material);
+  }
+
+  syncStations(states) {
+    for (const station of states) {
+      const sign = this.stationSigns.get(station.id);
+      if (sign) {
+        let subtitle = station.prompt;
+        if (station.enabled) {
+          if (station.repairCooldown > 0) subtitle = 'REPAIRING';
+          else subtitle = `[ E ]  ${station.prompt}${station.cost ? ` · ${station.cost.toLocaleString('en-US')} PTS` : ''}`;
+        } else if (station.type === 'health' || station.type === 'medic') subtitle = 'HEALTH FULL';
+        sign.mesh.userData.redrawSign(sign.title, subtitle);
+      }
+      const material = this.stationIndicators.get(station.id);
+      const nextColor = STATION_COLORS[station.status];
+      if (material && nextColor !== undefined && material.color.getHex() !== nextColor) material.color.setHex(nextColor);
+    }
+  }
+
   _stations() {
     const m = this.mat, stations = this.collision.stations;
+    this.stationSigns = new Map();
+    this.stationIndicators = new Map();
     this._box(-14, 0.25, -17.5, 3.4, 0.5, 2.1, m.concrete, 0.68);
     this._box(-14, 1.2, -17.5, 2.8, 1.5, 1.7, m.darkSteel);
     this._solid(-14, -17.5, 3.4, 2.1, 2.2);
@@ -536,7 +582,7 @@ export class BunkerWorld {
       for (let i = 0; i < 9; i++) this._box(x, 2.12, -18.06 + i * 0.14, 0.86, 0.08, 0.065, m.rust);
     }
     this._box(-14, 1.6, -16.58, 0.55, 0.9, 0.18, m.rust);
-    this._box(-14, 1.83, -16.46, 0.32, 0.2, 0.04, m.green);
+    this._stationIndicator(stations[0].id ?? 'power', -14, 1.83, -16.46, 0.32, 0.2, 0.04);
     this._box(-14, 1.44, -16.35, 0.10, 0.30, 0.10, m.red);
     this._stationMarker(stations[0], -14, 3.0, -17.1);
     this._box(-17.35, 1.6, 15, 0.18, 1.5, 2.1, m.darkSteel);
@@ -558,11 +604,11 @@ export class BunkerWorld {
       this._solid(x, 18.35, 0.64, 0.86, 0.55, 0.67);
       this._box(x, 0.94, 17.92, 0.26, 0.08, 0.02, m.sandbag, 1.6);
     }
-    this._stationMarker(stations[3], 14.3, 2.2, 18.32);
+    this._stationMarker(stations[3], 14.3, 2.2, 18.32, Math.PI);
     this._box(-16.1, 0.35, 2.8, 1.7, 0.7, 2, m.steel);
     this._box(-16.1, 1.4, 2.8, 1.25, 1.8, 1.5, m.darkSteel);
     this._solid(-16.1, 2.8, 1.7, 2, 2.6);
-    this._box(-15.43, 1.5, 2.8, 0.08, 0.85, 0.85, m.green);
+    this._stationIndicator(stations[4].id ?? 'upgrade', -15.43, 1.5, 2.8, 0.08, 0.85, 0.85);
     for (const z of [2.24, 3.36]) {
       this._pipe([-16.1, 2.0, z], [-16.1, 3.5, z], 0.12, m.steel);
       for (let y = 2.2; y < 3.6; y += 0.23) this._mesh(new THREE.TorusGeometry(0.25, 0.045, 4, 12), m.rust, -16.1, y, z).rotation.x = Math.PI / 2;
@@ -572,7 +618,7 @@ export class BunkerWorld {
     this._solid(0, 20.64, 1.6, 0.6, 2.3);
     this._box(0, 1.35, 20.36, 0.62, 0.16, 0.04, m.red);
     this._box(0, 1.35, 20.35, 0.16, 0.62, 0.05, m.red);
-    this._stationMarker(stations[5], 0, 2.8, 20.35);
+    this._stationMarker(stations[5], 0, 2.8, 20.35, Math.PI);
     this._stationMarker(stations[6], -17.12, 4.26, 7, Math.PI / 2);
   }
 
@@ -635,7 +681,7 @@ export class BunkerWorld {
       [15.3, 4.7, -5.1, 0xffa466, 50, 15],
       [-16, 4.6, 12.5, 0x6ac8b1, 45, 14],
       [12, 4.3, 16.6, 0xffb879, 43, 14],
-      [-14.7, 2.6, 2.8, 0x4ee6a8, 19, 11],
+      [-16.4, 4.4, 3.9, 0x4ee6a8, 19, 11],
     ];
     this.practicals = [];
     practicals.forEach(([x, y, z, c, intensity, distance], i) => {

@@ -544,25 +544,38 @@ export class Simulation {
       const d = distance(station, this.player);
       if (d < range && this._lineOpen(this.player, station)) { nearest = station; range = d; }
     }
-    if (!nearest) return null;
-    const s = nearest, type = s.type;
+    return nearest ? { ...this.stationState(nearest), distance: range } : null;
+  }
+
+  // One authoritative action description for both the HUD and world-space signs.
+  // Unlike nearestStation(), this does not depend on player position or line of sight.
+  stationState(s) {
+    const type = s.type;
     const weaponId = s.weaponId || (type === 'weapon' ? s.weapon : type);
     const weapon = this.weapons.find(w => w.id === weaponId);
     const barrier = this.barricades.find(b => b.id === s.id);
     const cost = s.cost ?? weapon?.cost ?? (type === 'power' || type === 'generator' ? 1000 : type === 'upgrade' ? 2500 : type === 'armor' ? 1500 : type === 'health' ? 300 : 250);
-    let prompt = s.label || 'INTERACT', enabled = true, actionCost = cost;
+    let prompt = s.label || 'INTERACT', enabled = true, actionCost = cost, status;
     if (weapon) {
       if (weapon.owned) { prompt = `REFILL ${weapon.name} AMMO`; actionCost = Math.ceil(((s.cost ?? weapon.cost) || 500) / 3); }
       else prompt = `BUY ${weapon.name}`;
     } else if (type === 'ammo') prompt = 'REFILL ALL AMMUNITION';
-    else if (type === 'power' || type === 'generator') { prompt = this.power ? 'POWER RESTORED' : 'RESTORE POWER'; enabled = !this.power; }
-    else if (type === 'upgrade') { prompt = !this.power ? 'REQUIRES POWER' : this.weapon.upgraded ? 'WEAPON FULLY UPGRADED' : `UPGRADE ${this.weapon.name}`; enabled = this.power && !this.weapon.upgraded; }
+    else if (type === 'power' || type === 'generator') {
+      prompt = this.power ? 'POWER RESTORED' : 'RESTORE POWER'; enabled = !this.power;
+      status = this.power ? 'online' : 'offline';
+    } else if (type === 'upgrade') {
+      prompt = !this.power ? 'REQUIRES POWER' : this.weapon.upgraded ? 'WEAPON FULLY UPGRADED' : `UPGRADE ${this.weapon.name}`;
+      enabled = this.power && !this.weapon.upgraded;
+      status = !this.power ? 'offline' : enabled ? 'online' : 'unavailable';
+    }
     else if (barrier) { prompt = barrier.integrity >= barrier.maxIntegrity ? 'BARRICADE SECURE' : 'REPAIR BARRICADE · +25'; enabled = barrier.integrity < barrier.maxIntegrity; actionCost = 0; }
     else if (type === 'health' || type === 'medic') { prompt = 'RESTORE HEALTH'; enabled = this.player.health < this.player.maxHealth; }
     else if (type === 'armor') { prompt = this.player.maxHealth >= 150 ? 'ARMOR EQUIPPED' : 'BUY TRAUMA ARMOR'; enabled = this.player.maxHealth < 150; }
-    return { ...s, cost: actionCost, prompt, enabled, distance: range, affordable: this.player.points >= actionCost,
+    return { ...s, cost: actionCost, prompt, enabled, status, affordable: this.player.points >= actionCost,
       integrity: barrier?.integrity, maxIntegrity: barrier?.maxIntegrity, repairCooldown: barrier?.cooldown ?? 0 };
   }
+
+  stationStates() { return this.world.stations.map(station => this.stationState(station)); }
 
   interact() {
     if (!this.active) return false;
