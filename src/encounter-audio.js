@@ -1,6 +1,7 @@
 import { RadioChannel, radioCues } from './radio.js';
+import { BunkerAmbience, productionEffects, playProductionEvent, roomBeds } from './sound-design.js';
 const effects = ['duct-answer', 'shambler-breath', 'runner-inhale', 'brute-call', 'breach', 'wet-impact', 'contactor', 'carrier-bed',
-  'board-knock', 'board-strain', 'attack-bark', 'attack-rasp'];
+  'board-knock', 'board-strain', 'attack-bark', 'attack-rasp', ...productionEffects];
 
 function asset(name) {
   const url = new URL('../assets/audio/' + name, import.meta.url);
@@ -11,9 +12,12 @@ function asset(name) {
 export class EncounterAudio {
   constructor(context, output) {
     this.context = context;
-    this.output = output;
     this.buffers = new Map();
+    this.pending = new Map();
     this.active = new Set();
+    this.sceneBus = context.createGain();
+    this.sceneBus.connect(output);
+    this.ambience = new BunkerAmbience(context, this.sceneBus, this.buffers);
     this.nextCue = new Map();
     this.gore = true;
     this.music = new Audio(asset('bunker-combat.mp3'));
@@ -27,7 +31,7 @@ export class EncounterAudio {
     const speech = context.createGain();
     speech.gain.value = .80;
     speech.connect(output);
-    this.radio = new RadioChannel(context, speech, musicDuck, this.buffers);
+    this.radio = new RadioChannel(context, speech, musicDuck, this.buffers, this.sceneBus);
   }
   start() {
     this.stop();
@@ -35,22 +39,40 @@ export class EncounterAudio {
     this.audible = false;
     this.answered = false;
     this.nextAttack = 'attack-bark';
+    this.powered = false;
+    this.aiming = false;
+    this.walker = null;
     this.player = null;
     this.age = 0;
     this.radio.request('opening');
     this.music.currentTime = 0;
     this.resume();
     if (!this.loading) {
-      const load = async key => {
-        try {
-          const response = await fetch(asset(key + '.ogg'));
-          if (response.ok) this.buffers.set(key, await this.context.decodeAudioData(await response.arrayBuffer()));
-        } catch { /* The game's synthesized mix remains available offline. */ }
-      };
-      this.loading = Promise.all(Object.keys(radioCues).map(key => load('radio-' + key)))
+      this.loading = Promise.all(Object.keys(radioCues).map(key => this.load('radio-' + key)))
         .then(() => { this.radioReady = true; });
-      void Promise.all(effects.map(load));
+      const firstContact = ['carrier-bed', 'bunker-air', 'report-pistol', 'step-stone', 'step-stone-return', 'lamp', 'duct-answer'];
+      const queue = [...new Set([...firstContact, ...effects, ...roomBeds.filter(bed => bed.key !== 'generator-drive').map(bed => bed.key)])];
+      const worker = async () => {
+        while (queue.length) await this.load(queue.shift());
+      };
+      this.effectsReady = Promise.all(Array.from({ length: 5 }, worker));
     }
+  }
+  prepareInterface() {
+    this.interfaceLoading ??= Promise.all(['selector', 'manual-paper'].map(key => this.load(key)));
+  }
+  load(key) {
+    if (this.buffers.has(key)) return Promise.resolve();
+    if (!this.pending.has(key)) {
+      this.pending.set(key, this.decode(key).finally(() => this.pending.delete(key)));
+    }
+    return this.pending.get(key);
+  }
+  async decode(key) {
+    try {
+      const response = await fetch(asset(key + '.ogg'));
+      if (response.ok) this.buffers.set(key, await this.context.decodeAudioData(await response.arrayBuffer()));
+    } catch { /* Synthesized feedback remains available if a recording fails to load. */ }
   }
   resume() {
     if (this.running) {
@@ -62,6 +84,8 @@ export class EncounterAudio {
     this.paused = true;
     this.radio.pause();
     this.music.pause();
+    this.ambience.stop();
+    this.walker = null;
     for (const voice of this.active) voice.stop();
     this.active.clear();
     this.bed = null;
@@ -74,12 +98,17 @@ export class EncounterAudio {
     this.musicGain.gain.cancelScheduledValues(this.context.currentTime);
     this.musicGain.gain.setValueAtTime(0, this.context.currentTime);
   }
-  play(key, level, position, cooldown = 0, loop = false) {
+  play(key, level, position, cooldown = 0, loop = false, rate = 1) {
+    if (!this.running || this.paused) return;
+    return this.voice(key, level, position, cooldown, loop, rate);
+  }
+  voice(key, level, position, cooldown = 0, loop = false, rate = 1) {
     const buffer = this.buffers.get(key), now = this.context.currentTime;
-    if (!this.running || this.paused || !buffer || this.active.size >= 9 || now < (this.nextCue.get(key) || 0)) return;
+    if (!buffer || this.active.size >= 20 || now < (this.nextCue.get(key) || 0)) return;
     const source = this.context.createBufferSource(), gain = this.context.createGain();
     source.buffer = buffer;
     source.loop = loop;
+    source.playbackRate.value = rate;
     const pan = this.context.createStereoPanner?.();
     if (pan && position && this.player) {
       const dx = position.x - this.player.x, dz = position.z - this.player.z, distance = Math.hypot(dx, dz);
@@ -88,7 +117,7 @@ export class EncounterAudio {
     }
     gain.gain.value = level;
     source.connect(gain);
-    if (pan) gain.connect(pan).connect(this.output); else gain.connect(this.output);
+    if (pan) gain.connect(pan).connect(this.sceneBus); else gain.connect(this.sceneBus);
     this.active.add(source);
     this.nextCue.set(key, now + cooldown);
     source.onended = () => { this.active.delete(source); source.disconnect(); gain.disconnect(); pan?.disconnect(); };
@@ -99,6 +128,7 @@ export class EncounterAudio {
     if (!this.running || this.paused) return;
     this.player = player;
     this.age += dt;
+    this.ambience.update(player, this.powered, this.age);
     if (this.radioReady && this.age > .45) this.radio.update();
     if (!this.bed) this.bed = this.play('carrier-bed', .08, null, 0, true);
     if (this.age > 1.2 && !this.answered) this.answered = !!this.play('duct-answer', .25, { x: -4, z: 6 });
@@ -114,14 +144,38 @@ export class EncounterAudio {
       this.audible = combat;
       this.musicGain.gain.setTargetAtTime(combat ? .34 : 0, this.context.currentTime, combat ? .35 : .85);
     }
+    this.updatePursuit(closest, distance);
     if (closest && distance < 10 && this.context.currentTime >= (this.nextCue.get('creature') || 0)) {
       const cue = { runner: 'runner-inhale', brute: 'brute-call', shambler: 'shambler-breath' }[closest.type];
       if (this.play(cue, .52, closest)) this.nextCue.set('creature', this.context.currentTime + 4 + Math.random() * 3);
     }
   }
+  updatePursuit(enemy, distance) {
+    if (!enemy || distance > 14 || enemy.arrival > 0 || enemy.attackPose > 0) {
+      this.walker = null;
+      return;
+    }
+    if (!this.walker || this.walker.id !== enemy.id) {
+      this.walker = { id: enemy.id, x: enemy.x, z: enemy.z, travel: 0 };
+      return;
+    }
+    const gait = this.walker;
+    gait.travel += Math.min(.8, Math.hypot(enemy.x - gait.x, enemy.z - gait.z));
+    gait.x = enemy.x;
+    gait.z = enemy.z;
+    const stride = enemy.type === 'runner' ? 1.24 : enemy.type === 'brute' ? 1.40 : .94;
+    if (gait.travel < stride) return;
+    gait.travel %= stride;
+    this.play(enemy.type, enemy.type === 'brute' ? .52 : .36, enemy, .30, false, .93 + Math.random() * .14);
+  }
   event(event) {
     if (!this.running || this.paused) return;
-    if (event.type === 'power') this.radio.request('power');
+    playProductionEvent(this, event);
+    if (event.type === 'power') {
+      this.radio.request('power');
+      if (!this.powered) void this.load('generator-drive');
+      this.powered = true;
+    }
     if (event.type === 'spawn' && event.enemy?.type === 'brute') this.radio.request('brute');
     if (event.type === 'kill' && this.gore) this.play('wet-impact', .34, event, .28);
     if (event.type === 'attack' && this.context.currentTime >= (this.nextCue.get('attack') ?? 0)) {

@@ -1,0 +1,72 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { BunkerAmbience, playProductionEvent, productionEffects, roomBeds } from '../src/sound-design.js';
+import { EncounterAudio } from '../src/encounter-audio.js';
+import { BunkerWorld } from '../src/world.js';
+import { AudioEngine } from '../src/audio.js';
+
+test('every production sample ships as an Ogg and has a distinct key', () => {
+  const keys = [...productionEffects, ...roomBeds.map(b => b.key)];
+  assert.equal(new Set(keys).size, keys.length);
+  for (const key of keys) {
+    const file = fs.readFileSync(new URL('../assets/audio/'+key+'.ogg',import.meta.url));
+    assert.equal(file.toString('ascii',0,4),'OggS',key);
+    assert.ok(file.length > 1000,key);
+  }
+});
+
+test('distinct materials, supplies and enemy types reach their recorded cues', () => {
+  const heard = [], audio = { play(key) { heard.push(key); } };
+  function check(event, keys) {
+    heard.length = 0;
+    playProductionEvent(audio,event);
+    assert.deepEqual(heard,keys);
+  }
+  for (const material of ['wood','steel','canvas','masonry']) {
+    check({type:'shoot',weapon:'smg',traces:[{impact:'world',material,end:{x:4,z:2}}]},['report-smg',material==='masonry'?'wall-chip':'impact-'+material]);
+  }
+  check({type:'shoot',weapon:'shotgun',traces:[{impact:'range'}]},['report-shotgun']);
+  for (const type of ['runner','shambler','brute']) check({type:'kill',enemy:{type}},['fall',type+'-end']);
+  for (const [pickupType, key] of [['health','medic'],['points','salvage'],['ammo','ammo']]) check({type:'pickup',pickupType},[key]);
+  check({type:'purchase',stationType:'repair'},[]);
+  check({type:'repair'},['repair']);
+  check({type:'hit',enemy:{health:0}},[]);
+  check({type:'melee',hit:false},[]);
+});
+
+test('surface, foot side and sprint gear follow the existing gait clock', () => {
+  const world = Object.assign(Object.create(BunkerWorld.prototype), {puddles:[{x:0,z:2,width:1,length:.5}]});
+  const audio = new AudioEngine(), sounds = [];
+  audio.encounter = { play(key) { sounds.push(key); return {}; } };
+  assert.equal(world.footSurface(2.42,1),'rail');
+  assert.equal(world.footSurface(0,2),'water');
+  assert.equal(world.footSurface(0,5),'stone');
+  audio._footstep(false,()=>world.footSurface(2.42,1));
+  audio._footstep(true,()=>world.footSurface(0,2));
+  assert.deepEqual(sounds,['step-rail','gear','step-water-return']);
+});
+
+test('pursuit gives steps to moving threats and never accumulates travel on a stationary attacker', () => {
+  const sounds=[], audio=Object.assign(Object.create(EncounterAudio.prototype),{play(key){sounds.push(key);}});
+  const enemy={id:4,type:'runner',x:0,z:0};
+  for(const x of [0,0,.7,1.4]) {enemy.x=x;audio.updatePursuit(enemy,6);}
+  enemy.attackPose=.3;audio.updatePursuit(enemy,1);
+  enemy.attackPose=0;audio.updatePursuit(enemy,1);
+  assert.deepEqual(sounds,['runner']);
+});
+
+test('room loops follow the listener, switch with power, resume at phase and stop on pause', () => {
+  const starts=[],levels=[],stops=[];
+  function node(){return {connect(to){return to;},disconnect(){}};}
+  const ctx={currentTime:1,createGain(){return {...node(),gain:{setTargetAtTime(v){levels.push(v);}}};},
+    createStereoPanner(){return {...node(),pan:{setTargetAtTime(){}}};},
+    createBufferSource(){return {...node(),start(_,offset){starts.push(offset);},stop(){stops.push(true);}};}};
+  const beds=new BunkerAmbience(ctx,{},new Map(roomBeds.map(b=>[b.key,{duration:10}])));
+  beds.update({x:7,z:-14,yaw:0},false,12);
+  assert.deepEqual([...beds.voices.keys()],['bunker-air','furnace-draft']);
+  beds.update({x:-14,z:-16,yaw:1},true,13);
+  assert.deepEqual(starts,[2,2,3]);assert.ok(levels.includes(0));assert.ok(levels.includes(.34));
+  beds.stop();assert.equal(beds.voices.size,0);assert.equal(stops.length,3);
+  beds.update({x:-14,z:-16,yaw:1},true,13);assert.deepEqual(starts.slice(-2),[3,3]);
+});

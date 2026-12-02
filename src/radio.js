@@ -11,10 +11,11 @@ export const radioCues = {
 };
 
 export class RadioChannel {
-  constructor(context, output, musicDuck, buffers) {
+  constructor(context, output, musicDuck, buffers, sceneDuck) {
     this.context = context;
     this.output = output;
     this.musicDuck = musicDuck;
+    this.sceneDuck = sceneDuck;
     this.buffers = buffers;
     this.reset();
   }
@@ -41,6 +42,7 @@ export class RadioChannel {
       this.source = null;
     }
     this.musicDuck.gain.setTargetAtTime(1, now, .12);
+    this.sceneDuck?.gain.setTargetAtTime(1, now, .18);
     this.caption('');
   }
   caption(text) {
@@ -69,6 +71,7 @@ export class RadioChannel {
         this.source.buffer = buffer;
         this.source.connect(this.output);
         this.musicDuck.gain.setTargetAtTime(.31, now, .045);
+        this.sceneDuck?.gain.setTargetAtTime(.65, now, .045);
         this.source.start(0, elapsed);
       }
     }

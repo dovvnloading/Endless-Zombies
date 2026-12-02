@@ -247,7 +247,10 @@ export class AudioEngine {
   setPaused(paused) {
     this.paused = Boolean(paused);
     if (this.paused) this.encounter?.pause(); else this.encounter?.resume();
-    if (this.paused) this.resetWeaponHandling();
+    if (this.paused) {
+      this.resetWeaponHandling();
+      for (const voice of this.voices) voice.finish();
+    }
     if (!this.context || !this.gameGate) return;
     const now = this.context.currentTime;
     this.gameGate.gain.cancelScheduledValues(now);
@@ -293,6 +296,8 @@ export class AudioEngine {
   }
 
   _weaponCue(type, weaponId) {
+    const mechanical = { remove: 'mag-out', seat: 'mag-seat', action: 'bolt-travel', shell: 'shell-feed', pump: 'pump-slide' };
+    this.encounter?.play(mechanical[type], type === 'shell' ? .19 : .26, null, .055, false, weaponId === 'smg' ? .88 : 1);
     const weight = weaponId === 'smg' ? 0.82 : 1;
     if (type === 'remove') {
       this._noise({ kind: 'pink', type: 'bandpass', frequency: 1150 * weight, endFrequency: 540, volume: 0.043, duration: 0.065, pan: -0.12, wet: 0.06 });
@@ -424,8 +429,12 @@ export class AudioEngine {
     }
   }
 
-  _footstep(sprint) {
+  _footstep(sprint, surface) {
     const side = (this.lastFoot = !this.lastFoot) ? -0.14 : 0.14;
+    const material = surface?.() || 'stone';
+    const key = 'step-' + material + (this.lastFoot ? '' : '-return');
+    if (sprint) this.encounter?.play('gear', .12, null, .56, false, .94 + Math.random() * .1);
+    if (this.encounter?.play(key, sprint ? .38 : .27, null, .1, false, .96 + Math.random() * .08)) return;
     this._noise({ kind: 'brown', frequency: 420, endFrequency: 110, volume: sprint ? 0.115 : 0.078, duration: 0.16, pan: side, wet: 0.27 });
     this._noise({ type: 'highpass', frequency: 1850, volume: sprint ? 0.026 : 0.018, duration: 0.075, delay: 0.016, pan: side, wet: 0.15 });
     this._tone(randomBetween(72, 96), { end: 44, volume: sprint ? 0.085 : 0.05, duration: 0.1, pan: side, wet: 0.1 });
@@ -459,10 +468,11 @@ export class AudioEngine {
     }
   }
 
-  update(dt, { health = 100, round = 1, threat = 0, moving = false, sprinting = false } = {}) {
+  update(dt, { health = 100, round = 1, threat = 0, moving = false, sprinting = false, surface, stamina = 100 } = {}) {
     if (!this._ready()) return;
     dt = clamp(Number(dt) || 0, 0, 0.25);
     const danger = clamp(Number(threat) || 0, 0, 1);
+    if (stamina < 25 && moving) this.encounter?.play('player-breath', .29, null, 3.3);
     const healthPressure = clamp((48 - Number(health)) / 48, 0, 1);
     this.unhealthy = healthPressure;
     const now = this.context.currentTime;
@@ -474,7 +484,7 @@ export class AudioEngine {
     if (moving) {
       this.stepClock -= dt;
       if (this.stepClock <= 0) {
-        this._footstep(Boolean(sprinting));
+        this._footstep(Boolean(sprinting), surface);
         this.stepClock = sprinting ? 0.29 : 0.44;
       }
     } else {
@@ -510,7 +520,13 @@ export class AudioEngine {
     }
     if (!this._ready()) return;
     switch (type) {
+      case 'ui':
+        this._noise({ type: 'bandpass', frequency: event.paper ? 1800 : 950, volume: .04, duration: event.paper ? .10 : .027, wet: .02 });
+        this.encounter?.voice(event.paper ? 'manual-paper' : 'selector', .19, null, .09);
+        break;
       case 'shoot':
+        if (event.upgraded) this._tone(715, { end: 195, type: 'triangle', cutoff: 1600, volume: .055, duration: .115, wet: .38 });
+        if (event.ammo === 0) this._noise({ type:'bandpass', frequency:2340, endFrequency:920, volume:.06, duration:.07, delay:.11, wet:.05 });
         this._shot(event.weaponId || event.weapon?.id || event.weapon || 'pistol');
         break;
       case 'reload':
@@ -564,6 +580,15 @@ export class AudioEngine {
         this._tone(520, { volume: 0.045, duration: 0.12, wet: 0.3 });
         this._tone(780, { volume: 0.037, duration: 0.20, delay: 0.07, wet: 0.5 });
         this._noise({ type: 'highpass', frequency: 3200, volume: 0.025, duration: 0.08, wet: 0.1 });
+        break;
+      case 'pickupdrop':
+        this._tone(940, { end: 710, type:'triangle', volume:.032, duration:.12, wet:.35 });
+        break;
+      case 'pickupfade':
+        this._tone(620, { end: 270, volume:.025, duration:.18, wet:.22 });
+        break;
+      case 'grenade':
+        this._noise({ kind:'pink', type:'highpass', frequency:2900, endFrequency:1800, volume:.03, duration:.30, wet:.08 });
         break;
       case 'explosion':
         if (!this._limited('explosion', 0.04)) break;

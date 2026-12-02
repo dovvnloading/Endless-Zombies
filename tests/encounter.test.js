@@ -18,7 +18,7 @@ test('looking and returning to the starting pixel never fires a shot', () => {
 test('one combat score rises with nearby enemies and falls at wave clear', () => {
   const gains = [];
   const audio = Object.assign(Object.create(EncounterAudio.prototype), {
-    running: true, age: 2, answered: true, bed: true, audible: false,
+    ambience: { update() {} }, running: true, age: 2, answered: true, bed: true, audible: false,
     context: { currentTime: 1 }, nextCue: new Map(), play() {},
     musicGain: { gain: { setTargetAtTime(level) { gains.push(level); } } },
   });
@@ -64,7 +64,7 @@ test('pausing mid-exchange resumes the recording and caption at the same offset'
 test('power and first brute queue once, have caption fallback and reset on retry', () => {
   const context = { currentTime: 0 };
   const radio = new RadioChannel(context, {}, { gain: { setTargetAtTime() {} } }, new Map());
-  const audio = Object.assign(Object.create(EncounterAudio.prototype), { radio, running: true, play() {} });
+  const audio = Object.assign(Object.create(EncounterAudio.prototype), { radio, running: true, buffers: new Map([['generator-drive', {}]]), play() {} });
   const brute = { type: 'spawn', enemy: { type: 'brute' } };
   audio.event({ type: 'power' });
   audio.event(brute);
