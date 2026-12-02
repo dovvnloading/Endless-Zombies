@@ -55,6 +55,53 @@ function surfaceTexture(kind, rng) {
 }
 
 /** A detailed instanced voxel bunker and its authoritative collision layout. */
+// One authored definition for the repairable plank meshes and their ray bounds.
+const REPAIR_WINDOW = Object.freeze({ id: 'repair', x: -17.35, z: 7, maxIntegrity: 6 });
+function repairPlank(index) {
+  return { x: REPAIR_WINDOW.x, y: 1.64 + index * 0.36, z: REPAIR_WINDOW.z,
+    sx: 0.16, sy: 0.22, sz: 3.65, tilt: (index % 2 ? -1 : 1) * 0.035 };
+}
+function repairPlankBounds(index) {
+  const p = repairPlank(index), c = Math.abs(Math.cos(p.tilt)), s = Math.abs(Math.sin(p.tilt));
+  const hy = (p.sy * c + p.sz * s) / 2, hz = (p.sz * c + p.sy * s) / 2;
+  return { barrierId: REPAIR_WINDOW.id, plankIndex: index,
+    minX: p.x - p.sx / 2, maxX: p.x + p.sx / 2, minY: p.y - hy, maxY: p.y + hy,
+    minZ: p.z - hz, maxZ: p.z + hz };
+}
+
+// Pure authored layout metadata shared by runtime and headless map QA.
+export function createBunkerLayout() {
+  return {
+  bounds: { minX: -17.6, maxX: 17.6, minZ: -21.5, maxZ: 21.4 },
+  obstacles: [],
+  // Bullet surfaces correspond to the sealed perimeter and tiled floor.
+  // They stay separate from movement/navigation bounds and leave roof openings clear.
+  shotObstacles: [
+    { minX: -18.7, maxX: -17.69, minY: 0, maxY: 9, minZ: -22.5, maxZ: 22.5 },
+    { minX: 17.69, maxX: 18.7, minY: 0, maxY: 9, minZ: -22.5, maxZ: 22.5 },
+    { minX: -18.7, maxX: 18.7, minY: 0, maxY: 9, minZ: -22.5, maxZ: -21.65 },
+    { minX: -18.7, maxX: 18.7, minY: 0, maxY: 9, minZ: 21.65, maxZ: 22.5 },
+    { minX: -19, maxX: 19, minY: -0.52, maxY: 0.035, minZ: -23, maxZ: 23 },
+    ...Array.from({ length: REPAIR_WINDOW.maxIntegrity }, (_, i) => repairPlankBounds(i)),
+  ],
+  stations: [
+    { id: 'power', type: 'power', x: -14, z: -16, cost: 1000, label: 'RESTORE POWER' },
+    { id: 'smg', type: 'smg', x: -16, z: 15, cost: 1200, label: 'MP-40 / SUBMACHINE GUN' },
+    { id: 'shotgun', type: 'shotgun', x: 15, z: -5, cost: 1800, label: 'M1897 / TRENCH GUN' },
+    { id: 'ammo', type: 'ammo', x: 14, z: 17, cost: 300, label: 'AMMUNITION' },
+    { id: 'upgrade', type: 'upgrade', x: -15, z: 2.8, cost: 2500, label: 'OVERCLOCK WEAPON' },
+    { id: 'health', type: 'health', x: 0, z: 19.3, cost: 200, label: 'FIELD MEDIC' },
+    { id: REPAIR_WINDOW.id, type: 'repair', x: -16, z: REPAIR_WINDOW.z, cost: 0,
+      integrity: 3, maxIntegrity: REPAIR_WINDOW.maxIntegrity, label: 'REPAIR BARRICADE' },
+  ],
+  spawnPoints: [
+    { x: -16.7, z: -20.1 }, { x: 16.7, z: -19.4 }, { x: -16.3, z: -7.4 },
+    { x: 16.4, z: 5 }, { x: -16.5, z: 7.4 }, { x: 14.1, z: 20.2 }, { x: -10, z: 20.4 },
+  ],
+  playerStart: { x: 1, z: 12, yaw: 0 },
+};
+}
+
 export class BunkerWorld {
   constructor(scene, { quality = 'high' } = {}) {
     this.scene = scene;
@@ -67,24 +114,7 @@ export class BunkerWorld {
     this.batches = new Map();
     this.lights = [];
     this.animated = [];
-    this.collision = {
-      bounds: { minX: -17.6, maxX: 17.6, minZ: -21.5, maxZ: 21.4 },
-      obstacles: [],
-      stations: [
-        { id: 'power', type: 'power', x: -14, z: -16, cost: 1000, label: 'RESTORE POWER' },
-        { id: 'smg', type: 'smg', x: -16, z: 15, cost: 1200, label: 'MP-40 / SUBMACHINE GUN' },
-        { id: 'shotgun', type: 'shotgun', x: 15, z: -5, cost: 1800, label: 'M1897 / TRENCH GUN' },
-        { id: 'ammo', type: 'ammo', x: 14, z: 17, cost: 300, label: 'AMMUNITION' },
-        { id: 'upgrade', type: 'upgrade', x: -15, z: 2.8, cost: 2500, label: 'OVERCLOCK WEAPON' },
-        { id: 'health', type: 'health', x: 0, z: 19.3, cost: 200, label: 'FIELD MEDIC' },
-        { id: 'repair', type: 'repair', x: -16, z: 7, cost: 0, label: 'REPAIR BARRICADE' },
-      ],
-      spawnPoints: [
-        { x: -16.7, z: -20.1 }, { x: 16.7, z: -19.4 }, { x: -16.3, z: -7.4 },
-        { x: 16.4, z: 5 }, { x: -16.5, z: 7.4 }, { x: 15.5, z: 20 }, { x: -10, z: 20.4 },
-      ],
-      playerStart: { x: 1, z: 12, yaw: 0 },
-    };
+    this.collision = createBunkerLayout();
     this._materials();
     this._architecture();
     this._furnace();
@@ -197,8 +227,8 @@ export class BunkerWorld {
     this.batches.get(material).push({ x, y, z, sx, sy, sz, tint, rotation });
   }
 
-  _solid(x, z, sx, sz, height = 2) {
-    this.collision.obstacles.push({ minX: x - sx / 2, maxX: x + sx / 2, minZ: z - sz / 2, maxZ: z + sz / 2, minY: 0, maxY: height });
+  _solid(x, z, sx, sz, height = 2, baseY = 0) {
+    this.collision.obstacles.push({ minX: x - sx / 2, maxX: x + sx / 2, minZ: z - sz / 2, maxZ: z + sz / 2, minY: baseY, maxY: baseY + height });
   }
 
   _mesh(geometry, material, x, y, z) {
@@ -265,7 +295,14 @@ export class BunkerWorld {
         this._box(side * 17.62, 1.38, z, 0.8, 0.23, 3.9, m.concrete);
         this._box(side * 17.62, 3.79, z, 0.8, 0.25, 3.9, m.concrete);
         for (let j = -1; j <= 1; j++) this._box(side * 17.5, 2.6, z + j * 0.9, 0.17, 2.45, 0.10, m.steel);
-        for (let j = 0; j < 4; j++) this._box(side * 17.35, 1.85 + j * 0.42, z, 0.16, 0.21, 3.65, m.wood, 0.6 + r() * 0.6, (r() - 0.5) * 0.05);
+        for (let j = 0; j < 4; j++) {
+          // Keep the original seeded random sequence for the rest of the map,
+          // even though the west repair window now has its own plank meshes.
+          const tint = 0.6 + r() * 0.6, tilt = (r() - 0.5) * 0.05;
+          if (side !== -1 || z !== REPAIR_WINDOW.z)
+            this._box(side * 17.35, 1.85 + j * 0.42, z, 0.16, 0.21, 3.65, m.wood, tint, tilt);
+        }
+        if (side === -1 && z === REPAIR_WINDOW.z) this._buildBarricadePlanks();
       }
     }
     for (let side of [-1, 1]) {
@@ -308,11 +345,40 @@ export class BunkerWorld {
     this._sign('SEKTOR 04', 'QUARANTÄNE  ·  ZUTRITT VERBOTEN', 0, 6.55, -21.4, 5.8, 1.1, 0);
   }
 
+  _buildBarricadePlanks() {
+    const station = this.collision.stations.find(s => s.id === 'repair');
+    // Headless map fixtures may supply placeholder stations.
+    if (!station) return;
+    this.barricadePlanks ||= new Map();
+    const mesh = new THREE.InstancedMesh(BOX, this.mat.wood, station.maxIntegrity);
+    mesh.name = 'Repairable west window planks'; mesh.castShadow = true; mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    for (let j = 0; j < station.maxIntegrity; j++) {
+      const plank = repairPlank(j);
+      dummy.position.set(plank.x, plank.y, plank.z);
+      dummy.rotation.set(plank.tilt, 0, 0);
+      dummy.scale.set(plank.sx, plank.sy, plank.sz); dummy.updateMatrix();
+      mesh.setMatrixAt(j, dummy.matrix);
+      mesh.setColorAt(j, new THREE.Color().setScalar(0.72 + (j % 3) * 0.12));
+    }
+    mesh.instanceMatrix.needsUpdate = true; mesh.instanceColor.needsUpdate = true;
+    mesh.count = station.integrity; this.root.add(mesh);
+    this.barricadePlanks.set(station.id, { mesh, initial: station.integrity, max: station.maxIntegrity });
+  }
+
+  syncBarricades(barricades = []) {
+    for (const [id, view] of this.barricadePlanks || []) {
+      const state = barricades.find(b => b.id === id);
+      view.mesh.count = clamp(Math.trunc(state?.integrity ?? view.initial), 0, view.max);
+    }
+  }
+
   _furnace() {
     const m = this.mat, r = this.random;
     this._box(7, 2.9, -17, 5.4, 5.8, 3.1, m.darkSteel, 0.8);
     this._solid(7, -17, 5.5, 3.2, 5.8);
     this._box(7, 0.24, -16.4, 6.2, 0.48, 4.5, m.concrete, 0.7);
+    this._solid(7, -16.4, 6.2, 4.5, 0.48);
     this._box(7, 1.42, -15.39, 4.3, 1.34, 0.12, m.orange);
     this._box(7, 1.52, -15.30, 3.8, 0.52, 0.05, m.fire);
     for (const x of [4.65, 9.35]) this._box(x, 1.5, -15.22, 0.4, 2.0, 0.4, m.rust);
@@ -382,7 +448,8 @@ export class BunkerWorld {
     }
     for (let dy = 0.25; dy < sy; dy += 0.28) this._box(x, y + dy, z + sz / 2 + 0.03, sx, 0.018, 0.02, m.grime, 0.6);
     this._box(x, y + sy * 0.5, z + sz / 2 + 0.04, sx * 0.24, sy * 0.28, 0.014, m.sandbag, 1.4);
-    if (y === 0) this._solid(x, z, sx + 0.1, sz + 0.1, sy);
+    // Include raised stacks and their top rails in bullet collision, not just the base crate.
+    this._solid(x, z, sx + 0.1, sz + 0.14, sy + 0.075, y);
   }
 
   _barrel(x, z, red = false) {
@@ -488,6 +555,7 @@ export class BunkerWorld {
     for (const x of [13.6, 14.3, 15]) {
       this._box(x, 0.92, 18.35, 0.6, 0.5, 0.82, m.darkSteel);
       this._box(x, 1.19, 18.35, 0.64, 0.06, 0.86, m.steel);
+      this._solid(x, 18.35, 0.64, 0.86, 0.55, 0.67);
       this._box(x, 0.94, 17.92, 0.26, 0.08, 0.02, m.sandbag, 1.6);
     }
     this._stationMarker(stations[3], 14.3, 2.2, 18.32);

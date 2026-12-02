@@ -1,0 +1,177 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Simulation } from '../src/simulation.js';
+import { BunkerWorld, createBunkerLayout } from '../src/world.js';
+
+function create(world = {}, random = () => 0.5) {
+  const events = [];
+  const sim = new Simulation({ random, onEvent: e => events.push(e) });
+  sim.setWorld({ bounds: { minX: -12, maxX: 12, minZ: -12, maxZ: 12 },
+    obstacles: [], stations: [], playerStart: { x: 0, z: 4 },
+    spawnPoints: [{ x: 0, z: -9 }], ...world });
+  sim.start();
+  return { sim, events };
+}
+function advance(sim, seconds) {
+  for (let t = 0; t < seconds - 1e-8; t += 0.04) sim.update(Math.min(0.04, seconds - t));
+}
+function projectile(sim, overrides) {
+  const g = { id: 99, x: 0, y: 1.5, z: 0, vx: 0, vy: 0, vz: 0, life: 2.1, age: 0, ...overrides };
+  sim.projectiles.push(g); return g;
+}
+function productionMap() {
+  const world = Object.create(BunkerWorld.prototype);
+  world.collision = createBunkerLayout();
+  world.mat = {}; world.random = () => 0.5; world.root = { add() {} };
+  world._box = world._pipe = world._sign = world._stationMarker = () => {};
+  world._mesh = () => ({ rotation: {} });
+  for (const build of ['_architecture', '_furnace', '_industrial', '_props', '_stations']) world[build]();
+  return world.collision;
+}
+
+test('all authored bunker spawn anchors have brute clearance and a pursuit route; every station is reachable', () => {
+  const { sim } = create(productionMap());
+  sim._updateFlow(sim._cell(sim.player.x, sim.player.z));
+  for (const p of sim.world.spawnPoints) {
+    assert.ok(sim._walkable(p.x, p.z, 0.47), 'spawn embedded at ' + JSON.stringify(p));
+    for (const radius of [0.32, 0.47]) {
+      assert.ok(sim._pathOpen(p, sim.player, radius) || sim._flowTarget({ ...p, radius }), 'unreachable spawn: ' + JSON.stringify(p));
+    }
+  }
+  for (const station of sim.world.stations) {
+    const reachable = sim._flow.some((v, i) => {
+      const p = sim._cellCenter(i);
+      return v >= 0 && Math.hypot(p.x - station.x, p.z - station.z) < 2.5 && sim._lineOpen(p, station);
+    });
+    assert.ok(reachable, 'inaccessible station: ' + station.id);
+  }
+});
+
+test('normal and brute flow fields distinguish a narrow doorway and choose legal detours', () => {
+  // A gap centered on the grid column x=0.325 is 0.82 wide: passable
+  // by a shambler but not a brute. Both ends of the wall are open.
+  const obstacles = [
+    { minX: -6, maxX: -0.085, minZ: -0.15, maxZ: 0.15 },
+    { minX: 0.735, maxX: 6, minZ: -0.15, maxZ: 0.15 },
+  ];
+  const { sim } = create({ obstacles, playerStart: { x: 0.325, z: 4 } });
+  const gap = { x: 0.325, z: 0 };
+  assert.equal(sim._walkable(gap.x, gap.z, 0.32), true);
+  assert.equal(sim._walkable(gap.x, gap.z, 0.47), false);
+  sim._updateFlow(sim._cell(sim.player.x, sim.player.z));
+  const from = { x: 0.325, z: -3.5 };
+  assert.equal(sim._pathOpen(from, sim.player, 0.32), true);
+  assert.equal(sim._pathOpen(from, sim.player, 0.47), false);
+  const cell = sim._cell(from.x, from.z);
+  assert.ok(sim._navigation[1].flow[cell] > sim._navigation[0].flow[cell]);
+  sim.round = 4;
+  const brute = sim._spawnEnemy();
+  Object.assign(brute, from, { type: 'brute', radius: 0.47, speed: 2.5, health: 500, maxHealth: 500 });
+  sim.phase = 'wave'; sim.unspawned = 0; sim.player.health = 10000; sim.player.maxHealth = 10000;
+  let wentAround = false;
+  for (let i = 0; i < 500; i++) {
+    sim.update(0.04);
+    assert.ok(sim._walkable(brute.x, brute.z, brute.radius), 'brute clipped cover');
+    if (Math.abs(brute.x) > 6.35) wentAround = true;
+  }
+  assert.ok(wentAround, 'brute should take the long route around the wall');
+  assert.ok(Math.hypot(brute.x - sim.player.x, brute.z - sim.player.z) < 1.6, 'brute failed to reach player');
+});
+
+test('swept navigation rejects a thin solid between open grid centers', () => {
+  const { sim } = create({ obstacles: [{ minX: 0.73, maxX: 0.76, minZ: -1, maxZ: 1 }] });
+  const a = { x: 0.325, z: 0.325 }, b = { x: 1.175, z: 0.325 };
+  assert.ok(sim._walkable(a.x, a.z, 0.32) && sim._walkable(b.x, b.z, 0.32));
+  assert.equal(sim._pathOpen(a, b, 0.32), false);
+  const index = sim._cell(a.x, a.z);
+  assert.equal(sim._navigation[0].links[index] & 1, 0);
+});
+
+test('repeated deterministic spawns spread out, rather than sharing one occupied anchor', () => {
+  const { sim } = create({}, () => 0.5);
+  sim.round = 1;
+  const enemies = Array.from({ length: 6 }, () => sim._spawnEnemy());
+  assert.ok(enemies.every(Boolean));
+  for (let i = 0; i < enemies.length; i++) for (let j = 0; j < i; j++) {
+    const a = enemies[i], b = enemies[j];
+    assert.ok(Math.hypot(a.x - b.x, a.z - b.z) >= a.radius + b.radius + 0.13 - 1e-8);
+  }
+});
+
+test('spawning avoids disconnected pockets and retries when the only anchor is isolated', () => {
+  const { sim } = create({
+    obstacles: [{ minX: -12, maxX: 12, minZ: -2, maxZ: -1 }],
+    spawnPoints: [{ x: 0, z: -9 }],
+  });
+  sim.round = 1;
+  assert.equal(sim._spawnEnemy(), null);
+  sim.world.spawnPoints.push({ x: 8, z: 4 });
+  const e = sim._spawnEnemy();
+  assert.ok(e && e.x === 8 && e.z === 4);
+});
+
+test('grenades bounce from the top of cover instead of entering it while descending', () => {
+  const { sim } = create({ obstacles: [{ minX: -1, maxX: 1, minZ: -1, maxZ: 1, minY: 0, maxY: 1.4 }] });
+  const g = projectile(sim, { y: 1.7, vy: -9 });
+  sim.update(0.04);
+  assert.ok(g.y >= 1.52 && g.vy > 0, 'grenade must rebound from the upper surface');
+  advance(sim, 0.8);
+  assert.ok(g.y >= 1.52, 'grenade must remain above the cover');
+});
+
+test('swept grenade collision catches a thin wall even when one tick crosses it completely', () => {
+  const { sim } = create({ obstacles: [{ minX: 0.2, maxX: 0.21, minZ: -1, maxZ: 1, maxY: 3 }] });
+  const g = projectile(sim, { x: -0.1, vx: 30 });
+  sim.update(0.04);
+  assert.ok(g.x <= 0.08 && g.vx < 0, 'grenade tunneled through a thin wall');
+});
+
+test('blast occlusion uses actual height: high wall attenuates but low cover does not block an aerial blast', () => {
+  const obstacle = { minX: -2, maxX: 2, minZ: 0.8, maxZ: 1.2, minY: 0, maxY: 0.6 };
+  function damage(height) {
+    const { sim } = create({ obstacles: [{ ...obstacle, maxY: height }] });
+    sim.round = 1;
+    const e = sim._spawnEnemy();
+    Object.assign(e, { x: 0, z: 2, health: 500, maxHealth: 500 });
+    sim._explode({ id: 1, x: 0, y: 2, z: 0 });
+    return 500 - e.health;
+  }
+  const clear = damage(0.6), blocked = damage(3);
+  assert.ok(clear > 100);
+  assert.ok(Math.abs(blocked / clear - 0.16) < 1e-8);
+});
+
+test('a high-altitude explosion cannot damage targets outside its 3D radius', () => {
+  const { sim } = create();
+  sim.round = 1;
+  const e = sim._spawnEnemy();
+  Object.assign(e, { x: 0, z: 4 });
+  sim._explode({ id: 1, x: 0, y: 10, z: 4 });
+  assert.equal(e.health, e.maxHealth);
+  assert.equal(sim.player.health, 100);
+});
+
+test('upgrading a weapon cancels its in-flight reload and allows immediate fire', () => {
+  const { sim, events } = create({ stations: [{ id: 'upgrade', type: 'upgrade', x: 0, z: 4, cost: 2500 }] });
+  sim.power = true; sim.player.points = 3000; sim.weapon.ammo = 1;
+  assert.equal(sim.reload(), true);
+  assert.equal(sim.interact().ok, true);
+  assert.equal(sim.reloadTimer, 0); assert.equal(sim.reloadWeaponIndex, -1);
+  assert.equal(sim.weapon.ammo, sim.weapon.magSize);
+  assert.equal(sim.shoot(), true);
+  advance(sim, 1.7);
+  assert.equal(sim.weapon.ammo, sim.weapon.magSize - 1);
+  assert.ok(!events.some(e => e.type === 'reloaded'));
+});
+
+test('fatal attack ends the simulation event stream for that tick', () => {
+  const { sim, events } = create();
+  const a = sim._spawnEnemy(), b = sim._spawnEnemy();
+  Object.assign(a, { x: 0, z: 3, attackTimer: 0 });
+  Object.assign(b, { x: 0.5, z: 3, attackTimer: 0 });
+  sim.phase = 'wave'; sim.unspawned = 0; sim.player.health = 1;
+  sim.update(0.04);
+  assert.equal(sim.phase, 'gameover');
+  assert.equal(events.filter(e => e.type === 'attack').length, 1);
+  assert.equal(events.at(-1).type, 'gameover');
+});

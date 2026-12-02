@@ -118,11 +118,22 @@ export class ActorSystem {
     this.tracerMesh = new THREE.InstancedMesh(CUBE, this.tracerMaterial, 16); this.tracerMesh.frustumCulled = false; this.tracerMesh.count = 0; scene.add(this.tracerMesh);
     this.shockGeometry = new THREE.RingGeometry(.76, 1, 36); this.explosionLight = new THREE.PointLight(0xff9c38, 0, 13, 2); this.flashLife = 0; scene.add(this.explosionLight);
     this.grenadeGeometry = new THREE.IcosahedronGeometry(.105, 0); this.grenadeMaterial = new THREE.MeshStandardMaterial({ color: 0x455142, roughness: .7, metalness: .5 });
-    this.pickupGeometry = new THREE.BoxGeometry(.32, .21, .24); this.pickupMaterial = new THREE.MeshStandardMaterial({ color: 0x929271, roughness: .65, metalness: .25, emissive: 0x475b31, emissiveIntensity: .25 });
-    this.pickupHaloMaterial = new THREE.MeshBasicMaterial({ color: 0x9ebc77, transparent: true, opacity: .35, depthWrite: false, side: THREE.DoubleSide });
+    // Shape and color distinguish reward types, including without color perception.
+    this.pickupGeometry = new THREE.BoxGeometry(.32, .21, .24);
+    this.pickupCoinGeometry = new THREE.CylinderGeometry(.17, .17, .075, 12);
+    this.pickupMaterials = {};
+    this.pickupHaloMaterials = {};
+    for (const [type, color] of Object.entries({ ammo: 0xc7bc78, health: 0x71d8b0, points: 0xe6a754 })) {
+      this.pickupMaterials[type] = new THREE.MeshStandardMaterial({ color, roughness: .65, metalness: .25, emissive: color, emissiveIntensity: .25 });
+      this.pickupHaloMaterials[type] = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .5, depthWrite: false, side: THREE.DoubleSide });
+    }
   }
   setReducedMotion(value) { this.reducedMotion = !!value; if (value) this.explosionLight.intensity = 0; }
-  setGore(value) { this.gore = !!value; this.puddleMesh.visible = this.gore; if (!this.gore) { this.particles = this.particles.filter(p => !p.blood); this.puddles.length = 0; } }
+  setGore(value) {
+    this.gore = !!value; this.puddleMesh.visible = this.gore;
+    if (!this.gore) { this.particles = this.particles.filter(p => !p.blood); this.puddles.length = 0; }
+    for (const actor of this.actors.values()) actor.bones.head.scale.setScalar(this.gore && actor.headshot ? .48 : 1);
+  }
   _particle(pos, velocity, color, size, life, { spark = false, blood = false, gravity = 7, stretch = 1 } = {}) {
     const list = spark ? this.sparks : this.particles, capacity = spark ? this.maxSparks : this.maxParticles;
     if (list.length >= capacity) list.shift();
@@ -150,7 +161,7 @@ export class ActorSystem {
     if (event.type === 'hit' || event.type === 'kill') {
       const kill = event.type === 'kill', pos = pointFor(event, camera, event.headshot ? 1.65 : 1.2);
       this._blood(pos, kill ? event.headshot ? 38 : 26 : event.headshot ? 24 : 15, event.direction, kill);
-      if (actor) { actor.hitTime = .13; if (kill && actor.deathAge < 0) { actor.deathAge = 0; if (event.headshot && this.gore) actor.bones.head.scale.setScalar(.48); } }
+      if (actor) { actor.hitTime = .13; if (kill && actor.deathAge < 0) { actor.deathAge = 0; actor.headshot = !!event.headshot; actor.bones.head.scale.setScalar(actor.headshot && this.gore ? .48 : 1); } }
     } else if (event.type === 'explosion') {
       const pos = pointFor(event, camera, .25); this._sparks(pos, 65, 11); this._smoke(pos, 16, 2.2);
       for (let i = 0; i < 30; i++) this._particle(pos, new THREE.Vector3((Math.random() - .5) * 10, 2 + Math.random() * 6, (Math.random() - .5) * 10), [0x6e6a57, 0x3d4138, 0x8c7b5a][i % 3], .03 + Math.random() * .08, 1.2 + Math.random(), { gravity: 11 });
@@ -165,11 +176,20 @@ export class ActorSystem {
       pos.addScaledVector(direction, .5).addScaledVector(right, .2); pos.y -= .18;
       this._particle(pos, right.clone().multiplyScalar(1.5).add(new THREE.Vector3(0, 1, 0)), 0xb5a16d, .026, 1.1, { gravity: 8, stretch: 2 });
       for (const trace of (event.traces || [{ end: event.endPoint }]).slice(0, 5)) {
-        if (this.tracers.length >= 16) this.tracers.shift();
-        const end = trace.end ? new THREE.Vector3(trace.end.x, trace.end.y, trace.end.z) : pos.clone().addScaledVector(direction, 14);
-        const vector = end.clone().sub(pos), length = Math.min(vector.length(), 22);
-        this.tracers.push({ position: pos.clone(), direction: vector.normalize(), length, life: .048 });
-        if (!trace.hit && trace.end && length < 20) { this._sparks(end, 4, 1.7); this._smoke(end, 1, .35); }
+        const origin = trace.origin || event.origin;
+        const start = origin ? new THREE.Vector3(origin.x, origin.y, origin.z) : camera.getWorldPosition(new THREE.Vector3());
+        const end = trace.end ? new THREE.Vector3(trace.end.x, trace.end.y, trace.end.z) : start.clone().addScaledVector(direction, 14);
+        const vector = end.clone().sub(start), distance = vector.length();
+        if (distance > 1e-6) {
+          // A cosmetic muzzle offset may lie beyond a very close wall. Keep
+          // the visible tracer strictly on the authoritative hit segment.
+          vector.multiplyScalar(1 / distance);
+          const offset = Math.min(.5, distance * .5);
+          if (this.tracers.length >= 16) this.tracers.shift();
+          this.tracers.push({ position: start.addScaledVector(vector, offset), direction: vector,
+            length: Math.min(distance - offset, 22), life: .048 });
+        }
+        if (trace.impact === 'world' && trace.end) { this._sparks(end, 4, 1.7); this._smoke(end, 1, .35); }
       }
       if (Math.random() > .45) this._smoke(pos.clone().addScaledVector(direction, .4), 1, .35);
     } else if (event.type === 'impact' || event.type === 'wallhit') {
@@ -178,6 +198,9 @@ export class ActorSystem {
   }
   _animate(actor, enemy, dt, player, time) {
     const { bones, group, mesh, rig, cells } = actor;
+    // A corpse can be reconstructed after a settings change or a kill before
+    // its first render. Always place it at the simulation's coordinates.
+    if (enemy) { group.position.x = enemy.x; group.position.z = enemy.z; }
     if (actor.deathAge >= 0) {
       actor.deathAge += dt; const fall = Math.min(1, actor.deathAge / .62);
       group.rotation.x = -.5 * Math.PI * Math.sin(fall * Math.PI / 2); group.rotation.z = actor.fallSign * .17 * fall; group.position.y = .065 * fall;
@@ -191,8 +214,11 @@ export class ActorSystem {
       group.rotation.y += Math.atan2(Math.sin(yaw - group.rotation.y), Math.cos(yaw - group.rotation.y)) * Math.min(1, dt * 7);
       const running = actor.type === 'runner'; actor.gait += dt * (running ? 9 : 5.1) * Math.max(.22, Math.min(1.7, speed));
       const gait = actor.gait + actor.phase, motion = Math.min(1, speed * 2), limp = Math.sin(gait), breathe = Math.sin(time * 2.2 + actor.phase);
-      const near = player && Math.hypot(player.x - enemy.x, player.z - enemy.z) < 1.8;
-      const reach = near ? Math.sin(time * 8 + actor.phase) * .34 - 1.1 : running ? -.62 : -.78;
+      // The simulation sets attackPose at damage time, not at wind-up.
+      // Start at full extension on impact and recover monotonically.
+      const recovery = clamp((enemy.attackPose || 0) / .38, 0, 1);
+      const swing = recovery * (2 - recovery);
+      const reach = (running ? -.62 : -.78) - .92 * swing;
       bones.torso.rotation.set(.10 + breathe * .018 + (running ? .15 : 0), Math.sin(gait) * .045 * motion, Math.sin(gait * .5) * .035);
       bones.head.rotation.set(-.07 + breathe * .018, Math.sin(time * .8 + actor.phase) * .12, actor.fallSign * .08);
       bones.leftArm.rotation.set(reach + Math.sin(gait + .7) * .18 * motion, -.08, .13); bones.rightArm.rotation.set(reach - .13 - Math.sin(gait) * .17 * motion, .12, -.15);
@@ -235,8 +261,27 @@ export class ActorSystem {
     const pickupIds = new Set();
     for (const p of pickups) {
       const id = p.id ?? p; pickupIds.add(id); let group = this.pickups.get(id);
-      if (!group) { group = new THREE.Group(); group.add(new THREE.Mesh(this.pickupGeometry, this.pickupMaterial)); const halo = new THREE.Mesh(this.shockGeometry, this.pickupHaloMaterial); halo.rotation.x = -Math.PI / 2; halo.scale.setScalar(.40); halo.position.y = -.2; group.add(halo); this.scene.add(group); this.pickups.set(id, group); }
-      group.position.set(p.x, .35 + Math.sin(time * 3 + p.x) * .07, p.z); group.children[0].rotation.y = time * .8;
+      if (!group) {
+        const type = this.pickupMaterials[p.type] ? p.type : 'ammo';
+        group = new THREE.Group(); group.name = 'Pickup / ' + type;
+        const model = new THREE.Group(), material = this.pickupMaterials[type]; model.name = type;
+        if (type === 'health') {
+          const horizontal = new THREE.Mesh(CUBE, material), vertical = new THREE.Mesh(CUBE, material);
+          horizontal.scale.set(.34, .11, .12); vertical.scale.set(.11, .34, .12); model.add(horizontal, vertical);
+        } else if (type === 'points') {
+          const coin = new THREE.Mesh(this.pickupCoinGeometry, material); coin.rotation.x = Math.PI / 2; model.add(coin);
+        } else {
+          const box = new THREE.Mesh(this.pickupGeometry, material); model.add(box);
+          for (const x of [-.09, .09]) { const ridge = new THREE.Mesh(CUBE, material); ridge.scale.set(.035, .035, .26); ridge.position.set(x, .12, 0); model.add(ridge); }
+        }
+        group.add(model);
+        const halo = new THREE.Mesh(this.shockGeometry, this.pickupHaloMaterials[type]); halo.rotation.x = -Math.PI / 2; halo.scale.setScalar(.40); group.add(halo);
+        this.scene.add(group); this.pickups.set(id, group);
+      }
+      const bob = this.reducedMotion ? 0 : Math.sin(time * 3 + p.x) * .07;
+      group.position.set(p.x, .35 + bob, p.z);
+      group.children[0].rotation.y = this.reducedMotion ? 0 : time * .8;
+      group.children[1].position.y = .065 - group.position.y;
     }
     for (const [id, mesh] of this.pickups) if (!pickupIds.has(id)) { this.scene.remove(mesh); this.pickups.delete(id); }
   }
@@ -249,8 +294,16 @@ export class ActorSystem {
       // A burst of kills must not recreate corpses evicted by the visual budget.
       if (this.retired.has(enemy.id) && (enemy.dead || enemy.health <= 0)) continue;
       present.add(enemy.id); let actor = this.actors.get(enemy.id);
-      if (!actor) { actor = createZombie(enemy.id, enemy.type || 'shambler', this.materials); this.actors.set(enemy.id, actor); this.scene.add(actor.group); }
-      if ((enemy.dead || enemy.health <= 0) && actor.deathAge < 0) actor.deathAge = 0;
+      if (!actor) {
+        actor = createZombie(enemy.id, enemy.type || 'shambler', this.materials);
+        actor.group.position.set(enemy.x, 0, enemy.z);
+        if (Number.isFinite(enemy.yaw)) actor.group.rotation.y = enemy.yaw;
+        this.actors.set(enemy.id, actor); this.scene.add(actor.group);
+      }
+      if ((enemy.dead || enemy.health <= 0) && actor.deathAge < 0) {
+        actor.deathAge = Math.max(0, enemy.deathAge || 0); actor.headshot = !!enemy.headshot;
+        actor.bones.head.scale.setScalar(this.gore && actor.headshot ? .48 : 1);
+      }
       this._animate(actor, enemy, dt, player, this.time);
     }
     const corpses = [];
@@ -281,8 +334,8 @@ export class ActorSystem {
   dispose() {
     this.reset();
     for (const mesh of [this.debrisMesh, this.sparkMesh, this.smokeMesh, this.puddleMesh, this.tracerMesh, this.explosionLight]) this.scene.remove(mesh);
-    for (const m of [...Object.values(this.materials), this.debrisMaterial, this.sparkMaterial, this.puddleMaterial, this.tracerMaterial, this.grenadeMaterial, this.pickupMaterial, this.pickupHaloMaterial, this.smokeMesh.material]) m.dispose();
-    for (const g of [this.puddleGeometry, this.shockGeometry, this.grenadeGeometry, this.pickupGeometry, this.smokeMesh.geometry]) g.dispose();
+    for (const m of [...Object.values(this.materials), this.debrisMaterial, this.sparkMaterial, this.puddleMaterial, this.tracerMaterial, this.grenadeMaterial, ...Object.values(this.pickupMaterials), ...Object.values(this.pickupHaloMaterials), this.smokeMesh.material]) m.dispose();
+    for (const g of [this.puddleGeometry, this.shockGeometry, this.grenadeGeometry, this.pickupGeometry, this.pickupCoinGeometry, this.smokeMesh.geometry]) g.dispose();
     for (const mesh of [this.debrisMesh, this.sparkMesh, this.puddleMesh, this.tracerMesh]) mesh.dispose();
   }
 }
@@ -365,22 +418,45 @@ export class WeaponView {
     this.light.layers.set(0); // Muzzle light illuminates the bunker, not the viewmodel.
   }
   setVisible(value) { this.root.visible = !!value; this.lightingRig.visible = !!value; }
-  setReducedMotion(value) { this.reducedMotion = !!value; if (value) { this.recoil = 0; this.light.intensity = 0; this.flash.visible = false; } }
+  setReducedMotion(value) { this.reducedMotion = !!value; if (value) { this.recoil = this.muzzleTime = this.meleeTime = 0; this.light.intensity = 0; this.flash.visible = false; } }
+  reset() {
+    this.recoil = this.muzzleTime = this.aim = this.reloadTime = this.movePhase = this.meleeTime = 0;
+    this.reloadDuration = 1.8;
+    for (const [id, model] of this.models) {
+      model.visible = id === 'pistol'; model.userData.slide.position.z = 0; model.userData.magazine.position.y = 0;
+    }
+    this.current = 'pistol'; this.light.intensity = 0; this.flash.visible = false;
+    this.flashMaterial.uniforms.uAlpha.value = 0; this.update(0, { weaponId: 'pistol' });
+  }
+  _selectWeapon(id) {
+    if (!this.models.has(id) || id === this.current) return;
+    const previous = this.models.get(this.current);
+    previous.visible = false; previous.userData.slide.position.z = 0; previous.userData.magazine.position.y = 0;
+    this.current = id; this.models.get(id).visible = true;
+    this.reloadTime = this.aim = this.muzzleTime = 0; this.recoil = this.reducedMotion ? 0 : .35;
+    this.flash.visible = false; this.light.intensity = 0;
+  }
   event(event) {
-    if (event.type === 'shoot') { this.recoil = this.reducedMotion ? 0 : event.weaponId === 'shotgun' || this.current === 'shotgun' ? 1.5 : 1; this.muzzleTime = this.reducedMotion ? 0 : .062; this.flashMaterial.uniforms.uSeed.value = Math.random() * 20; this.flash.rotation.z = Math.random() * 6.28; }
-    else if (event.type === 'reload') { this.reloadDuration = event.duration ?? 1.8; this.reloadTime = this.reloadDuration; }
+    if (event.type === 'switch' || event.type === 'purchase') this._selectWeapon(event.weapon);
+    else if (event.type === 'shoot') {
+      this._selectWeapon(event.weaponId || event.weapon);
+      this.recoil = this.reducedMotion ? 0 : this.current === 'shotgun' ? 1.5 : 1;
+      this.muzzleTime = this.reducedMotion ? 0 : .062; this.flashMaterial.uniforms.uSeed.value = Math.random() * 20; this.flash.rotation.z = Math.random() * 6.28;
+    }
+    else if (event.type === 'reload') { this._selectWeapon(event.weapon); this.reloadDuration = event.duration ?? 1.8; this.reloadTime = this.reloadDuration; }
     else if (event.type === 'reloaded') this.reloadTime = 0;
     else if (event.type === 'melee') this.meleeTime = this.reducedMotion ? 0 : .33;
   }
   update(dt, { weaponId = 'pistol', aiming = false, moving = false, sprinting = false, reloading = false, reloadProgress, time = 0 } = {}) {
     dt = clamp(dt, 0, .05); if (!this.models.has(weaponId)) weaponId = 'pistol';
-    if (weaponId !== this.current) { this.models.get(this.current).visible = false; this.current = weaponId; this.models.get(weaponId).visible = true; this.reloadTime = 0; this.aim = 0; this.recoil = this.reducedMotion ? 0 : .35; }
+    this._selectWeapon(weaponId);
     const model = this.models.get(this.current);
     this.aim = damp(this.aim, aiming && !reloading && !sprinting ? 1 : 0, 13, dt); this.recoil = damp(this.recoil, 0, 13, dt);
     this.muzzleTime = Math.max(0, this.muzzleTime - dt); this.reloadTime = Math.max(0, this.reloadTime - dt); this.meleeTime = Math.max(0, this.meleeTime - dt); this.movePhase += dt * (sprinting ? 12 : 8);
     const bob = this.reducedMotion ? 0 : moving ? (sprinting ? .020 : .009) * (1 - this.aim * .85) : .002;
     const progress = Number.isFinite(reloadProgress) ? clamp(reloadProgress, 0, 1) : 1 - this.reloadTime / this.reloadDuration;
-    const reload = reloading || this.reloadTime > 0 ? Math.sin(progress * Math.PI) : 0;
+    if (!reloading) this.reloadTime = 0;
+    const reload = reloading ? Math.sin(progress * Math.PI) : 0;
     const melee = this.meleeTime > 0 ? Math.sin((1 - this.meleeTime / .33) * Math.PI) : 0;
     const aimHeight = weaponId === 'pistol' ? -.132 : weaponId === 'shotgun' ? -.11 : -.145;
     this.root.position.set(THREE.MathUtils.lerp(.245, 0, this.aim) + Math.sin(this.movePhase) * bob - reload * .06 + melee * .13,
