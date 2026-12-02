@@ -1,0 +1,535 @@
+/**
+ * Endless Zombies — procedural audio, created December 2026.
+ * Original synthesis; no recordings, external assets, or network requests.
+ * Distributed under the repository's AGPL-3.0 license.
+ */
+
+const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
+const randomBetween = (a, b) => a + Math.random() * (b - a);
+
+/**
+ * A deliberately restrained horror mix. Call unlock() directly in the first
+ * pointer/key activation; everything else is safe before an audio context exists.
+ */
+export class AudioEngine {
+  constructor() {
+    this.context = null;
+    this.volume = 0.7;
+    this.muted = false;
+    this.paused = false;
+    this.disposed = false;
+    this.voices = new Set();
+    this.ambientNodes = [];
+    this.maxVoices = 72;
+    this.stepClock = 0.15;
+    this.heartbeatClock = 0.7;
+    this.ambientClock = 5.0;
+    this.lastEvents = new Map();
+    this.unhealthy = 0;
+    this._unlocking = null;
+  }
+
+  async unlock() {
+    if (this.disposed) return false;
+    if (this._unlocking) return this._unlocking;
+    this._unlocking = this._unlock();
+    try {
+      return await this._unlocking;
+    } finally {
+      this._unlocking = null;
+    }
+  }
+
+  async _unlock() {
+    try {
+      if (!this.context) {
+        const AudioContextType = typeof window !== 'undefined'
+          ? window.AudioContext || window.webkitAudioContext
+          : null;
+        if (!AudioContextType) return false;
+        this.context = new AudioContextType({ latencyHint: 'interactive' });
+        this._buildGraph();
+      }
+      if (this.context.state === 'suspended') await this.context.resume();
+      this._applyGain();
+      return this.context.state === 'running';
+    } catch (error) {
+      // An unsupported device, rejected autoplay, or exhausted audio resource
+      // must never prevent the game from starting. A later gesture can retry.
+      return false;
+    }
+  }
+
+  _buildGraph() {
+    const c = this.context;
+    this.master = c.createGain();
+    this.master.gain.value = 0;
+    this.gameGate = c.createGain();
+    this.gameGate.gain.value = this.paused ? 0 : 1;
+    this.effectsBus = c.createGain();
+    this.effectsBus.gain.value = 0.8;
+    this.ambienceBus = c.createGain();
+    this.ambienceBus.gain.value = 0.64;
+    this.reverb = c.createConvolver();
+    this.reverb.buffer = this._impulse(2.15);
+    this.reverbGain = c.createGain();
+    this.reverbGain.gain.value = 0.23;
+    this.compressor = c.createDynamicsCompressor();
+    this.compressor.threshold.value = -15;
+    this.compressor.knee.value = 14;
+    this.compressor.ratio.value = 9;
+    this.compressor.attack.value = 0.003;
+    this.compressor.release.value = 0.22;
+    // Remove inaudible subsonic movement before the limiter.
+    this.masterHighpass = c.createBiquadFilter();
+    this.masterHighpass.type = 'highpass';
+    this.masterHighpass.frequency.value = 25;
+    this.effectsBus.connect(this.gameGate);
+    this.ambienceBus.connect(this.gameGate);
+    this.reverb.connect(this.reverbGain);
+    this.reverbGain.connect(this.gameGate);
+    this.gameGate.connect(this.master);
+    this.master.connect(this.masterHighpass);
+    this.masterHighpass.connect(this.compressor);
+    this.compressor.connect(c.destination);
+    this.buffers = this._noiseBuffers();
+    this._buildAmbience();
+  }
+
+  _noiseBuffers() {
+    const c = this.context;
+    const length = Math.floor(c.sampleRate * 2);
+    const white = c.createBuffer(1, length, c.sampleRate);
+    const brown = c.createBuffer(1, length, c.sampleRate);
+    const pink = c.createBuffer(1, length, c.sampleRate);
+    const w = white.getChannelData(0);
+    const b = brown.getChannelData(0);
+    const p = pink.getChannelData(0);
+    let last = 0;
+    let p0 = 0, p1 = 0, p2 = 0;
+    for (let i = 0; i < length; i++) {
+      const n = Math.random() * 2 - 1;
+      w[i] = n;
+      last = (last + n * 0.02) / 1.02;
+      b[i] = last * 3.5;
+      p0 = p0 * 0.99765 + n * 0.099046;
+      p1 = p1 * 0.963 + n * 0.2965164;
+      p2 = p2 * 0.57 + n * 1.0526913;
+      p[i] = (p0 + p1 + p2 + n * 0.1848) * 0.12;
+    }
+    // Looping ambience must not click at its seam.
+    const seam = Math.min(512, Math.floor(length / 10));
+    for (const data of [w, b, p]) {
+      for (let i = 0; i < seam; i++) {
+        const mix = i / seam;
+        data[length - seam + i] = data[length - seam + i] * (1 - mix) + data[i] * mix;
+      }
+    }
+    return { white, brown, pink };
+  }
+
+  _impulse(seconds) {
+    const c = this.context;
+    const length = Math.floor(c.sampleRate * seconds);
+    const buffer = c.createBuffer(2, length, c.sampleRate);
+    for (let channel = 0; channel < 2; channel++) {
+      const data = buffer.getChannelData(channel);
+      let smooth = 0;
+      for (let i = 0; i < length; i++) {
+        // Dense, dark concrete reflections with a delayed onset.
+        smooth = smooth * 0.72 + (Math.random() * 2 - 1) * 0.28;
+        const t = i / length;
+        const early = i < c.sampleRate * 0.012 ? 0 : 1;
+        data[i] = smooth * Math.pow(1 - t, 3.7) * early;
+      }
+      for (const [delay, gain] of [[0.037, 0.34], [0.079, 0.19], [0.143, 0.1]]) {
+        const i = Math.floor(c.sampleRate * (delay + channel * 0.0023));
+        if (i < length) data[i] += gain;
+      }
+    }
+    return buffer;
+  }
+
+  _buildAmbience() {
+    const c = this.context;
+    this.wind = this._ambientNoise('brown', 460, 0.115, -0.2);
+    this.air = this._ambientNoise('pink', 1100, 0.022, 0.35, 'bandpass');
+    this.drones = [];
+    for (const [frequency, volume, pan] of [[38, 0.025, -0.5], [38.28, 0.022, 0.5], [76.15, 0.009, 0]]) {
+      const source = c.createOscillator();
+      source.type = 'sine';
+      source.frequency.value = frequency;
+      const gain = c.createGain();
+      gain.gain.value = volume;
+      const panner = this._panner(pan);
+      source.connect(gain);
+      gain.connect(panner);
+      panner.connect(this.ambienceBus);
+      source.start();
+      this.ambientNodes.push(source, gain, panner);
+      this.drones.push({ source, gain, volume });
+    }
+    // A slow fluctuating ventilation rumble, mixed below the gun tails.
+    const lfo = c.createOscillator();
+    const lfoGain = c.createGain();
+    lfo.type = 'sine';
+    lfo.frequency.value = 0.11;
+    lfoGain.gain.value = 0.022;
+    lfo.connect(lfoGain);
+    lfoGain.connect(this.wind.gain.gain);
+    lfo.start();
+    this.ambientNodes.push(lfo, lfoGain);
+  }
+
+  _ambientNoise(kind, frequency, volume, pan, filterType = 'lowpass') {
+    const c = this.context;
+    const source = c.createBufferSource();
+    source.buffer = this.buffers[kind];
+    source.loop = true;
+    const filter = c.createBiquadFilter();
+    filter.type = filterType;
+    filter.frequency.value = frequency;
+    filter.Q.value = 0.6;
+    const gain = c.createGain();
+    gain.gain.value = volume;
+    const panner = this._panner(pan);
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(panner);
+    panner.connect(this.ambienceBus);
+    source.start();
+    this.ambientNodes.push(source, filter, gain, panner);
+    return { source, filter, gain, panner };
+  }
+
+  _panner(pan = 0) {
+    const c = this.context;
+    if (c.createStereoPanner) {
+      const panner = c.createStereoPanner();
+      panner.pan.value = clamp(pan, -1, 1);
+      return panner;
+    }
+    return c.createGain();
+  }
+
+  _applyGain() {
+    if (!this.context || !this.master) return;
+    const now = this.context.currentTime;
+    this.master.gain.cancelScheduledValues(now);
+    this.master.gain.setTargetAtTime(this.muted ? 0 : this.volume * 0.64, now, 0.025);
+  }
+
+  setVolume(value) {
+    this.volume = clamp(Number.isFinite(Number(value)) ? Number(value) : 0.7, 0, 1);
+    this._applyGain();
+  }
+
+  setMuted(muted) {
+    this.muted = Boolean(muted);
+    this._applyGain();
+  }
+
+  setPaused(paused) {
+    this.paused = Boolean(paused);
+    if (!this.context || !this.gameGate) return;
+    const now = this.context.currentTime;
+    this.gameGate.gain.cancelScheduledValues(now);
+    this.gameGate.gain.setTargetAtTime(this.paused ? 0 : 1, now, 0.045);
+    this.stepClock = 0.15;
+  }
+
+  _ready() {
+    return this.context && this.context.state === 'running' && !this.paused && !this.disposed;
+  }
+
+  _track(source, nodes) {
+    while (this.voices.size >= this.maxVoices) {
+      const oldest = this.voices.values().next().value;
+      oldest.finish();
+    }
+    const voice = { finish: null };
+    let finished = false;
+    voice.finish = () => {
+      if (finished) return;
+      finished = true;
+      try { source.stop(); } catch (_) { /* Already ended. */ }
+      for (const node of [source, ...nodes]) {
+        try { node.disconnect(); } catch (_) { /* Already disconnected. */ }
+      }
+      this.voices.delete(voice);
+    };
+    source.onended = voice.finish;
+    this.voices.add(voice);
+  }
+
+  _route(source, { volume, duration, attack = 0.002, delay = 0, pan = 0, wet = 0.2, bus = this.effectsBus }, middle = []) {
+    const c = this.context;
+    const start = c.currentTime + Math.max(0, delay);
+    const gain = c.createGain();
+    const panner = this._panner(pan);
+    const sustain = Math.max(start + attack + 0.001, start + duration);
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(Math.max(0.0001, volume), start + attack);
+    gain.gain.exponentialRampToValueAtTime(0.0001, sustain);
+    let previous = source;
+    for (const node of middle) {
+      previous.connect(node);
+      previous = node;
+    }
+    previous.connect(gain);
+    gain.connect(panner);
+    panner.connect(bus);
+    const nodes = [...middle, gain, panner];
+    if (wet > 0) {
+      const send = c.createGain();
+      send.gain.value = wet;
+      panner.connect(send);
+      send.connect(this.reverb);
+      nodes.push(send);
+    }
+    this._track(source, nodes);
+    source.start(start);
+    source.stop(sustain + 0.025);
+    return source;
+  }
+
+  _tone(frequency, { end = frequency, type = 'sine', volume = 0.1, duration = 0.2, cutoff = 0, ...rest } = {}) {
+    if (!this._ready()) return;
+    const c = this.context;
+    const source = c.createOscillator();
+    const start = c.currentTime + Math.max(0, rest.delay || 0);
+    source.type = type;
+    source.frequency.setValueAtTime(Math.max(1, frequency), start);
+    source.frequency.exponentialRampToValueAtTime(Math.max(1, end), start + duration);
+    const middle = [];
+    if (cutoff) {
+      const filter = c.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = cutoff;
+      middle.push(filter);
+    }
+    return this._route(source, { volume, duration, ...rest }, middle);
+  }
+
+  _noise({ kind = 'white', type = 'lowpass', frequency = 2000, endFrequency = frequency, q = 0.6, volume = 0.12, duration = 0.15, rate = 1, ...rest } = {}) {
+    if (!this._ready()) return;
+    const c = this.context;
+    const source = c.createBufferSource();
+    source.buffer = this.buffers[kind] || this.buffers.white;
+    source.loop = true;
+    source.playbackRate.value = rate;
+    const filter = c.createBiquadFilter();
+    filter.type = type;
+    filter.Q.value = q;
+    const start = c.currentTime + Math.max(0, rest.delay || 0);
+    filter.frequency.setValueAtTime(Math.max(30, frequency), start);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(30, endFrequency), start + duration);
+    return this._route(source, { volume, duration, ...rest }, [filter]);
+  }
+
+  _limited(name, seconds) {
+    const now = this.context.currentTime;
+    const last = this.lastEvents.get(name) ?? -1000;
+    if (now - last < seconds) return false;
+    this.lastEvents.set(name, now);
+    return true;
+  }
+
+  _shot(weaponId = 'pistol') {
+    if (!this._limited('shot', 0.035)) return;
+    const id = String(weaponId).toLowerCase();
+    const shotgun = /shotgun|trench|m1897/.test(id);
+    const smg = /smg|mp40|mp-40|submachine/.test(id);
+    const pitch = randomBetween(0.94, 1.06);
+    this._noise({ volume: shotgun ? 0.46 : smg ? 0.27 : 0.33, duration: shotgun ? 0.31 : 0.13, frequency: shotgun ? 4800 : 5900, endFrequency: 680, wet: 0.65, rate: pitch });
+    this._noise({ kind: 'brown', volume: shotgun ? 0.36 : 0.2, duration: shotgun ? 0.45 : 0.21, frequency: 350, endFrequency: 90, wet: 0.5 });
+    this._tone((shotgun ? 102 : 155) * pitch, { end: 43, volume: shotgun ? 0.35 : 0.23, duration: shotgun ? 0.25 : 0.12, wet: 0.3 });
+    this._noise({ type: 'highpass', frequency: 6000, volume: 0.10, duration: 0.025, wet: 0.25 });
+    // A dry bolt close to the listener and a brighter spent casing to the right.
+    this._tone(smg ? 1320 : 1850, { end: 610, type: 'triangle', volume: 0.025, duration: 0.035, delay: 0.055, pan: 0.22, wet: 0.1 });
+    this._tone(randomBetween(3200, 4100), { end: 2300, volume: 0.022, duration: 0.095, delay: shotgun ? 0.38 : 0.24, pan: 0.6, wet: 0.7 });
+    if (shotgun) {
+      this._noise({ type: 'bandpass', frequency: 1500, volume: 0.10, duration: 0.13, delay: 0.31, pan: 0.2, wet: 0.2 });
+      this._tone(310, { end: 125, type: 'triangle', volume: 0.075, duration: 0.06, delay: 0.48, wet: 0.2 });
+    }
+  }
+
+  _footstep(sprint) {
+    const side = (this.lastFoot = !this.lastFoot) ? -0.14 : 0.14;
+    this._noise({ kind: 'brown', frequency: 420, endFrequency: 110, volume: sprint ? 0.115 : 0.078, duration: 0.16, pan: side, wet: 0.27 });
+    this._noise({ type: 'highpass', frequency: 1850, volume: sprint ? 0.026 : 0.018, duration: 0.075, delay: 0.016, pan: side, wet: 0.15 });
+    this._tone(randomBetween(72, 96), { end: 44, volume: sprint ? 0.085 : 0.05, duration: 0.1, pan: side, wet: 0.1 });
+  }
+
+  _heartbeat(strength) {
+    const volume = 0.04 + strength * 0.15;
+    this._tone(67, { end: 39, volume, duration: 0.18, wet: 0 });
+    this._tone(59, { end: 35, volume: volume * 0.7, duration: 0.15, delay: 0.18, wet: 0 });
+    this._noise({ kind: 'brown', frequency: 145, volume: volume * 0.2, duration: 0.2, wet: 0 });
+  }
+
+  _ambientEvent(threat) {
+    const pan = randomBetween(-0.85, 0.85);
+    const type = Math.random();
+    if (type < 0.4) {
+      // A resonant pipe settling somewhere behind a wall.
+      const frequency = randomBetween(160, 330);
+      for (const [ratio, amplitude] of [[1, 0.028], [2.76, 0.014], [5.4, 0.006]]) {
+        this._tone(frequency * ratio, { end: frequency * ratio * 0.98, volume: amplitude, duration: randomBetween(1.5, 2.6), pan, wet: 1.2 });
+      }
+      this._noise({ frequency: 900, volume: 0.025, duration: 0.055, pan, wet: 0.9 });
+    } else if (type < 0.8) {
+      // Low, slowly descending, breathy vocal texture; never a loud jump sting.
+      const frequency = randomBetween(48, 80);
+      this._tone(frequency, { end: frequency * 0.63, type: 'sawtooth', cutoff: 240, attack: 0.3, duration: 2.6, volume: 0.018 + threat * 0.012, pan, wet: 1.4 });
+      this._noise({ kind: 'pink', type: 'bandpass', frequency: 420, endFrequency: 190, q: 2, volume: 0.025, attack: 0.32, duration: 2.0, pan, wet: 1.3 });
+    } else {
+      this._noise({ kind: 'pink', type: 'bandpass', frequency: 1900, endFrequency: 700, volume: 0.032, attack: 0.1, duration: 0.7, pan, wet: 0.8 });
+      this._tone(74, { end: 45, volume: 0.045, duration: 0.38, delay: 0.16, pan, wet: 0.8 });
+    }
+  }
+
+  update(dt, { health = 100, round = 1, threat = 0, moving = false, sprinting = false } = {}) {
+    if (!this._ready()) return;
+    dt = clamp(Number(dt) || 0, 0, 0.25);
+    const danger = clamp(Number(threat) || 0, 0, 1);
+    const healthPressure = clamp((48 - Number(health)) / 48, 0, 1);
+    this.unhealthy = healthPressure;
+    const now = this.context.currentTime;
+    this.air.gain.gain.setTargetAtTime(0.018 + danger * 0.025, now, 1.2);
+    this.wind.filter.frequency.setTargetAtTime(340 + danger * 240, now, 1.0);
+    for (const drone of this.drones) {
+      drone.gain.gain.setTargetAtTime(drone.volume * (1 + danger * 0.6 + Math.min(round, 20) * 0.015), now, 1.0);
+    }
+    if (moving) {
+      this.stepClock -= dt;
+      if (this.stepClock <= 0) {
+        this._footstep(Boolean(sprinting));
+        this.stepClock = sprinting ? 0.29 : 0.44;
+      }
+    } else {
+      this.stepClock = Math.min(this.stepClock, 0.13);
+    }
+    if (healthPressure > 0) {
+      this.heartbeatClock -= dt;
+      if (this.heartbeatClock <= 0) {
+        this._heartbeat(healthPressure);
+        this.heartbeatClock = 1.05 - healthPressure * 0.38;
+      }
+    } else {
+      this.heartbeatClock = 0.4;
+    }
+    this.ambientClock -= dt;
+    if (this.ambientClock <= 0) {
+      this._ambientEvent(danger);
+      this.ambientClock = randomBetween(7, 15) - danger * 3;
+    }
+  }
+
+  event(event = {}) {
+    if (!this._ready()) return;
+    event = event || {};
+    const type = typeof event === 'string' ? event : event.type;
+    switch (type) {
+      case 'shoot':
+        this._shot(event.weaponId || event.weapon?.id || event.weapon || 'pistol');
+        break;
+      case 'reload':
+        if (!this._limited('reload', 0.3)) break;
+        this._noise({ type: 'bandpass', frequency: 1200, volume: 0.07, duration: 0.10, pan: 0.2, wet: 0.12 });
+        this._tone(275, { end: 130, type: 'triangle', volume: 0.05, duration: 0.06, delay: 0.17, wet: 0.12 });
+        this._noise({ frequency: 1600, volume: 0.034, duration: 0.22, delay: 0.34, pan: 0.15, wet: 0.08 });
+        break;
+      case 'reloaded':
+        this._noise({ type: 'bandpass', frequency: 2200, volume: 0.10, duration: 0.075, wet: 0.16 });
+        this._tone(460, { end: 120, type: 'triangle', volume: 0.075, duration: 0.055, delay: 0.035, wet: 0.15 });
+        break;
+      case 'dryfire':
+        if (this._limited('dryfire', 0.18)) {
+          this._noise({ type: 'highpass', frequency: 1700, volume: 0.045, duration: 0.025, wet: 0.05 });
+          this._tone(480, { end: 200, type: 'triangle', volume: 0.04, duration: 0.035, wet: 0.05 });
+        }
+        break;
+      case 'hit':
+        if (!this._limited('hit', 0.045)) break;
+        this._noise({ kind: 'brown', frequency: 750, endFrequency: 120, volume: 0.13, duration: 0.16, wet: 0.15 });
+        this._noise({ type: 'bandpass', frequency: event.headshot ? 2800 : 1700, volume: event.headshot ? 0.1 : 0.055, duration: 0.06, wet: 0.13 });
+        if (event.headshot) this._tone(1120, { end: 590, type: 'triangle', volume: 0.028, duration: 0.09, wet: 0.15 });
+        break;
+      case 'kill':
+        if (this._limited('kill', 0.08)) {
+          this._noise({ kind: 'brown', frequency: 430, volume: 0.10, duration: 0.30, wet: 0.35 });
+          this._tone(116, { end: 38, volume: 0.065, duration: 0.24, wet: 0.4 });
+        }
+        break;
+      case 'damage':
+        if (!this._limited('damage', 0.12)) break;
+        this._noise({ kind: 'brown', frequency: 620, volume: 0.24, duration: 0.25, wet: 0.14 });
+        this._tone(86, { end: 32, volume: 0.24, duration: 0.30, wet: 0.05 });
+        this._noise({ type: 'bandpass', frequency: 1700, endFrequency: 700, volume: 0.05, duration: 0.16, wet: 0.08 });
+        this.heartbeatClock = 0.15;
+        break;
+      case 'wave':
+        if (!this._limited('wave', 1)) break;
+        for (const [frequency, delay] of [[73.42, 0], [77.78, 0.08], [146.83, 0.17]]) {
+          this._tone(frequency, { end: frequency * 0.975, type: 'sawtooth', cutoff: 420, volume: 0.055, attack: 0.14, duration: 2.4, delay, wet: 1.3 });
+        }
+        this._noise({ kind: 'brown', frequency: 700, endFrequency: 95, volume: 0.09, attack: 0.09, duration: 1.5, wet: 1 });
+        break;
+      case 'roundclear':
+        for (const [frequency, delay] of [[146.83, 0], [220, 0.16], [293.66, 0.32]]) {
+          this._tone(frequency, { volume: 0.035, attack: 0.025, duration: 1.5, delay, wet: 1.2 });
+        }
+        break;
+      case 'purchase':
+      case 'pickup':
+        if (!this._limited('reward', 0.12)) break;
+        this._tone(520, { volume: 0.045, duration: 0.12, wet: 0.3 });
+        this._tone(780, { volume: 0.037, duration: 0.20, delay: 0.07, wet: 0.5 });
+        this._noise({ type: 'highpass', frequency: 3200, volume: 0.025, duration: 0.08, wet: 0.1 });
+        break;
+      case 'explosion':
+        if (!this._limited('explosion', 0.04)) break;
+        this._noise({ volume: 0.42, duration: 0.7, frequency: 4300, endFrequency: 160, wet: 1.1 });
+        this._noise({ kind: 'brown', volume: 0.42, duration: 1.2, frequency: 600, endFrequency: 70, wet: 1.3 });
+        this._tone(84, { end: 28, volume: 0.40, duration: 0.65, wet: 0.6 });
+        for (let i = 0; i < 5; i++) {
+          this._noise({ type: 'bandpass', frequency: randomBetween(1200, 3500), volume: 0.045, duration: 0.065, delay: 0.2 + i * 0.095, pan: randomBetween(-0.7, 0.7), wet: 0.6 });
+        }
+        break;
+      case 'melee':
+        if (!this._limited('melee', 0.2)) break;
+        this._noise({ kind: 'pink', type: 'bandpass', frequency: 1250, endFrequency: 420, volume: 0.13, attack: 0.02, duration: 0.17, pan: -0.12, wet: 0.12 });
+        break;
+      case 'gameover':
+        this._tone(92.5, { end: 27.5, type: 'sawtooth', cutoff: 240, volume: 0.08, attack: 0.08, duration: 3.2, wet: 1.4 });
+        this._tone(97.99, { end: 29.14, volume: 0.05, attack: 0.08, duration: 3.5, wet: 1.4 });
+        break;
+      case 'power':
+        this._noise({ type: 'bandpass', frequency: 3800, endFrequency: 600, volume: 0.14, duration: 0.75, wet: 0.6 });
+        this._tone(35, { end: 110, type: 'sawtooth', cutoff: 330, volume: 0.07, attack: 0.15, duration: 2, wet: 0.5 });
+        for (let i = 0; i < 3; i++) this._tone(150 + i * 95, { end: 75, type: 'triangle', volume: 0.065, duration: 0.07, delay: i * 0.23, wet: 0.7 });
+        break;
+    }
+  }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const voice of [...this.voices]) voice.finish();
+    for (const node of this.ambientNodes) {
+      try { if (typeof node.stop === 'function') node.stop(); } catch (_) { /* Already stopped. */ }
+      try { node.disconnect(); } catch (_) { /* Already disconnected. */ }
+    }
+    this.ambientNodes.length = 0;
+    if (this.context) {
+      for (const node of [this.master, this.gameGate, this.effectsBus, this.ambienceBus, this.reverb, this.reverbGain, this.masterHighpass, this.compressor]) {
+        try { node?.disconnect(); } catch (_) { /* Already disconnected. */ }
+      }
+      this.context.close().catch(() => {});
+    }
+    this.context = null;
+    this.buffers = null;
+    this.lastEvents.clear();
+  }
+}

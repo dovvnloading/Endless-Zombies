@@ -1,0 +1,24 @@
+# Third-party notices
+
+## Three.js r160
+
+`vendor/three.module.js` contains the Three.js ES module distribution, revision 160 (release 0.160.0).
+
+- Project: <https://threejs.org/>
+- Source release: <https://github.com/mrdoob/three.js/tree/r160>
+- Distributed module: <https://github.com/mrdoob/three.js/blob/r160/build/three.module.js>
+- License: MIT
+- Copyright © 2010–2023 three.js authors
+- Complete license text: [vendor/THREE-LICENSE.txt](vendor/THREE-LICENSE.txt)
+
+The vendored library is served from this repository; the game does not import it from a CDN. Its MIT notice is retained independently of the original game code's AGPL-3.0 license.
+
+## Original game assets and code
+
+The environment geometry, voxel character and weapon geometry, procedural textures, particle effects, shaders, interface, gameplay logic, and synthesized audio were created for this project. No Call of Duty game assets, maps, recordings, logos, or proprietary source code are included. Historical weapon designations are used as identifiers for original procedural game models.
+
+The repository's existing [GNU Affero General Public License, version 3](LICENSE) is retained for the original project code. Source is available at <https://github.com/dovvnloading/Endless-Zombies>. The game is provided without warranty under the applicable license terms.
+
+## Open Sans Condensed Bold
+
+Bundled as `assets/display-bold.woff`; digitized data copyright (c) 2010–2011 Google Corporation. Distributed under Apache-2.0. The font was repacked from TTF to WOFF without changing glyphs. The complete license is in `assets/FONT-LICENSE.txt`.

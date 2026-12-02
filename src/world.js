@@ -1,0 +1,655 @@
+import * as THREE from '../vendor/three.module.js';
+
+// Original procedural environment. No asset downloads or runtime dependencies.
+const BOX = new THREE.BoxGeometry(1, 1, 1);
+const UP = new THREE.Vector3(0, 1, 0);
+const dummy = new THREE.Object3D();
+const color = new THREE.Color();
+const clamp = THREE.MathUtils.clamp;
+
+function seeded(seed = 1945) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+function surfaceTexture(kind, rng) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(256, 256);
+  const base = kind === 'metal' ? [90, 94, 89] : kind === 'brick' ? [114, 107, 95] : [122, 125, 119];
+  for (let y = 0; y < 256; y++) {
+    for (let x = 0; x < 256; x++) {
+      const i = (y * 256 + x) * 4;
+      const grain = (rng() - 0.5) * 43;
+      const stain = Math.sin(x * 0.067 + Math.sin(y * 0.025) * 3) * Math.cos(y * 0.051) * 14;
+      const scratch = kind === 'metal' && y % 7 === 0 ? -13 : 0;
+      for (let c = 0; c < 3; c++) img.data[i + c] = clamp(base[c] + grain + stain + scratch, 0, 255);
+      img.data[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  for (let i = 0; i < 80; i++) {
+    const x = rng() * 256, y = rng() * 256;
+    ctx.fillStyle = `rgba(18,23,20,${0.02 + rng() * 0.12})`;
+    ctx.fillRect(x, y, 2 + rng() * 25, 1 + rng() * 7);
+  }
+  if (kind !== 'metal') {
+    ctx.strokeStyle = 'rgba(19,23,21,0.24)';
+    ctx.lineWidth = 0.7;
+    for (let i = 0; i < 4; i++) {
+      let x = rng() * 256, y = rng() * 256;
+      ctx.beginPath(); ctx.moveTo(x, y);
+      for (let j = 0; j < 6; j++) { x += (rng() - 0.5) * 25; y += 3 + rng() * 9; ctx.lineTo(x, y); }
+      ctx.stroke();
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+/** A detailed instanced voxel bunker and its authoritative collision layout. */
+export class BunkerWorld {
+  constructor(scene, { quality = 'high' } = {}) {
+    this.scene = scene;
+    this.quality = quality;
+    this.gore = true;
+    this.random = seeded();
+    this.root = new THREE.Group();
+    this.root.name = 'Dead Signal / Research Bunker 04';
+    scene.add(this.root);
+    this.batches = new Map();
+    this.lights = [];
+    this.animated = [];
+    this.collision = {
+      bounds: { minX: -17.6, maxX: 17.6, minZ: -21.5, maxZ: 21.4 },
+      obstacles: [],
+      stations: [
+        { id: 'power', type: 'power', x: -14, z: -16, cost: 1000, label: 'RESTORE POWER' },
+        { id: 'smg', type: 'smg', x: -16, z: 15, cost: 1200, label: 'MP-40 / SUBMACHINE GUN' },
+        { id: 'shotgun', type: 'shotgun', x: 15, z: -5, cost: 1800, label: 'M1897 / TRENCH GUN' },
+        { id: 'ammo', type: 'ammo', x: 14, z: 17, cost: 300, label: 'AMMUNITION' },
+        { id: 'upgrade', type: 'upgrade', x: -15, z: 2.8, cost: 2500, label: 'OVERCLOCK WEAPON' },
+        { id: 'health', type: 'health', x: 0, z: 19.3, cost: 200, label: 'FIELD MEDIC' },
+        { id: 'repair', type: 'repair', x: -16, z: 7, cost: 0, label: 'REPAIR BARRICADE' },
+      ],
+      spawnPoints: [
+        { x: -16.7, z: -20.1 }, { x: 16.7, z: -19.4 }, { x: -16.3, z: -7.4 },
+        { x: 16.4, z: 5 }, { x: -16.5, z: 7.4 }, { x: 15.5, z: 20 }, { x: -10, z: 20.4 },
+      ],
+      playerStart: { x: 1, z: 12, yaw: 0 },
+    };
+    this._materials();
+    this._architecture();
+    this._furnace();
+    this._industrial();
+    this._props();
+    this._stations();
+    this._debris();
+    this._flushBatches();
+    this._lighting();
+    this._atmosphere();
+    this.setQuality(quality);
+  }
+
+  _materials() {
+    const concrete = surfaceTexture('concrete', this.random);
+    const brick = surfaceTexture('brick', this.random);
+    const steel = surfaceTexture('metal', this.random);
+    const standard = (options) => new THREE.MeshStandardMaterial(options);
+    this.mat = {
+      masonry: standard({ color: 0x9b9c91, map: brick, bumpMap: brick, bumpScale: 0.045, roughness: 0.93 }),
+      concrete: standard({ color: 0x9caaa7, map: concrete, bumpMap: concrete, bumpScale: 0.055, roughness: 0.88 }),
+      floor: standard({ color: 0x8a9593, map: concrete, bumpMap: concrete, bumpScale: 0.018, roughness: 0.74, metalness: 0.1 }),
+      steel: standard({ color: 0x69716c, map: steel, bumpMap: steel, bumpScale: 0.009, roughness: 0.52, metalness: 0.8 }),
+      darkSteel: standard({ color: 0x303d3b, roughness: 0.51, metalness: 0.8 }),
+      rust: standard({ color: 0x7c4931, map: steel, roughness: 0.81, metalness: 0.48 }),
+      wood: standard({ color: 0x5f4c34, map: brick, bumpMap: brick, bumpScale: 0.018, roughness: 0.91 }),
+      sandbag: standard({ color: 0x5b5c45, map: concrete, roughness: 1, bumpMap: concrete, bumpScale: 0.016 }),
+      grime: standard({ color: 0x111d1a, roughness: 0.92 }),
+      red: standard({ color: 0x782f20, roughness: 0.78, metalness: 0.35 }),
+      bone: standard({ color: 0xb5aa8d, roughness: 0.88 }),
+      goreBone: standard({ color: 0xb5aa8d, roughness: 0.88 }),
+      blood: standard({ color: 0x3d0808, roughness: 0.3, metalness: 0.02 }),
+      orange: new THREE.MeshBasicMaterial({ color: 0xff721d, toneMapped: false }),
+      fire: new THREE.MeshBasicMaterial({ color: 0xffb048, toneMapped: false }),
+      green: new THREE.MeshBasicMaterial({ color: 0x87e8c0, toneMapped: false }),
+      lamp: new THREE.MeshBasicMaterial({ color: 0xffc490, toneMapped: false }),
+    };
+  }
+
+  _box(x, y, z, sx, sy, sz, material = this.mat.concrete, tint = 1, rotation = 0) {
+    if (!this.batches.has(material)) this.batches.set(material, []);
+    this.batches.get(material).push({ x, y, z, sx, sy, sz, tint, rotation });
+  }
+
+  _solid(x, z, sx, sz, height = 2) {
+    this.collision.obstacles.push({ minX: x - sx / 2, maxX: x + sx / 2, minZ: z - sz / 2, maxZ: z + sz / 2, minY: 0, maxY: height });
+  }
+
+  _mesh(geometry, material, x, y, z) {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    this.root.add(mesh);
+    return mesh;
+  }
+
+  _pipe(a, b, radius = 0.12, material = this.mat.steel) {
+    const start = new THREE.Vector3(...a), end = new THREE.Vector3(...b);
+    const delta = end.clone().sub(start);
+    const pipe = this._mesh(new THREE.CylinderGeometry(radius, radius, delta.length(), 8), material, ...start.clone().add(end).multiplyScalar(0.5).toArray());
+    pipe.quaternion.setFromUnitVectors(UP, delta.normalize());
+    return pipe;
+  }
+
+  _flushBatches() {
+    this.instances = [];
+    for (const [material, cells] of this.batches) {
+      const mesh = new THREE.InstancedMesh(BOX, material, cells.length);
+      mesh.name = `Voxel batch / ${cells.length} cells`;
+      cells.forEach((c, i) => {
+        dummy.position.set(c.x, c.y, c.z);
+        dummy.scale.set(c.sx, c.sy, c.sz);
+        dummy.rotation.set(0, c.rotation, 0);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+        color.setRGB(c.tint, c.tint, c.tint);
+        mesh.setColorAt(i, color);
+      });
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      mesh.computeBoundingSphere();
+      this.root.add(mesh); this.instances.push(mesh);
+    }
+    this.batches.clear();
+  }
+
+  _architecture() {
+    const r = this.random, m = this.mat;
+    this._box(0, -0.27, 0, 38, 0.5, 46, m.grime);
+    for (let x = -17.6; x < 18; x += 0.8) {
+      for (let z = -21.6; z < 22; z += 0.8) {
+        this._box(x, -0.015 + r() * 0.009, z, 0.789, 0.10, 0.789, m.floor, 0.65 + r() * 0.42);
+      }
+    }
+    // Small staggered masonry, deeply inset mortar, and individually chipped faces.
+    for (let side of [-1, 1]) {
+      this._box(side * 18.3, 4.5, 0, 0.8, 9.0, 44.8, m.grime);
+      for (let row = 0; row < 26; row++) {
+        for (let col = 0; col < 62; col++) {
+          const z = -21.8 + col * 0.71 + (row % 2) * 0.355;
+          const y = 0.18 + row * 0.344;
+          const window = ((z > 5.2 && z < 8.8) || (z > -10 && z < -6.5)) && y > 1.4 && y < 3.7;
+          if (window) continue;
+          this._box(side * (17.95 + r() * 0.08), y, z, 0.52, 0.322, 0.685, m.masonry, 0.67 + r() * 0.53);
+          if (r() < 0.075) this._box(side * 17.65, y + r() * 0.13, z, 0.06, 0.06 + r() * 0.1, 0.12 + r() * 0.25, m.concrete, 0.55 + r() * 0.6);
+        }
+      }
+      for (const z of [-8.25, 7.0]) {
+        this._box(side * 17.96, 2.55, z, 0.12, 2.4, 3.6, m.grime);
+        this._box(side * 17.62, 1.38, z, 0.8, 0.23, 3.9, m.concrete);
+        this._box(side * 17.62, 3.79, z, 0.8, 0.25, 3.9, m.concrete);
+        for (let j = -1; j <= 1; j++) this._box(side * 17.5, 2.6, z + j * 0.9, 0.17, 2.45, 0.10, m.steel);
+        for (let j = 0; j < 4; j++) this._box(side * 17.35, 1.85 + j * 0.42, z, 0.16, 0.21, 3.65, m.wood, 0.6 + r() * 0.6, (r() - 0.5) * 0.05);
+      }
+    }
+    for (let side of [-1, 1]) {
+      this._box(0, 4.5, side * 22.15, 37, 9, 0.6, m.grime);
+      for (let row = 0; row < 26; row++) {
+        for (let col = 0; col < 51; col++) {
+          const x = -17.75 + col * 0.71 + (row % 2) * 0.355;
+          if (side < 0 && Math.abs(x) < 3.4 && row < 17) continue;
+          this._box(x, 0.18 + row * 0.344, side * 21.96, 0.686, 0.323, 0.52, m.masonry, 0.65 + r() * 0.5);
+        }
+      }
+    }
+    // Massive load-bearing columns, with flanges and narrow broken voxel edges.
+    for (const x of [-10.5, 10.5]) for (const z of [-12, 7]) {
+      this._box(x, 4.25, z, 1.05, 8.5, 1.05, m.concrete, 0.92);
+      this._box(x, 0.25, z, 1.65, 0.5, 1.65, m.concrete, 0.7);
+      this._box(x, 8.45, z, 1.7, 0.45, 1.7, m.concrete, 0.8);
+      this._solid(x, z, 1.65, 1.65, 9);
+      for (let j = 0; j < 24; j++) {
+        this._box(x + (r() - 0.5) * 1.05, r() * 8.2, z - 0.56, 0.07 + r() * 0.17, 0.08 + r() * 0.2, 0.07, m.masonry, 0.55 + r() * 0.65);
+      }
+    }
+    for (const z of [-18, -4, 10, 20]) {
+      this._box(0, 8.4, z, 36, 0.65, 0.55, m.steel, 0.6);
+      this._box(0, 8.0, z, 36, 0.10, 0.95, m.rust, 0.75);
+    }
+    // Irregular, stepped roof fracture; a real opening exposes the night sky.
+    for (let x = -17; x <= 17; x += 2) for (let z = -21; z <= 21; z += 2) {
+      if (x > -8 && x < 8 && z > -12 && z < 8 && (Math.abs(x) < 6 || r() < 0.72)) continue;
+      this._box(x, 9.0 + r() * 0.12, z, 1.98, 0.5 + r() * 0.25, 1.98, m.concrete, 0.55 + r() * 0.4);
+      if (Math.abs(x) < 10 && z > -14 && z < 10) {
+        for (let i = 0; i < 4; i++) this._box(x + (r() - 0.5) * 1.8, 8.65 - r() * 0.3, z + (r() - 0.5) * 1.8, 0.15 + r() * 0.3, 0.2 + r() * 0.45, 0.2 + r() * 0.3, m.concrete, 0.65);
+      }
+    }
+    // Sealed north blast door.
+    this._box(0, 2.85, -21.68, 6.8, 5.7, 0.4, m.darkSteel, 0.9);
+    for (let x = -3.1; x <= 3.2; x += 0.44) this._box(x, 2.8, -21.39, 0.09, 5.2, 0.12, m.steel, 0.8);
+    for (const y of [0.4, 1.8, 4.1, 5.3]) this._box(0, y, -21.25, 6.4, 0.12, 0.14, m.rust);
+    this._box(0, 2.7, -21.07, 0.13, 5.2, 0.2, m.rust);
+    this._sign('SEKTOR 04', 'QUARANTÄNE  ·  ZUTRITT VERBOTEN', 0, 6.55, -21.4, 5.8, 1.1, 0);
+  }
+
+  _furnace() {
+    const m = this.mat, r = this.random;
+    this._box(7, 2.9, -17, 5.4, 5.8, 3.1, m.darkSteel, 0.8);
+    this._solid(7, -17, 5.5, 3.2, 5.8);
+    this._box(7, 0.24, -16.4, 6.2, 0.48, 4.5, m.concrete, 0.7);
+    this._box(7, 1.42, -15.39, 4.3, 1.34, 0.12, m.orange);
+    this._box(7, 1.52, -15.30, 3.8, 0.52, 0.05, m.fire);
+    for (const x of [4.65, 9.35]) this._box(x, 1.5, -15.22, 0.4, 2.0, 0.4, m.rust);
+    for (const y of [0.6, 2.32]) this._box(7, y, -15.22, 5, 0.27, 0.4, m.steel);
+    for (let x = 5.05; x < 9; x += 0.27) this._box(x, 1.45, -15.07, 0.09, 1.64, 0.2, m.darkSteel);
+    for (let y = 3; y < 5.4; y += 0.36) this._box(7, y, -15.39, 4.7, 0.12, 0.18, m.steel, 0.75);
+    for (let i = 0; i < 46; i++) {
+      this._box(4.45 + r() * 5.1, r() * 5.5 + 0.25, -15.34, 0.1 + r() * 0.33, 0.1 + r() * 0.35, 0.07, m.rust, 0.4 + r() * 0.7);
+    }
+    this._pipe([7, 5.6, -17], [7, 10.9, -17], 0.72, m.rust);
+    for (const y of [5.8, 7.6, 9.1, 10.5]) this._mesh(new THREE.CylinderGeometry(0.8, 0.8, 0.17, 12), m.darkSteel, 7, y, -17);
+    this._sign('VERBRENNUNG', 'KAMMER III  /  NICHT ÖFFNEN', 7, 4.2, -15.2, 3.4, 0.85);
+    // Jagged voxel fire licks animate behind the iron grate.
+    this.flames = new THREE.InstancedMesh(BOX, m.fire, 36);
+    this.flameSeed = [];
+    for (let i = 0; i < 36; i++) this.flameSeed.push({ x: 5.05 + r() * 3.9, z: -15.21 + r() * 0.18, size: 0.06 + r() * 0.12, phase: r() * 8 });
+    this.flames.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.flames.frustumCulled = false;
+    this.root.add(this.flames);
+    this._box(3.2, 0.55, -15.1, 1.1, 1.1, 1.3, m.rust);
+    this._solid(3.2, -15.1, 1.1, 1.3, 1.1);
+  }
+
+  _industrial() {
+    const m = this.mat;
+    for (const x of [-16.9, -16.1, 16.9]) {
+      this._pipe([x, 6.8, -21], [x, 6.8, 21], x > 0 ? 0.16 : 0.22, m.rust);
+      for (const z of [-18, -10, -2, 6, 14, 20]) {
+        this._pipe([x - 0.3, 6.8, z], [x + 0.3, 6.8, z], 0.055, m.steel);
+        this._box(x, 7.05, z, 0.12, 0.5, 0.1, m.darkSteel);
+      }
+    }
+    this._pipe([-16.1, 6.8, -19], [-16.1, 0.6, -19], 0.22, m.rust);
+    this._pipe([16.9, 6.8, -19.6], [8, 6.8, -19.6], 0.16, m.rust);
+    // Service rails disappear into the sealed loading gate.
+    for (const x of [-2.4, 2.4]) {
+      this._box(x, 0.09, -2, 0.13, 0.15, 39, m.steel, 1.15);
+      this._box(x, 0.055, -2, 0.29, 0.05, 39, m.darkSteel);
+    }
+    for (let z = -21; z < 18; z += 1.25) {
+      this._box(0, 0.02, z, 5.8, 0.085, 0.22, m.wood, 0.53);
+      for (const x of [-2.4, 2.4]) this._box(x + 0.21, 0.08, z, 0.1, 0.05, 0.13, m.rust);
+    }
+    // Cable looms sag from the broken roof, with small block-shaped insulators.
+    for (const x of [-7.3, 6.6]) {
+      for (let i = 0; i < 12; i++) {
+        const z1 = -18 + i * 3, z2 = z1 + 3;
+        const y1 = 7.8 - Math.sin(i / 11 * Math.PI) * 0.7;
+        const y2 = 7.8 - Math.sin((i + 1) / 11 * Math.PI) * 0.7;
+        this._pipe([x, y1, z1], [x, y2, z2], 0.026, m.grime);
+      }
+    }
+    // Exterior silhouettes catch the moon through the missing roof.
+    for (const [x, z, h] of [[-23, -17, 16], [-22, 8, 13], [21, -24, 18], [24, 11, 14]]) {
+      this._box(x, h / 2, z, 2.5, h, 3.0, m.grime, 0.5);
+      this._box(x, h - 0.5, z, 3.1, 0.6, 3.7, m.concrete, 0.4);
+    }
+  }
+
+  _crate(x, z, sx = 1.5, sy = 1.35, sz = 1.4, y = 0) {
+    const m = this.mat;
+    this._box(x, y + sy / 2, z, sx, sy, sz, m.wood, 0.85);
+    for (const dx of [-sx / 2 + 0.1, sx / 2 - 0.1]) {
+      this._box(x + dx, y + sy / 2, z + sz / 2 + 0.025, 0.14, sy + 0.05, 0.09, m.wood, 1.25);
+      this._box(x + dx, y + sy / 2, z - sz / 2 - 0.025, 0.14, sy + 0.05, 0.09, m.wood, 1.25);
+      this._box(x + dx, y + sy + 0.035, z, 0.14, 0.08, sz, m.wood, 1.1);
+    }
+    for (let dy = 0.25; dy < sy; dy += 0.28) this._box(x, y + dy, z + sz / 2 + 0.03, sx, 0.018, 0.02, m.grime, 0.6);
+    this._box(x, y + sy * 0.5, z + sz / 2 + 0.04, sx * 0.24, sy * 0.28, 0.014, m.sandbag, 1.4);
+    if (y === 0) this._solid(x, z, sx + 0.1, sz + 0.1, sy);
+  }
+
+  _barrel(x, z, red = false) {
+    const m = this.mat;
+    this._mesh(new THREE.CylinderGeometry(0.38, 0.4, 1.22, 12), red ? m.red : m.darkSteel, x, 0.61, z);
+    for (const y of [0.08, 0.35, 0.92, 1.17]) this._mesh(new THREE.CylinderGeometry(0.41, 0.41, 0.05, 12), m.rust, x, y, z);
+    this._mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.04, 8), m.steel, x + 0.2, 1.25, z);
+    this._solid(x, z, 0.81, 0.81, 1.3);
+  }
+
+  _props() {
+    const m = this.mat, r = this.random;
+    for (const [x, z] of [[-13.6, 11], [-13.5, 12.7], [13.5, 11.5], [14.4, -10], [-12.7, -3.9], [11.9, 19]]) this._crate(x, z);
+    this._crate(-13.6, 11, 1.25, 0.95, 1.2, 1.35);
+    this._crate(13.5, 11.5, 1.15, 0.8, 1.0, 1.35);
+    for (const [x, z, red] of [[15, -10.1, true], [16.1, -10.6, true], [15.8, 12.3, false], [-16, -12.7, false], [-15.1, -12.7, true], [15.7, 19.7, true]]) this._barrel(x, z, red);
+    for (const side of [-1, 1]) {
+      for (let row = 0; row < 3; row++) for (let i = 0; i < 5 - row % 2; i++) {
+        this._box(side * (11.9 + i * 0.78 + row % 2 * 0.36), 0.17 + row * 0.31, 2.0 + (r() - 0.5) * 0.08, 0.76, 0.28, 0.61, m.sandbag, 0.8 + r() * 0.3, (r() - 0.5) * 0.08);
+        this._box(side * (11.9 + i * 0.78 + row % 2 * 0.36), 0.17 + row * 0.31, 2.32, 0.6, 0.03, 0.025, m.wood, 0.6);
+      }
+      this._solid(side * 13.45, 2.0, 3.9, 0.7, 1);
+    }
+    // Rusted gurney beside the medic station.
+    this._box(3.3, 0.85, 19.5, 0.85, 0.15, 2.3, m.sandbag, 0.6);
+    for (const x of [2.9, 3.7]) for (const z of [18.65, 20.35]) {
+      this._box(x, 0.43, z, 0.065, 0.75, 0.065, m.steel);
+      this._mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.055, 8), m.grime, x, 0.1, z).rotation.z = Math.PI / 2;
+    }
+    this._solid(3.3, 19.5, 1, 2.4, 1.1);
+    this._box(3.3, 0.95, 19.3, 0.54, 0.04, 1.3, m.blood);
+    // A broken signal cabinet with physically modelled buttons and meters.
+    this._box(-16.4, 1.4, -1.6, 0.8, 2.8, 1.7, m.darkSteel);
+    this._solid(-16.4, -1.6, 0.8, 1.7, 2.8);
+    for (let i = 0; i < 8; i++) this._box(-15.96, 0.85 + i * 0.2, -1.6, 0.08, 0.08, 1.2, m.steel, 0.7);
+    this._sign('KEIN SIGNAL', 'EMPFÄNGER  1945 / 6', -15.93, 2.25, -1.6, 1.1, 0.55, Math.PI / 2);
+    this._sign('THE DEAD', 'DO NOT SLEEP.', 17.57, 4.9, 11.6, 3.3, 1.5, -Math.PI / 2, true);
+    this._sign('AUSGANG', '←  NOTAUSGANG', -17.53, 4.8, 13.6, 2.5, 0.8, Math.PI / 2);
+    this._sign('ACHTUNG', 'HOCHSPANNUNG  /  LEBENSGEFAHR', -17.5, 4.1, -17, 2.8, 1.2, Math.PI / 2);
+  }
+
+  _sign(title, subtitle, x, y, z, width, height, angle = 0, graffiti = false) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1024; canvas.height = 384;
+    const ctx = canvas.getContext('2d');
+    if (!graffiti) {
+      ctx.fillStyle = '#171e1c'; ctx.fillRect(0, 0, 1024, 384);
+      ctx.strokeStyle = '#737265'; ctx.lineWidth = 9; ctx.strokeRect(14, 14, 996, 356);
+      ctx.strokeStyle = '#b5a778'; ctx.lineWidth = 2; ctx.strokeRect(26, 26, 972, 332);
+    }
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = graffiti ? '#86362c' : '#d0c7a7';
+    ctx.font = `900 ${graffiti ? 138 : 114}px Arial, sans-serif`;
+    ctx.fillText(title, 512, 152, 920);
+    ctx.font = 'bold 42px Arial, sans-serif';
+    ctx.fillStyle = graffiti ? '#86362c' : '#9b9f8d';
+    ctx.fillText(subtitle, 512, 268, 925);
+    for (let i = 0; i < 160; i++) {
+      ctx.fillStyle = `rgba(13,20,17,${this.random() * 0.45})`;
+      ctx.fillRect(this.random() * 1024, this.random() * 384, 1 + this.random() * 25, 1 + this.random() * 4);
+    }
+    const map = new THREE.CanvasTexture(canvas); map.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.MeshStandardMaterial({ map, roughness: 0.9, transparent: graffiti, emissive: 0x293b32, emissiveIntensity: 0.16, side: THREE.DoubleSide });
+    const mesh = this._mesh(new THREE.PlaneGeometry(width, height), mat, x, y, z);
+    mesh.rotation.y = angle; mesh.castShadow = false;
+    return mesh;
+  }
+
+  _stationMarker(station, x, y, z, angle = 0) {
+    const cost = station.cost ? `${station.cost.toLocaleString('en-US')} PTS` : 'HOLD THE LINE';
+    this._sign(station.label, `[ E ]  ${cost}`, x, y, z, 2.55, 0.75, angle);
+    const ring = this._mesh(new THREE.RingGeometry(0.42, 0.47, 24), new THREE.MeshBasicMaterial({ color: station.type === 'power' ? 0xdfa65b : 0x63d5b1, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false }), station.x, 0.07, station.z);
+    ring.rotation.x = -Math.PI / 2; ring.castShadow = false;
+  }
+
+  _stations() {
+    const m = this.mat, stations = this.collision.stations;
+    this._box(-14, 0.25, -17.5, 3.4, 0.5, 2.1, m.concrete, 0.68);
+    this._box(-14, 1.2, -17.5, 2.8, 1.5, 1.7, m.darkSteel);
+    this._solid(-14, -17.5, 3.4, 2.1, 2.2);
+    for (const x of [-14.72, -13.28]) {
+      const rotor = this._mesh(new THREE.CylinderGeometry(0.55, 0.55, 1.35, 12), m.steel, x, 1.58, -17.5);
+      rotor.rotation.x = Math.PI / 2;
+      for (let i = 0; i < 9; i++) this._box(x, 2.12, -18.06 + i * 0.14, 0.86, 0.08, 0.065, m.rust);
+    }
+    this._box(-14, 1.6, -16.58, 0.55, 0.9, 0.18, m.rust);
+    this._box(-14, 1.83, -16.46, 0.32, 0.2, 0.04, m.green);
+    this._box(-14, 1.44, -16.35, 0.10, 0.30, 0.10, m.red);
+    this._stationMarker(stations[0], -14, 3.0, -17.1);
+    this._box(-17.35, 1.6, 15, 0.18, 1.5, 2.1, m.darkSteel);
+    this._box(-17.20, 1.7, 15, 0.13, 0.18, 1.3, m.steel);
+    this._box(-17.18, 1.74, 14.05, 0.09, 0.1, 0.65, m.steel);
+    this._box(-17.17, 1.39, 15.1, 0.12, 0.5, 0.16, m.darkSteel);
+    this._box(-17.16, 1.48, 15.49, 0.1, 0.34, 0.14, m.wood);
+    this._box(-17.18, 1.63, 15.77, 0.11, 0.24, 0.35, m.wood);
+    this._stationMarker(stations[1], -17.18, 2.8, 15, Math.PI / 2);
+    this._box(16.7, 1.7, -5, 0.18, 1.7, 2.7, m.darkSteel);
+    this._box(16.55, 1.8, -5.25, 0.11, 0.13, 1.9, m.steel);
+    this._box(16.53, 1.68, -5.75, 0.14, 0.12, 0.8, m.wood);
+    this._box(16.53, 1.62, -4.1, 0.17, 0.31, 0.54, m.wood);
+    this._stationMarker(stations[2], 16.5, 3.0, -5, -Math.PI / 2);
+    this._crate(14.3, 18.35, 2.3, 0.65, 1.15);
+    for (const x of [13.6, 14.3, 15]) {
+      this._box(x, 0.92, 18.35, 0.6, 0.5, 0.82, m.darkSteel);
+      this._box(x, 1.19, 18.35, 0.64, 0.06, 0.86, m.steel);
+      this._box(x, 0.94, 17.92, 0.26, 0.08, 0.02, m.sandbag, 1.6);
+    }
+    this._stationMarker(stations[3], 14.3, 2.2, 18.32);
+    this._box(-16.1, 0.35, 2.8, 1.7, 0.7, 2, m.steel);
+    this._box(-16.1, 1.4, 2.8, 1.25, 1.8, 1.5, m.darkSteel);
+    this._solid(-16.1, 2.8, 1.7, 2, 2.6);
+    this._box(-15.43, 1.5, 2.8, 0.08, 0.85, 0.85, m.green);
+    for (const z of [2.24, 3.36]) {
+      this._pipe([-16.1, 2.0, z], [-16.1, 3.5, z], 0.12, m.steel);
+      for (let y = 2.2; y < 3.6; y += 0.23) this._mesh(new THREE.TorusGeometry(0.25, 0.045, 4, 12), m.rust, -16.1, y, z).rotation.x = Math.PI / 2;
+    }
+    this._stationMarker(stations[4], -15.14, 3.2, 2.8, Math.PI / 2);
+    this._box(0, 1.2, 20.64, 1.5, 2.0, 0.5, m.bone, 0.77);
+    this._solid(0, 20.64, 1.6, 0.6, 2.3);
+    this._box(0, 1.35, 20.36, 0.62, 0.16, 0.04, m.red);
+    this._box(0, 1.35, 20.35, 0.16, 0.62, 0.05, m.red);
+    this._stationMarker(stations[5], 0, 2.8, 20.35);
+    this._stationMarker(stations[6], -17.12, 4.26, 7, Math.PI / 2);
+  }
+
+  _decal(x, z, radius, material, stretch = 1) {
+    const shape = new THREE.Shape();
+    for (let i = 0; i <= 16; i++) {
+      const angle = i / 16 * Math.PI * 2;
+      const rad = radius * (0.7 + this.random() * 0.3);
+      const px = Math.cos(angle) * rad, py = Math.sin(angle) * rad * stretch;
+      if (i === 0) shape.moveTo(px, py); else shape.lineTo(px, py);
+    }
+    shape.closePath();
+    const mesh = this._mesh(new THREE.ShapeGeometry(shape), material, x, 0.052 + this.random() * 0.003, z);
+    mesh.rotation.x = -Math.PI / 2; mesh.castShadow = false;
+  }
+
+  _debris() {
+    const r = this.random, m = this.mat;
+    for (let i = 0; i < 1750; i++) {
+      let x = (r() - 0.5) * 34, z = (r() - 0.5) * 42;
+      if (i % 3 === 0) x = (r() > 0.5 ? 1 : -1) * (15.9 + r() * 1.4);
+      else if (i % 4 === 0) x = (r() > 0.5 ? 1 : -1) * (6.7 + r() * 1.5);
+      const size = 0.04 + r() * (i % 5 === 0 ? 0.28 : 0.12);
+      this._box(x, 0.06 + size * 0.35, z, size * (0.7 + r()), size * 0.6, size * (0.7 + r()), i % 5 === 0 ? m.rust : m.concrete, 0.4 + r() * 0.8, r() * Math.PI);
+    }
+    for (let i = 0; i < 34; i++) {
+      const x = (r() - 0.5) * 31, z = (r() - 0.5) * 39;
+      this._box(x, 0.07, z, 0.07, 0.08, 0.6 + r() * 1.5, m.wood, 0.5 + r() * 0.5, r() * Math.PI);
+    }
+    const water = new THREE.MeshPhysicalMaterial({ color: 0x213a3a, roughness: 0.14, metalness: 0.42, transparent: true, opacity: 0.71, clearcoat: 1, clearcoatRoughness: 0.08, depthWrite: false });
+    for (let i = 0; i < 32; i++) this._decal((r() - 0.5) * 31, (r() - 0.5) * 39, 0.45 + r() * 2, water, 0.35 + r() * 0.6);
+    for (const [x, z, rad] of [[3.6, 17.7, 0.8], [-4, 3.5, 1.1], [9.4, -10.6, 0.75], [-8, -15, 0.75]]) {
+      this._decal(x, z, rad, m.blood, 0.6);
+      for (let j = 0; j < 12; j++) this._decal(x + (r() - 0.5) * 2.7, z + (r() - 0.5) * 2.7, 0.025 + r() * 0.12, m.blood);
+    }
+    for (let i = 0; i < 12; i++) this._box(3.5 + (r() - 0.5), 0.13, 17.6 + (r() - 0.5) * 1.2, 0.06 + r() * 0.15, 0.08, 0.05 + r() * 0.18, i % 3 ? m.blood : m.goreBone, 0.7, r() * Math.PI);
+  }
+
+  _lighting() {
+    const scene = this.scene;
+    scene.background = new THREE.Color(0x0b151c);
+    scene.fog = new THREE.FogExp2(0x17282d, 0.024);
+    this.hemi = new THREE.HemisphereLight(0xb5cbd4, 0x24241c, 0.95);
+    scene.add(this.hemi);
+    this.moon = new THREE.DirectionalLight(0xb3d6f5, 2.5);
+    this.moon.position.set(-12, 27, 6);
+    this.moon.target.position.set(3, 0, -5);
+    this.moon.castShadow = true;
+    this.moon.shadow.mapSize.set(1024, 1024);
+    Object.assign(this.moon.shadow.camera, { left: -27, right: 27, top: 31, bottom: -31, near: 1, far: 70 });
+    this.moon.shadow.bias = -0.0005;
+    this.moon.shadow.normalBias = 0.06;
+    scene.add(this.moon, this.moon.target);
+    this.fireLight = new THREE.PointLight(0xff7e30, 115, 23, 1.8);
+    this.fireLight.position.set(7, 2.2, -13.9);
+    scene.add(this.fireLight);
+    this.lights.push(this.fireLight);
+    const practicals = [
+      [-16.1, 3.7, -16.2, 0xffaa59, 40, 14],
+      [15.3, 4.7, -5.1, 0xffa466, 50, 15],
+      [-16, 4.6, 12.5, 0x6ac8b1, 45, 14],
+      [12, 4.3, 16.6, 0xffb879, 43, 14],
+      [-14.7, 2.6, 2.8, 0x4ee6a8, 19, 11],
+    ];
+    this.practicals = [];
+    practicals.forEach(([x, y, z, c, intensity, distance], i) => {
+      const light = new THREE.PointLight(c, intensity, distance, 1.7);
+      light.position.set(x, y, z); scene.add(light);
+      this.practicals.push({ light, intensity, powered: i === 4, phase: i * 2.2 });
+      const hood = this._mesh(new THREE.CylinderGeometry(0.12, 0.34, 0.18, 8), this.mat.darkSteel, x, y + 0.15, z);
+      hood.castShadow = false;
+      const bulb = this._mesh(new THREE.BoxGeometry(0.3, 0.07, 0.3), i === 2 || i === 4 ? this.mat.green : this.mat.lamp, x, y, z);
+      bulb.castShadow = false;
+      this._pipe([x, y + 0.25, z], [x, 7.8, z], 0.018, this.mat.grime);
+    });
+    // Subtle fill keeps dark geometry readable without washing out the fire.
+    const bounce = new THREE.DirectionalLight(0x5b91a0, 0.4);
+    bounce.position.set(0, 5, 20); scene.add(bounce);
+    this.fill = bounce;
+  }
+
+  _shaft(top, bottom, radius, tint, opacity) {
+    const a = new THREE.Vector3(...top), b = new THREE.Vector3(...bottom);
+    const direction = a.clone().sub(b);
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.15, radius, direction.length(), 20, 1, true), new THREE.MeshBasicMaterial({ color: tint, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    mesh.position.copy(a.add(b).multiplyScalar(0.5));
+    mesh.quaternion.setFromUnitVectors(UP, direction.normalize());
+    mesh.renderOrder = 2;
+    this.root.add(mesh);
+    this.shafts.push(mesh);
+  }
+
+  _atmosphere() {
+    const r = this.random;
+    this.shafts = [];
+    this._shaft([-5.5, 9.5, -7], [-1.8, 0.1, -10.6], 2.9, 0xa3d4e2, 0.023);
+    this._shaft([-1.0, 9.5, 1.8], [2.5, 0.1, -1.7], 2.2, 0xb7e5e9, 0.018);
+    this._shaft([4.6, 9.5, -5], [8.1, 0.1, -8.5], 1.4, 0x85aec7, 0.021);
+    this._shaft([7, 3.0, -15], [7, 0.1, -11], 3.1, 0xff8333, 0.026);
+    const dustGeometry = new THREE.BufferGeometry();
+    this.dustPositions = new Float32Array(1100 * 3);
+    this.dustSpeeds = new Float32Array(1100);
+    for (let i = 0; i < 1100; i++) {
+      this.dustPositions[i * 3] = (r() - 0.5) * 35;
+      this.dustPositions[i * 3 + 1] = r() * 9;
+      this.dustPositions[i * 3 + 2] = (r() - 0.5) * 43;
+      this.dustSpeeds[i] = 0.025 + r() * 0.09;
+    }
+    dustGeometry.setAttribute('position', new THREE.BufferAttribute(this.dustPositions, 3).setUsage(THREE.DynamicDrawUsage));
+    this.dust = new THREE.Points(dustGeometry, new THREE.PointsMaterial({ color: 0xb8cac2, size: 0.033, transparent: true, opacity: 0.28, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true }));
+    this.dust.frustumCulled = false; this.root.add(this.dust);
+    const emberGeometry = new THREE.BufferGeometry();
+    this.emberPositions = new Float32Array(140 * 3);
+    this.emberSeeds = new Float32Array(140 * 2);
+    const emberColors = new Float32Array(140 * 3);
+    for (let i = 0; i < 140; i++) {
+      this.emberPositions[i * 3] = 5.2 + r() * 3.7;
+      this.emberPositions[i * 3 + 1] = 0.8 + r() * 5;
+      this.emberPositions[i * 3 + 2] = -15.1 + r() * 2;
+      this.emberSeeds[i * 2] = r() * 6.28;
+      this.emberSeeds[i * 2 + 1] = 0.3 + r() * 0.8;
+      color.setHSL(0.04 + r() * 0.09, 1, 0.4 + r() * 0.25);
+      emberColors.set([color.r, color.g, color.b], i * 3);
+    }
+    emberGeometry.setAttribute('position', new THREE.BufferAttribute(this.emberPositions, 3).setUsage(THREE.DynamicDrawUsage));
+    emberGeometry.setAttribute('color', new THREE.BufferAttribute(emberColors, 3));
+    this.embers = new THREE.Points(emberGeometry, new THREE.PointsMaterial({ size: 0.048, vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+    this.embers.frustumCulled = false; this.root.add(this.embers);
+    // A fine star field outside the broken roof, not a flat backdrop texture.
+    const stars = new Float32Array(220 * 3);
+    for (let i = 0; i < 220; i++) {
+      stars[i * 3] = (r() - 0.5) * 160;
+      stars[i * 3 + 1] = 45 + r() * 40;
+      stars[i * 3 + 2] = (r() - 0.5) * 160;
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(stars, 3));
+    this.stars = new THREE.Points(geometry, new THREE.PointsMaterial({ color: 0xa8c4ce, size: 0.085, transparent: true, opacity: 0.62, fog: false, depthWrite: false }));
+    this.root.add(this.stars);
+    // Lenslike haze around practical bulbs, kept small to preserve scene contrast.
+    const glowCanvas = document.createElement('canvas');
+    glowCanvas.width = glowCanvas.height = 64;
+    const ctx = glowCanvas.getContext('2d');
+    const gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gradient.addColorStop(0, 'rgba(255,255,255,0.72)');
+    gradient.addColorStop(0.15, 'rgba(255,255,255,0.22)');
+    gradient.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = gradient; ctx.fillRect(0, 0, 64, 64);
+    const glowMap = new THREE.CanvasTexture(glowCanvas);
+    for (const p of this.practicals) {
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowMap, color: p.light.color, transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
+      sprite.position.copy(p.light.position); sprite.scale.set(1.7, 1.7, 1.7);
+      this.root.add(sprite); p.glow = sprite;
+    }
+  }
+
+  update(dt, time, power = false, reducedMotion = false) {
+    dt = Math.max(0, Math.min(Number(dt) || 0, 0.05));
+    time = Number(time) || 0;
+    const motion = reducedMotion ? 0.12 : 1;
+    const flicker = reducedMotion ? 1 : 0.94 + Math.sin(time * 13.4) * 0.045 + Math.sin(time * 7.9) * 0.035;
+    this.fireLight.intensity = 115 * flicker;
+    for (const p of this.practicals) {
+      const powered = p.powered ? (power ? 1.8 : 0.27) : 1;
+      const pulse = reducedMotion ? 1 : 0.96 + Math.sin(time * 3.5 + p.phase) * 0.035;
+      p.light.intensity = p.intensity * powered * pulse;
+      if (p.glow) p.glow.material.opacity = 0.45 * Math.min(powered, 1.3);
+    }
+    for (let i = 0; i < this.dustCount; i++) {
+      const j = i * 3;
+      this.dustPositions[j] += Math.sin(time * 0.3 + i) * dt * 0.045 * motion;
+      this.dustPositions[j + 1] += this.dustSpeeds[i] * dt * motion;
+      if (this.dustPositions[j + 1] > 9) this.dustPositions[j + 1] = 0.1;
+    }
+    this.dust.geometry.attributes.position.needsUpdate = true;
+    for (let i = 0; i < this.emberCount; i++) {
+      const j = i * 3, phase = this.emberSeeds[i * 2], speed = this.emberSeeds[i * 2 + 1];
+      this.emberPositions[j] += Math.sin(time * 1.7 + phase) * dt * 0.18 * motion;
+      this.emberPositions[j + 1] += speed * dt * motion;
+      this.emberPositions[j + 2] += dt * 0.1 * motion;
+      if (this.emberPositions[j + 1] > 6.7) {
+        this.emberPositions[j] = 5.3 + ((i * 0.137) % 3.6);
+        this.emberPositions[j + 1] = 1;
+        this.emberPositions[j + 2] = -15.03;
+      }
+    }
+    this.embers.geometry.attributes.position.needsUpdate = true;
+    this.flameSeed.forEach((seed, i) => {
+      const height = 0.15 + (0.5 + 0.5 * Math.sin(time * 8 * motion + seed.phase)) * 0.65;
+      dummy.position.set(seed.x, 0.88 + height * 0.5, seed.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(seed.size, height, seed.size);
+      dummy.updateMatrix(); this.flames.setMatrixAt(i, dummy.matrix);
+    });
+    this.flames.instanceMatrix.needsUpdate = true;
+  }
+
+  setGore(enabled) {
+    this.gore = Boolean(enabled);
+    // Shared materials cover every static blood decal and instanced fragment.
+    // Bone-colored medical equipment keeps its independent, visible material.
+    this.mat.blood.visible = this.gore;
+    this.mat.goreBone.visible = this.gore;
+  }
+
+  setQuality(quality = 'high') {
+    this.quality = quality;
+    const low = quality === 'low', medium = quality === 'medium';
+    this.dustCount = low ? 260 : medium ? 600 : 1100;
+    this.emberCount = low ? 45 : medium ? 85 : 140;
+    if (this.dust) this.dust.geometry.setDrawRange(0, this.dustCount);
+    if (this.embers) this.embers.geometry.setDrawRange(0, this.emberCount);
+    if (this.moon) this.moon.castShadow = !low;
+    if (this.shafts) this.shafts.forEach((s, i) => { s.visible = !low || i === 0; });
+  }
+}

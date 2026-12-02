@@ -1,0 +1,599 @@
+/* ENDLESS / DEAD SIGNAL — original game systems, AGPL-3.0. */
+
+export const WEAPONS = Object.freeze([
+  Object.freeze({ id: 'pistol', name: 'M1911', subtitle: 'SERVICE PISTOL', magSize: 8, reserve: 64, maxReserve: 112, damage: 38, interval: 0.25, reload: 1.55, pellets: 1, spread: 0.014, aimSpread: 0.0025, range: 65, cost: 0, automatic: false }),
+  Object.freeze({ id: 'smg', name: 'MP40', subtitle: 'SUBMACHINE GUN', magSize: 32, reserve: 192, maxReserve: 256, damage: 24, interval: 0.095, reload: 2.15, pellets: 1, spread: 0.026, aimSpread: 0.007, range: 55, cost: 900, automatic: true }),
+  Object.freeze({ id: 'shotgun', name: 'M97', subtitle: 'TRENCH SHOTGUN', magSize: 6, reserve: 42, maxReserve: 60, damage: 22, interval: 0.82, reload: 2.6, pellets: 9, spread: 0.1, aimSpread: 0.055, range: 35, cost: 1400, automatic: false }),
+]);
+
+const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+const finite = (v, fallback = 0) => Number.isFinite(v) ? v : fallback;
+const DEFAULT_WORLD = {
+  bounds: { minX: -19, maxX: 19, minZ: -25, maxZ: 15 },
+  obstacles: [], stations: [], playerStart: { x: 0, z: 8, yaw: 0 },
+  spawnPoints: [{ x: -17, z: -22 }, { x: 17, z: -22 }, { x: -17, z: 10 }, { x: 17, z: 10 }],
+};
+
+function rayBox(origin, direction, box, maxDistance = Infinity) {
+  let near = 0, far = maxDistance;
+  for (const axis of ['x', 'y', 'z']) {
+    const cap = axis.toUpperCase();
+    const lo = box[`min${cap}`] ?? (axis === 'y' ? 0 : -Infinity);
+    const hi = box[`max${cap}`] ?? (axis === 'y' ? 4 : Infinity);
+    const d = direction[axis] || 0, o = origin[axis] || 0;
+    if (Math.abs(d) < 1e-8) { if (o < lo || o > hi) return Infinity; continue; }
+    let t1 = (lo - o) / d, t2 = (hi - o) / d;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    near = Math.max(near, t1); far = Math.min(far, t2);
+    if (near > far) return Infinity;
+  }
+  return near >= 0 && near <= maxDistance ? near : Infinity;
+}
+
+function raySphere(origin, direction, center, radius) {
+  const x = origin.x - center.x, y = origin.y - center.y, z = origin.z - center.z;
+  const b = x * direction.x + y * direction.y + z * direction.z;
+  const c = x * x + y * y + z * z - radius * radius;
+  const discriminant = b * b - c;
+  if (discriminant < 0) return Infinity;
+  const t = -b - Math.sqrt(discriminant);
+  return t >= 0 ? t : c < 0 ? 0 : Infinity;
+}
+
+export class Simulation {
+  constructor({ random = Math.random, onEvent = () => {} } = {}) {
+    this.random = random;
+    this.onEvent = onEvent;
+    this._serial = 0;
+    this.setWorld(DEFAULT_WORLD);
+    this.reset();
+  }
+
+  setWorld(world = {}) {
+    const bounds = { ...DEFAULT_WORLD.bounds, ...(world.bounds || {}) };
+    this.world = {
+      bounds,
+      obstacles: (world.obstacles || []).map(o => ({ ...o })),
+      stations: (world.stations || []).map(s => ({ ...s })),
+      spawnPoints: (world.spawnPoints?.length ? world.spawnPoints : DEFAULT_WORLD.spawnPoints).map(p => ({ ...p })),
+      playerStart: { x: (bounds.minX + bounds.maxX) / 2, z: bounds.maxZ - 4, yaw: 0, ...(world.playerStart || {}) },
+    };
+    this._buildNavigation();
+    this._resetBarricades();
+    if (this.player && this.phase === 'menu') this._placePlayer();
+    return this;
+  }
+
+  _resetBarricades() {
+    this.barricades = this.world.stations.filter(s => ['repair', 'barricade'].includes(s.type)).map(s => ({ id: s.id, x: s.x, z: s.z, integrity: s.integrity ?? 3, maxIntegrity: s.maxIntegrity ?? 6, cooldown: 0 }));
+  }
+
+  _placePlayer() {
+    const p = this.world.playerStart;
+    this.player.x = p.x; this.player.z = p.z; this.player.yaw = p.yaw || 0;
+    const safe = this._closestOpen(p.x, p.z);
+    if (!this._walkable(p.x, p.z, 0.3)) { this.player.x = safe.x; this.player.z = safe.z; }
+  }
+
+  reset() {
+    this.player = { x: 0, z: 8, y: 1.7, yaw: 0, pitch: 0, health: 100, maxHealth: 100, stamina: 100, points: 500, weaponIndex: 0, moving: false, sprinting: false };
+    this._placePlayer();
+    this.weapons = WEAPONS.map((w, i) => ({ ...w, owned: i === 0, ammo: w.magSize, reserve: w.reserve, upgraded: false }));
+    this.enemies = []; this.projectiles = []; this.pickups = [];
+    this.round = 0; this.kills = 0; this.headshots = 0; this.elapsed = 0;
+    this.phase = 'menu'; this.paused = false; this.intermission = 0;
+    this.remaining = 0; this.unspawned = 0; this.power = false; this.grenades = 2;
+    this.shotCooldown = 0; this.reloadTimer = 0; this.reloadDuration = 0; this.reloadWeaponIndex = -1;
+    this.meleeCooldown = 0; this.grenadeCooldown = 0; this.hurtTimer = 0; this.regenDelay = 0;
+    this.spawnTimer = 0; this._flowTimer = 0; this._flowCell = -1;
+    this.lastNotice = ''; this.noticeTimer = 0; this._dryTimer = 0;
+    this.shotsFired = 0; this.shotsHit = 0; this._resetBarricades();
+    return this;
+  }
+
+  get weapon() { return this.weapons[this.player.weaponIndex]; }
+  get active() { return !this.paused && (this.phase === 'wave' || this.phase === 'intermission'); }
+
+  start() {
+    this.reset();
+    this.phase = 'intermission'; this.intermission = 3;
+    this._emit('start');
+    return this;
+  }
+
+  pause(value = true) { this.paused = Boolean(value); return this.paused; }
+
+  _emit(type, detail = {}) { this.onEvent({ ...detail, type }); }
+  _notice(message) { this.lastNotice = message; this.noticeTimer = 3; this._emit('notice', { message }); return { ok: false, message }; }
+
+  update(delta, input = {}) {
+    if (!this.active || !Number.isFinite(delta) || delta <= 0) return;
+    let remaining = Math.min(delta, 0.25);
+    while (remaining > 0.000001 && this.active) {
+      const dt = Math.min(remaining, 0.04);
+      this._step(dt, input); remaining -= dt;
+    }
+  }
+
+  _step(dt, input) {
+    this.elapsed += dt;
+    this.shotCooldown = Math.max(0, this.shotCooldown - dt);
+    this.meleeCooldown = Math.max(0, this.meleeCooldown - dt);
+    this.grenadeCooldown = Math.max(0, this.grenadeCooldown - dt);
+    this.hurtTimer = Math.max(0, this.hurtTimer - dt);
+    this._dryTimer = Math.max(0, this._dryTimer - dt);
+    this.regenDelay = Math.max(0, this.regenDelay - dt);
+    this.noticeTimer = Math.max(0, this.noticeTimer - dt);
+    if (!this.noticeTimer) this.lastNotice = '';
+    for (const barrier of this.barricades) barrier.cooldown = Math.max(0, barrier.cooldown - dt);
+
+    if (Number.isFinite(input.yaw)) this.player.yaw = input.yaw;
+    if (Number.isFinite(input.pitch)) this.player.pitch = clamp(input.pitch, -1.48, 1.48);
+    const forward = clamp(finite(input.forward), -1, 1), strafe = clamp(finite(input.strafe), -1, 1);
+    const magnitude = Math.hypot(forward, strafe);
+    this.player.moving = magnitude > 0.01;
+    this.player.sprinting = !!input.sprint && forward > 0 && magnitude > 0 && this.player.stamina > 1 && !input.aim && !this.reloadTimer;
+    const speed = this.player.sprinting ? 6.3 : input.aim ? 2.4 : 3.9;
+    if (magnitude) {
+      const scale = speed * dt / Math.max(1, magnitude), yaw = this.player.yaw;
+      this._move(this.player, (-Math.sin(yaw) * forward + Math.cos(yaw) * strafe) * scale, (-Math.cos(yaw) * forward - Math.sin(yaw) * strafe) * scale, 0.3);
+    }
+    this.player.stamina = clamp(this.player.stamina + (this.player.sprinting ? -24 : 18) * dt, 0, 100);
+    if (!this.regenDelay) this.player.health = Math.min(this.player.maxHealth, this.player.health + 9 * dt);
+
+    if (this.reloadTimer > 0) {
+      this.reloadTimer = Math.max(0, this.reloadTimer - dt);
+      if (!this.reloadTimer) {
+        const weapon = this.weapons[this.reloadWeaponIndex];
+        const count = Math.min(weapon.magSize - weapon.ammo, weapon.reserve);
+        weapon.ammo += count; weapon.reserve -= count;
+        this._emit('reloaded', { weapon: weapon.id, ammo: weapon.ammo, reserve: weapon.reserve });
+        this.reloadWeaponIndex = -1;
+      }
+    }
+
+    if (this.phase === 'intermission') {
+      this.intermission = Math.max(0, this.intermission - dt);
+      if (!this.intermission) this._nextWave();
+    }
+    if (this.phase === 'wave') {
+      this.spawnTimer -= dt;
+      const aliveCount = this.enemies.reduce((n, e) => n + (!e.dead ? 1 : 0), 0);
+      if (this.unspawned > 0 && aliveCount < 30 && this.spawnTimer <= 0) {
+        this._spawnEnemy(); this.unspawned--;
+        this.spawnTimer = Math.max(0.28, 1.15 - this.round * 0.055);
+      }
+    }
+    this._updateEnemies(dt);
+    if (this.phase === 'gameover') return;
+    this._updateGrenades(dt);
+    if (this.phase === 'gameover') return;
+    this._updatePickups(dt);
+    this.remaining = this.unspawned + this.enemies.filter(e => !e.dead).length;
+    if (this.phase === 'wave' && this.remaining === 0) this._clearWave();
+  }
+
+  _nextWave() {
+    this.round++;
+    this.phase = 'wave'; this.unspawned = Math.min(60, 6 + (this.round - 1) * 3);
+    this.remaining = this.unspawned; this.spawnTimer = 0.6;
+    this._emit('wave', { round: this.round, count: this.remaining });
+  }
+
+  _clearWave() {
+    this.phase = 'intermission'; this.intermission = 12;
+    const reward = 100 + this.round * 50;
+    this.player.points += reward; this.grenades = Math.min(4, this.grenades + 2);
+    this._emit('roundclear', { round: this.round, reward });
+  }
+
+  _spawnEnemy() {
+    let points = this.world.spawnPoints.filter(p => distance(p, this.player) > 5);
+    if (!points.length) points = this.world.spawnPoints;
+    const spawn = points[Math.min(points.length - 1, Math.floor(this.random() * points.length))];
+    const safe = this._closestOpen(spawn.x, spawn.z);
+    const roll = this.random();
+    const type = this.round >= 4 && roll < 0.12 ? 'brute' : this.round >= 2 && roll < Math.min(0.5, 0.15 + this.round * 0.035) ? 'runner' : 'shambler';
+    const brute = type === 'brute', runner = type === 'runner';
+    const maxHealth = Math.round((brute ? 240 : runner ? 62 : 74) * (1 + Math.min(20, this.round - 1) * 0.12));
+    const enemy = { id: ++this._serial, x: safe.x, z: safe.z, y: 0, health: maxHealth, maxHealth, type, phase: this.random() * Math.PI * 2, attackTimer: 0.6 + this.random() * 0.4, hitFlash: 0, dead: false, deathTime: 0, deathAge: 0, speed: (brute ? 1.16 : runner ? 2.85 : 1.25) * (1 + Math.min(15, this.round - 1) * 0.035), radius: brute ? 0.47 : 0.32, height: brute ? 2.25 : 1.83, yaw: 0, stagger: 0 };
+    this.enemies.push(enemy);
+    this._emit('spawn', { enemy, id: enemy.id, x: enemy.x, z: enemy.z });
+    return enemy;
+  }
+
+  _updateEnemies(dt) {
+    this._flowTimer -= dt;
+    const playerCell = this._cell(this.player.x, this.player.z);
+    if (this._flowTimer <= 0 && playerCell !== this._flowCell) {
+      this._updateFlow(playerCell); this._flowTimer = 0.3;
+    }
+    for (const enemy of this.enemies) {
+      enemy.hitFlash = Math.max(0, enemy.hitFlash - dt);
+      if (enemy.dead) { enemy.deathAge += dt; continue; }
+      enemy.attackTimer -= dt; enemy.stagger = Math.max(0, enemy.stagger - dt);
+      const toPlayer = distance(enemy, this.player);
+      enemy.yaw = Math.atan2(this.player.x - enemy.x, this.player.z - enemy.z);
+      const barrier = this.barricades.find(b => b.integrity > 0 && distance(enemy, b) < 2.1 && distance(this.player, b) > 2.8);
+      if (barrier) {
+        if (enemy.attackTimer <= 0) {
+          barrier.integrity--; enemy.attackTimer = enemy.type === 'brute' ? 0.65 : 1.2;
+          this._emit('barricadehit', { id: barrier.id, integrity: barrier.integrity, x: barrier.x, z: barrier.z });
+        }
+        continue;
+      }
+      if (toPlayer < (enemy.type === 'brute' ? 1.55 : 1.25) && this._lineOpen(enemy, this.player, 0.05)) {
+        if (enemy.attackTimer <= 0) {
+          enemy.attackTimer = enemy.type === 'runner' ? 0.9 : 1.25;
+          this._hurt(enemy.type === 'brute' ? 28 : 16, enemy);
+          this._emit('attack', { id: enemy.id, x: enemy.x, z: enemy.z });
+        }
+        continue;
+      }
+      if (enemy.stagger > 0) continue;
+      let target = this.player;
+      if (!this._lineOpen(enemy, this.player, enemy.radius + 0.04)) target = this._flowTarget(enemy);
+      let dx = target.x - enemy.x, dz = target.z - enemy.z;
+      let length = Math.hypot(dx, dz);
+      if (length > 0.03) { dx /= length; dz /= length; } else { dx = 0; dz = 0; }
+      let separationX = 0, separationZ = 0;
+      for (const other of this.enemies) {
+        if (other === enemy || other.dead) continue;
+        const ox = enemy.x - other.x, oz = enemy.z - other.z, d = Math.hypot(ox, oz);
+        const desired = enemy.radius + other.radius + 0.13;
+        if (d > 0.001 && d < desired) { separationX += ox / d * (desired - d) * 1.4; separationZ += oz / d * (desired - d) * 1.4; }
+      }
+      this._move(enemy, (dx * enemy.speed + separationX) * dt, (dz * enemy.speed + separationZ) * dt, enemy.radius);
+    }
+    this.enemies = this.enemies.filter(e => !e.dead || e.deathAge < 3.2);
+  }
+
+  _hurt(amount, source) {
+    if (this.hurtTimer || this.phase === 'gameover') return false;
+    this.player.health = Math.max(0, this.player.health - amount);
+    this.hurtTimer = 0.65; this.regenDelay = 5;
+    this._emit('damage', { amount, health: this.player.health, x: source?.x ?? this.player.x, z: source?.z ?? this.player.z });
+    if (this.player.health <= 0) {
+      this.phase = 'gameover'; this.reloadTimer = 0;
+      this._emit('gameover', { round: this.round, kills: this.kills, headshots: this.headshots, elapsed: this.elapsed, points: this.player.points });
+    }
+    return true;
+  }
+
+  shoot({ origin, direction, aiming = false } = {}) {
+    if (!this.active || this.reloadTimer > 0 || this.shotCooldown > 0) return false;
+    const weapon = this.weapon;
+    if (weapon.ammo <= 0) {
+      if (!this._dryTimer) { this._emit('dryfire'); this._dryTimer = 0.3; }
+      return false;
+    }
+    origin = origin || { x: this.player.x, y: this.player.y, z: this.player.z };
+    direction = this._normal(direction || this._lookDirection());
+    if (!direction) return false;
+    weapon.ammo--; this.shotCooldown = weapon.interval; this.shotsFired++;
+    const spread = aiming ? weapon.aimSpread : weapon.spread;
+    const traces = []; let shotConnected = false;
+    for (let pellet = 0; pellet < weapon.pellets; pellet++) {
+      const ray = this._spread(direction, spread);
+      let nearest = weapon.range, hitEnemy = null, headshot = false;
+      for (const obstacle of this.world.obstacles) nearest = Math.min(nearest, rayBox(origin, ray, obstacle, nearest));
+      for (const enemy of this.enemies) {
+        if (enemy.dead) continue;
+        const brute = enemy.type === 'brute';
+        const headY = brute ? 2.01 : 1.65;
+        const headDistance = raySphere(origin, ray, { x: enemy.x, y: headY, z: enemy.z }, brute ? 0.27 : 0.22);
+        const bodyDistance = rayBox(origin, ray, { minX: enemy.x - enemy.radius, maxX: enemy.x + enemy.radius, minY: 0.2, maxY: brute ? 1.78 : 1.42, minZ: enemy.z - enemy.radius, maxZ: enemy.z + enemy.radius }, nearest);
+        const hitDistance = Math.min(headDistance, bodyDistance);
+        if (hitDistance < nearest) { nearest = hitDistance; hitEnemy = enemy; headshot = headDistance <= bodyDistance; }
+      }
+      const position = { x: origin.x + ray.x * nearest, y: origin.y + ray.y * nearest, z: origin.z + ray.z * nearest };
+      if (hitEnemy) {
+        shotConnected = true;
+        const falloff = weapon.id === 'shotgun' ? clamp(1 - nearest / 55, 0.35, 1) : 1;
+        this._damageEnemy(hitEnemy, weapon.damage * (weapon.upgraded ? 1.85 : 1) * (headshot ? 2.65 : 1) * falloff, { headshot, position, direction: ray, source: weapon.id });
+      }
+      traces.push({ origin: { ...origin }, end: position, hit: !!hitEnemy, headshot, enemyId: hitEnemy?.id ?? null });
+    }
+    if (shotConnected) this.shotsHit++;
+    this._emit('shoot', { weapon: weapon.id, weaponId: weapon.id, upgraded: weapon.upgraded, origin: { ...origin }, direction: { ...direction }, aiming, traces, hits: traces.filter(t => t.hit), endPoint: traces[0].end, ammo: weapon.ammo });
+    return true;
+  }
+
+  _damageEnemy(enemy, amount, { headshot = false, position, direction, source } = {}) {
+    if (enemy.dead) return;
+    enemy.health = Math.max(0, enemy.health - amount); enemy.hitFlash = 0.14;
+    enemy.stagger = Math.max(enemy.stagger, source === 'shotgun' || source === 'melee' ? 0.2 : 0.06);
+    const hitPosition = position || { x: enemy.x, y: enemy.height * 0.6, z: enemy.z };
+    this._emit('hit', { id: enemy.id, enemyId: enemy.id, enemy, amount, headshot, position: hitPosition, x: hitPosition.x, y: hitPosition.y, z: hitPosition.z, direction, source });
+    if (enemy.health > 0) { this.player.points += 10; return; }
+    enemy.dead = true; enemy.deathTime = this.elapsed; enemy.deathAge = 0;
+    enemy.headshot = headshot; enemy.deathDirection = direction || { x: 0, y: 0, z: -1 };
+    this.kills++; if (headshot) this.headshots++;
+    const reward = headshot ? 110 : enemy.type === 'brute' ? 130 : 70;
+    this.player.points += reward;
+    this._emit('kill', { id: enemy.id, enemyId: enemy.id, enemy, headshot, reward, position: hitPosition, x: enemy.x, y: hitPosition.y, z: enemy.z, direction, source });
+    if (this.random() < 0.16) {
+      const roll = this.random(), type = roll < 0.55 ? 'ammo' : roll < 0.8 ? 'health' : 'points';
+      this.pickups.push({ id: ++this._serial, type, x: enemy.x, y: 0.35, z: enemy.z, age: 0, life: 22 });
+    }
+  }
+
+  reload() {
+    const weapon = this.weapon;
+    if (!this.active || this.reloadTimer > 0 || weapon.ammo >= weapon.magSize || weapon.reserve <= 0) return false;
+    this.reloadWeaponIndex = this.player.weaponIndex;
+    this.reloadDuration = weapon.reload; this.reloadTimer = weapon.reload;
+    this._emit('reload', { weapon: weapon.id, duration: weapon.reload });
+    return true;
+  }
+
+  switchWeapon(index) {
+    if (!this.active) return false;
+    if (index === undefined) {
+      for (let i = 1; i <= this.weapons.length; i++) {
+        const candidate = (this.player.weaponIndex + i) % this.weapons.length;
+        if (this.weapons[candidate].owned) { index = candidate; break; }
+      }
+    }
+    if (!Number.isInteger(index) || !this.weapons[index]?.owned || index === this.player.weaponIndex) return false;
+    this.player.weaponIndex = index; this.reloadTimer = 0; this.reloadWeaponIndex = -1;
+    this.shotCooldown = Math.max(this.shotCooldown, 0.24);
+    this._emit('switch', { weapon: this.weapon.id, index });
+    return true;
+  }
+
+  melee() {
+    if (!this.active || this.meleeCooldown > 0) return false;
+    this.meleeCooldown = 0.72;
+    const direction = this._lookDirection();
+    let closest = null, nearest = 2.0;
+    for (const enemy of this.enemies) {
+      if (enemy.dead) continue;
+      const dx = enemy.x - this.player.x, dz = enemy.z - this.player.z, d = Math.hypot(dx, dz);
+      if (d < nearest && (dx * direction.x + dz * direction.z) / Math.max(d, 0.01) > 0.35 && this._lineOpen(this.player, enemy, 0.04)) { closest = enemy; nearest = d; }
+    }
+    this._emit('melee', { hit: !!closest, id: closest?.id, direction });
+    if (closest) this._damageEnemy(closest, 100, { direction, source: 'melee' });
+    return true;
+  }
+
+  grenade({ direction } = {}) {
+    if (!this.active || this.grenades <= 0 || this.grenadeCooldown > 0) return false;
+    direction = this._normal(direction || this._lookDirection());
+    if (!direction) return false;
+    this.grenades--; this.grenadeCooldown = 0.65;
+    const grenade = { id: ++this._serial, x: this.player.x, y: 1.5, z: this.player.z, vx: direction.x * 9.5, vy: direction.y * 9.5 + 3.5, vz: direction.z * 9.5, life: 2.1, age: 0 };
+    this.projectiles.push(grenade);
+    this._emit('grenade', { ...grenade });
+    return true;
+  }
+
+  _updateGrenades(dt) {
+    for (const grenade of this.projectiles) {
+      grenade.life -= dt; grenade.age += dt;
+      grenade.vy -= 11 * dt;
+      const oldX = grenade.x, oldZ = grenade.z;
+      grenade.x += grenade.vx * dt; grenade.y += grenade.vy * dt; grenade.z += grenade.vz * dt;
+      if (grenade.y < 0.12) { grenade.y = 0.12; grenade.vy = Math.abs(grenade.vy) > 1 ? Math.abs(grenade.vy) * 0.36 : 0; grenade.vx *= 0.8; grenade.vz *= 0.8; }
+      const b = this.world.bounds;
+      if (grenade.x < b.minX + 0.1 || grenade.x > b.maxX - 0.1) { grenade.x = oldX; grenade.vx *= -0.5; }
+      if (grenade.z < b.minZ + 0.1 || grenade.z > b.maxZ - 0.1) { grenade.z = oldZ; grenade.vz *= -0.5; }
+      for (const o of this.world.obstacles) {
+        if (grenade.y > (o.maxY ?? 4) || grenade.y < (o.minY ?? 0)) continue;
+        if (grenade.x > o.minX - 0.12 && grenade.x < o.maxX + 0.12 && grenade.z > o.minZ - 0.12 && grenade.z < o.maxZ + 0.12) {
+          if (oldX <= o.minX - 0.12 || oldX >= o.maxX + 0.12) { grenade.x = oldX; grenade.vx *= -0.55; }
+          if (oldZ <= o.minZ - 0.12 || oldZ >= o.maxZ + 0.12) { grenade.z = oldZ; grenade.vz *= -0.55; }
+        }
+      }
+      if (grenade.life <= 0) this._explode(grenade);
+    }
+    this.projectiles = this.projectiles.filter(g => g.life > 0);
+  }
+
+  _explode(grenade) {
+    this._emit('explosion', { id: grenade.id, x: grenade.x, y: grenade.y, z: grenade.z, radius: 6.2 });
+    for (const enemy of this.enemies) {
+      if (enemy.dead) continue;
+      const d = distance(grenade, enemy);
+      if (d > 6.2) continue;
+      const blocked = !this._lineOpen(grenade, enemy, 0);
+      const damage = 260 * (1 - d / 7.2) * (blocked ? 0.16 : 1);
+      this._damageEnemy(enemy, damage, { direction: { x: (enemy.x - grenade.x) / Math.max(d, 0.1), y: 0.5, z: (enemy.z - grenade.z) / Math.max(d, 0.1) }, source: 'grenade' });
+    }
+    const d = distance(grenade, this.player);
+    if (d < 3.6 && this._lineOpen(grenade, this.player, 0)) this._hurt(Math.ceil(48 * (1 - d / 3.6)), grenade);
+  }
+
+  _updatePickups(dt) {
+    for (const pickup of this.pickups) {
+      pickup.age += dt; pickup.life -= dt;
+      if (distance(pickup, this.player) < 1.15) {
+        if (pickup.type === 'ammo') {
+          for (const weapon of this.weapons) if (weapon.owned) weapon.reserve = Math.min(weapon.maxReserve, weapon.reserve + weapon.magSize * 2);
+        } else if (pickup.type === 'health') this.player.health = Math.min(this.player.maxHealth, this.player.health + 45);
+        else this.player.points += 300;
+        pickup.life = 0; this._emit('pickup', { type: pickup.type, pickupType: pickup.type, x: pickup.x, z: pickup.z, message: pickup.type === 'ammo' ? 'AMMUNITION RECOVERED' : pickup.type === 'health' ? 'VITAL SIGNS RESTORED' : '+300 SALVAGE' });
+      }
+    }
+    this.pickups = this.pickups.filter(p => p.life > 0);
+  }
+
+  nearestStation() {
+    let nearest = null, range = 2.5;
+    for (const station of this.world.stations) {
+      const d = distance(station, this.player);
+      if (d < range) { nearest = station; range = d; }
+    }
+    if (!nearest) return null;
+    const s = nearest, type = s.type;
+    const weaponId = s.weaponId || (type === 'weapon' ? s.weapon : type);
+    const weapon = this.weapons.find(w => w.id === weaponId);
+    const barrier = this.barricades.find(b => b.id === s.id);
+    const cost = s.cost ?? weapon?.cost ?? (type === 'power' || type === 'generator' ? 1000 : type === 'upgrade' ? 2500 : type === 'armor' ? 1500 : type === 'health' ? 300 : 250);
+    let prompt = s.label || 'INTERACT', enabled = true, actionCost = cost;
+    if (weapon) {
+      if (weapon.owned) { prompt = `REFILL ${weapon.name} AMMO`; actionCost = Math.ceil(((s.cost ?? weapon.cost) || 500) / 3); }
+      else prompt = `BUY ${weapon.name}`;
+    } else if (type === 'ammo') prompt = 'REFILL ALL AMMUNITION';
+    else if (type === 'power' || type === 'generator') { prompt = this.power ? 'POWER RESTORED' : 'RESTORE POWER'; enabled = !this.power; }
+    else if (type === 'upgrade') { prompt = !this.power ? 'REQUIRES POWER' : this.weapon.upgraded ? 'WEAPON FULLY UPGRADED' : `UPGRADE ${this.weapon.name}`; enabled = this.power && !this.weapon.upgraded; }
+    else if (barrier) { prompt = barrier.integrity >= barrier.maxIntegrity ? 'BARRICADE SECURE' : 'REPAIR BARRICADE · +25'; enabled = barrier.integrity < barrier.maxIntegrity; actionCost = 0; }
+    else if (type === 'health' || type === 'medic') { prompt = 'RESTORE HEALTH'; enabled = this.player.health < this.player.maxHealth; }
+    else if (type === 'armor') { prompt = this.player.maxHealth >= 150 ? 'ARMOR EQUIPPED' : 'BUY TRAUMA ARMOR'; enabled = this.player.maxHealth < 150; }
+    return { ...s, cost: actionCost, prompt, enabled, distance: range, affordable: this.player.points >= actionCost, integrity: barrier?.integrity, maxIntegrity: barrier?.maxIntegrity };
+  }
+
+  interact() {
+    if (!this.active) return false;
+    const station = this.nearestStation();
+    if (!station) return false;
+    if (!station.enabled) return this._notice(station.prompt);
+    if (!station.affordable) return this._notice(`NEED ${station.cost - this.player.points} MORE POINTS`);
+    const type = station.type, weaponId = station.weaponId || (type === 'weapon' ? station.weapon : type);
+    const weapon = this.weapons.find(w => w.id === weaponId);
+    const barrier = this.barricades.find(b => b.id === station.id);
+    if (weapon) {
+      weapon.owned = true; weapon.ammo = weapon.magSize; weapon.reserve = weapon.maxReserve;
+      this.player.weaponIndex = this.weapons.indexOf(weapon); this.reloadTimer = 0; this.reloadWeaponIndex = -1;
+    } else if (type === 'ammo') {
+      for (const w of this.weapons) if (w.owned) { w.reserve = w.maxReserve; w.ammo = w.magSize; }
+      this.reloadTimer = 0; this.reloadWeaponIndex = -1;
+    } else if (type === 'power' || type === 'generator') this.power = true;
+    else if (type === 'upgrade') { this.weapon.upgraded = true; this.weapon.magSize += this.weapon.id === 'smg' ? 16 : 4; this.weapon.ammo = this.weapon.magSize; this.weapon.reserve = this.weapon.maxReserve; }
+    else if (barrier) {
+      if (barrier.cooldown > 0) return false;
+      barrier.integrity++; barrier.cooldown = 0.65; this.player.points += 25;
+      this._emit('repair', { id: barrier.id, integrity: barrier.integrity, x: barrier.x, z: barrier.z });
+    } else if (type === 'health' || type === 'medic') this.player.health = this.player.maxHealth;
+    else if (type === 'armor') { this.player.maxHealth = 150; this.player.health = 150; }
+    else return this._notice('STATION OFFLINE');
+    this.player.points -= station.cost;
+    const message = type === 'power' || type === 'generator' ? 'POWER RESTORED · UPGRADE CHAMBER ONLINE' : barrier ? 'BARRICADE REPAIRED · +25' : station.prompt;
+    this.lastNotice = message; this.noticeTimer = 3;
+    this._emit('purchase', { id: station.id, stationType: type, cost: station.cost, weapon: weapon?.id, message });
+    return { ok: true, message, station };
+  }
+
+  snapshot() {
+    const weapon = this.weapon, station = this.nearestStation();
+    return {
+      phase: this.phase, paused: this.paused, round: this.round, remaining: this.remaining, intermission: this.intermission,
+      health: this.player.health, maxHealth: this.player.maxHealth, stamina: this.player.stamina, points: this.player.points,
+      ammo: weapon.ammo, reserve: weapon.reserve, magSize: weapon.magSize, weaponId: weapon.id, weaponName: weapon.name, weaponIndex: this.player.weaponIndex,
+      upgraded: weapon.upgraded, reloading: this.reloadTimer > 0, reloadProgress: this.reloadTimer > 0 ? 1 - this.reloadTimer / this.reloadDuration : 0,
+      grenades: this.grenades, power: this.power, kills: this.kills, headshots: this.headshots, elapsed: this.elapsed,
+      accuracy: this.shotsFired ? Math.round(100 * this.shotsHit / this.shotsFired) : 0,
+      station, prompt: station?.prompt || '', notice: this.lastNotice, sprinting: this.player.sprinting,
+      barricades: this.barricades.map(b => ({ ...b })),
+    };
+  }
+
+  _lookDirection() { const pitch = this.player.pitch, yaw = this.player.yaw; return { x: -Math.sin(yaw) * Math.cos(pitch), y: Math.sin(pitch), z: -Math.cos(yaw) * Math.cos(pitch) }; }
+  _normal(vector) { const length = Math.hypot(vector.x, vector.y || 0, vector.z); return !Number.isFinite(length) || length < 1e-8 ? null : { x: vector.x / length, y: (vector.y || 0) / length, z: vector.z / length }; }
+  _spread(direction, spread) {
+    const x = (this.random() * 2 - 1) * spread, y = (this.random() * 2 - 1) * spread;
+    let right = this._normal({ x: -direction.z, y: 0, z: direction.x });
+    if (!right) right = { x: 1, y: 0, z: 0 };
+    const up = { x: direction.y * right.z, y: direction.z * right.x - direction.x * right.z, z: -direction.y * right.x };
+    return this._normal({ x: direction.x + right.x * x + up.x * y, y: direction.y + up.y * y, z: direction.z + right.z * x + up.z * y });
+  }
+
+  _walkable(x, z, radius = 0.34) {
+    const b = this.world.bounds;
+    if (x < b.minX + radius || x > b.maxX - radius || z < b.minZ + radius || z > b.maxZ - radius) return false;
+    for (const o of this.world.obstacles) {
+      const cx = clamp(x, o.minX, o.maxX), cz = clamp(z, o.minZ, o.maxZ);
+      if ((x - cx) ** 2 + (z - cz) ** 2 < radius * radius) return false;
+    }
+    return true;
+  }
+
+  _move(body, dx, dz, radius) {
+    // Axis-separated movement permits wall sliding and avoids diagonal corner tunnelling.
+    const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dz)) / 0.16));
+    for (let i = 0; i < steps; i++) {
+      if (this._walkable(body.x + dx / steps, body.z, radius)) body.x += dx / steps;
+      if (this._walkable(body.x, body.z + dz / steps, radius)) body.z += dz / steps;
+    }
+  }
+
+  _lineOpen(a, b, radius = 0) {
+    const length = distance(a, b);
+    if (length < 0.001) return true;
+    const direction = { x: (b.x - a.x) / length, y: 0, z: (b.z - a.z) / length };
+    const origin = { x: a.x, y: 1, z: a.z };
+    return !this.world.obstacles.some(o => rayBox(origin, direction, { minX: o.minX - radius, maxX: o.maxX + radius, minZ: o.minZ - radius, maxZ: o.maxZ + radius, minY: -1, maxY: 10 }, length) < length);
+  }
+
+  _buildNavigation() {
+    const b = this.world.bounds;
+    this._cellSize = 0.85;
+    this._gridWidth = Math.max(1, Math.ceil((b.maxX - b.minX) / this._cellSize));
+    this._gridHeight = Math.max(1, Math.ceil((b.maxZ - b.minZ) / this._cellSize));
+    this._grid = new Uint8Array(this._gridWidth * this._gridHeight);
+    this._flow = new Int32Array(this._grid.length).fill(-1);
+    for (let i = 0; i < this._grid.length; i++) { const p = this._cellCenter(i); this._grid[i] = this._walkable(p.x, p.z, 0.38) ? 1 : 0; }
+    this._flowCell = -1; this._flowTimer = 0;
+  }
+
+  _cell(x, z) {
+    const b = this.world.bounds;
+    const gx = clamp(Math.floor((x - b.minX) / this._cellSize), 0, this._gridWidth - 1);
+    const gz = clamp(Math.floor((z - b.minZ) / this._cellSize), 0, this._gridHeight - 1);
+    return gz * this._gridWidth + gx;
+  }
+
+  _cellCenter(index) { return { x: this.world.bounds.minX + (index % this._gridWidth + 0.5) * this._cellSize, z: this.world.bounds.minZ + (Math.floor(index / this._gridWidth) + 0.5) * this._cellSize }; }
+
+  _closestOpen(x, z) {
+    if (this._walkable(x, z, 0.49)) return { x, z };
+    let nearest = 0, best = Infinity;
+    for (let i = 0; i < this._grid.length; i++) {
+      if (!this._grid[i]) continue;
+      const p = this._cellCenter(i), d = (p.x - x) ** 2 + (p.z - z) ** 2;
+      if (d < best) { best = d; nearest = i; }
+    }
+    return this._cellCenter(nearest);
+  }
+
+  _updateFlow(cell) {
+    this._flowCell = cell; this._flow.fill(-1);
+    if (!this._grid[cell]) {
+      const p = this._closestOpen(this.player.x, this.player.z);
+      cell = this._cell(p.x, p.z);
+    }
+    const queue = new Int32Array(this._grid.length); let head = 0, tail = 1;
+    queue[0] = cell; this._flow[cell] = 0;
+    const width = this._gridWidth;
+    while (head < tail) {
+      const current = queue[head++], x = current % width, z = Math.floor(current / width);
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        const nx = x + dx, nz = z + dz;
+        if (nx < 0 || nz < 0 || nx >= width || nz >= this._gridHeight) continue;
+        const next = nz * width + nx;
+        if (!this._grid[next] || this._flow[next] >= 0) continue;
+        if (dx && dz && (!this._grid[z * width + nx] || !this._grid[nz * width + x])) continue;
+        this._flow[next] = this._flow[current] + 1; queue[tail++] = next;
+      }
+    }
+  }
+
+  _flowTarget(enemy) {
+    const cell = this._cell(enemy.x, enemy.z), x = cell % this._gridWidth, z = Math.floor(cell / this._gridWidth);
+    let bestCell = cell, best = Infinity;
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dz) continue;
+      const nx = x + dx, nz = z + dz;
+      if (nx < 0 || nz < 0 || nx >= this._gridWidth || nz >= this._gridHeight) continue;
+      const next = nz * this._gridWidth + nx;
+      if (this._flow[next] < 0 || !this._grid[next]) continue;
+      if (dx && dz && (!this._grid[z * this._gridWidth + nx] || !this._grid[nz * this._gridWidth + x])) continue;
+      const p = this._cellCenter(next);
+      if (!this._lineOpen(enemy, p, enemy.radius + 0.015)) continue;
+      const score = this._flow[next] + distance(enemy, p) * 0.16;
+      if (score < best) { bestCell = next; best = score; }
+    }
+    return this._cellCenter(bestCell);
+  }
+}
