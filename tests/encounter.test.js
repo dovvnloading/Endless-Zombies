@@ -85,3 +85,36 @@ test('power and first brute queue once, have caption fallback and reset on retry
   radio.update();
   assert.match(radio.text, /grating/);
 });
+
+test('barricade damage voices the remaining plank count, then the breach', () => {
+  const cues = [];
+  const audio = Object.assign(Object.create(EncounterAudio.prototype), {
+    running: true, play(key, _level, position) { cues.push([key, position.x]); },
+  });
+  for (const integrity of [2, 1, 0]) audio.event({ type: 'barricadehit', integrity, x: 7, z: -9 });
+  assert.deepEqual(cues, [['board-knock', 7], ['board-strain', 7], ['breach', 7]]);
+});
+
+test('simultaneous attackers share a cooldown and alternate only after playback starts', () => {
+  const starts = [], context = { currentTime: 4 };
+  let available = false;
+  const audio = Object.assign(Object.create(EncounterAudio.prototype), {
+    running: true, nextCue: new Map(), nextAttack: 'attack-bark', context,
+    play(key, _level, position) {
+      if (!available) return;
+      starts.push([key, position.x]);
+      return {};
+    },
+  });
+  const attack = { type: 'attack', x: -4, z: 2 };
+  audio.event(attack);
+  available = true;
+  audio.event(attack);
+  audio.event(attack);
+  context.currentTime += .7;
+  audio.event({ ...attack, x: 3 });
+  audio.paused = true;
+  context.currentTime++;
+  audio.event(attack);
+  assert.deepEqual(starts, [['attack-bark', -4], ['attack-rasp', 3]]);
+});

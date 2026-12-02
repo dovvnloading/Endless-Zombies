@@ -1,5 +1,6 @@
 import { RadioChannel, radioCues } from './radio.js';
-const effects = ['duct-answer', 'shambler-breath', 'runner-inhale', 'brute-call', 'breach', 'wet-impact', 'contactor', 'carrier-bed'];
+const effects = ['duct-answer', 'shambler-breath', 'runner-inhale', 'brute-call', 'breach', 'wet-impact', 'contactor', 'carrier-bed',
+  'board-knock', 'board-strain', 'attack-bark', 'attack-rasp'];
 
 function asset(name) {
   const url = new URL('../assets/audio/' + name, import.meta.url);
@@ -33,6 +34,7 @@ export class EncounterAudio {
     this.running = true;
     this.audible = false;
     this.answered = false;
+    this.nextAttack = 'attack-bark';
     this.player = null;
     this.age = 0;
     this.radio.request('opening');
@@ -122,7 +124,17 @@ export class EncounterAudio {
     if (event.type === 'power') this.radio.request('power');
     if (event.type === 'spawn' && event.enemy?.type === 'brute') this.radio.request('brute');
     if (event.type === 'kill' && this.gore) this.play('wet-impact', .34, event, .28);
-    if (event.type === 'barricadehit' && event.integrity === 0) this.play('breach', .54, event, 2);
+    if (event.type === 'attack' && this.context.currentTime >= (this.nextCue.get('attack') ?? 0)) {
+      if (this.play(this.nextAttack, .54, event)) {
+        this.nextAttack = this.nextAttack === 'attack-bark' ? 'attack-rasp' : 'attack-bark';
+        this.nextCue.set('attack', this.context.currentTime + .62);
+      }
+    }
+    if (event.type === 'barricadehit') {
+      if (event.integrity === 0) this.play('breach', .54, event, 2);
+      else if (event.integrity === 1) this.play('board-strain', .49, event, .5);
+      else if (event.integrity > 1) this.play('board-knock', .43, event, .45);
+    }
     if (event.type === 'power') this.play('contactor', .38, { x: -14, z: -16 });
   }
 }
