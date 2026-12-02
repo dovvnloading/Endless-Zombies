@@ -1,7 +1,7 @@
 import { RadioChannel, radioCues } from './radio.js';
 import { BunkerAmbience, productionEffects, playProductionEvent, roomBeds } from './sound-design.js';
 const effects = ['duct-answer', 'shambler-breath', 'runner-inhale', 'brute-call', 'breach', 'wet-impact', 'contactor', 'carrier-bed',
-  'board-knock', 'board-strain', 'attack-bark', 'attack-rasp', ...productionEffects];
+  'board-knock', 'board-strain', 'attack-bark', 'attack-rasp', ...productionEffects, 'crawler-drag', 'kennel-snarl', 'mutant-strain'];
 
 function asset(name) {
   const url = new URL('../assets/audio/' + name, import.meta.url);
@@ -146,7 +146,7 @@ export class EncounterAudio {
     }
     this.updatePursuit(closest, distance);
     if (closest && distance < 10 && this.context.currentTime >= (this.nextCue.get('creature') || 0)) {
-      const cue = { runner: 'runner-inhale', brute: 'brute-call', shambler: 'shambler-breath' }[closest.type];
+      const cue = { runner: 'runner-inhale', brute: 'brute-call', shambler: 'shambler-breath', crawler: 'crawler-drag', k9: 'runner-inhale', mutant: 'brute-call' }[closest.type];
       if (this.play(cue, .52, closest)) this.nextCue.set('creature', this.context.currentTime + 4 + Math.random() * 3);
     }
   }
@@ -166,11 +166,13 @@ export class EncounterAudio {
     const stride = enemy.type === 'runner' ? 1.24 : enemy.type === 'brute' ? 1.40 : .94;
     if (gait.travel < stride) return;
     gait.travel %= stride;
-    this.play(enemy.type, enemy.type === 'brute' ? .52 : .36, enemy, .30, false, .93 + Math.random() * .14);
+    const foot = { crawler: 'crawler-drag', k9: 'runner', mutant: 'brute' }[enemy.type] || enemy.type;
+    this.play(foot, enemy.type === 'brute' ? .52 : .36, enemy, .30, false, .93 + Math.random() * .14);
   }
   event(event) {
     if (!this.running || this.paused) return;
     playProductionEvent(this, event);
+    if (event.type === 'creaturetell') this.play(event.creature === 'k9' ? 'kennel-snarl' : 'mutant-strain', .71, event, .20);
     if (event.type === 'power') {
       this.radio.request('power');
       if (!this.powered) void this.load('generator-drive');

@@ -25,7 +25,8 @@ Reduced motion suppresses the new recoil, sway, pump motion, and reload choreogr
 ### Survival systems
 
 - Escalating rounds with preparation time between waves.
-- Three enemy behaviors: shamblers, faster runners, and tougher brutes.
+- Six enemy types. Crawlers drag themselves under standing aim in round one. K9 demons crouch before a committed pounce from round two. Mutants build up to an overhead strike from round three. Shamblers, runners and armored brutes round out the horde.
+- Six walker uniforms, four stages of decay and paired old injuries. Bullets leave wounds on the part they hit. Repeated hits can open a wound, break equipment, cripple a leg or tear away a hand.
 - Service pistol, submachine gun, and trench shotgun, with distinct damage, spread, magazines, reloads, and handling.
 - Headshots, cover-aware hitscan, close-range melee, and bouncing timed grenades.
 - Points for damage, kills, headshots, clearing rounds, and repairing barricades.
@@ -123,7 +124,7 @@ The workflow uses `actions/configure-pages@v5`, `actions/upload-pages-artifact@v
 
 ## Known boundaries
 
-This version has one arena, three weapons, three enemy types, and an endless round loop. The round population and simultaneous enemy count are bounded for browser performance. There is no campaign, cooperative networking, cloud save, authoritative anticheat, gamepad mapping, or editor. Mobile controls do not imply that every mobile GPU can run the highest graphics settings.
+This version has one arena, three weapons, six enemy types, and an endless round loop. The round population and simultaneous enemy count are bounded for browser performance. There is no campaign, cooperative networking, cloud save, authoritative anticheat, gamepad mapping, or editor. Mobile controls do not imply that every mobile GPU can run the highest graphics settings.
 
 The graphics are rasterized and procedurally authored. There is no path tracing, photogrammetry asset library, or production motion-capture pipeline. A complete commercial-scale AAA release would require substantial additional content production, optimization across real hardware, accessibility work, sound design, and repeated playtesting.
 

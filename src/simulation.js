@@ -1,4 +1,6 @@
 /* ENDLESS / DEAD SIGNAL — original game systems, AGPL-3.0. */
+import { SPECIES } from './infected-anatomy.js';
+import { intersectInfected, recordGunWound, HEAVE_TELL, POUNCE_TELL, POUNCE_TIME } from './infected-motion.js';
 
 export const WEAPONS = Object.freeze([
   Object.freeze({ id: 'pistol', name: 'M1911', subtitle: 'SERVICE PISTOL', magSize: 8, reserve: 64, maxReserve: 112, damage: 38, interval: 0.25, reload: 1.55, pellets: 1, spread: 0.014, aimSpread: 0.0025, range: 65, cost: 0, automatic: false }),
@@ -70,14 +72,17 @@ function surfaceRay(p, d, box, limit) {
   return rayBox(p, d, box, limit);
 }
 
-function raySphere(origin, direction, center, radius) {
-  const x = origin.x - center.x, y = origin.y - center.y, z = origin.z - center.z;
-  const b = x * direction.x + y * direction.y + z * direction.z;
-  const c = x * x + y * y + z * z - radius * radius;
-  const discriminant = b * b - c;
-  if (discriminant < 0) return Infinity;
-  const t = -b - Math.sqrt(discriminant);
-  return t >= 0 ? t : c < 0 ? 0 : Infinity;
+function waveSpecies(round, slot, roll, enemies) {
+  if (round <= 1) return slot === 2 ? 'crawler' : 'shambler';
+  const living = type => enemies.filter(e => !e.dead && e.type === type).length;
+  if (round === 2 && slot === 2) return 'k9';
+  if (round === 3 && slot === 1) return 'mutant';
+  if (round >= 4 && roll < .12 && living('brute') < 2) return 'brute';
+  if (round >= 3 && roll >= .12 && roll < .23 && living('mutant') < 2) return 'mutant';
+  if (roll >= .23 && roll < .35 && living('k9') < 3) return 'k9';
+  if (roll >= .35 && roll < .49) return 'crawler';
+  if ((round < 4 && roll < .12) || (roll >= .49 && roll < .66)) return 'runner';
+  return 'shambler';
 }
 
 // Exact swept horizontal circle vs. rectangle. Unlike an expanded AABB, this
@@ -209,6 +214,7 @@ export class Simulation {
     this._placePlayer();
     this.weapons = WEAPONS.map((w, i) => ({ ...w, owned: i === 0, ammo: w.magSize, reserve: w.reserve, upgraded: false }));
     this.enemies = []; this.projectiles = []; this.pickups = [];
+    this.waveSlot = 0; this.walkerCount = 0; this.wardrobeOffset = null;
     this.round = 0; this.kills = 0; this.headshots = 0; this.elapsed = 0;
     this.nightVisionOn = false;
     this.cellSeconds = CELL_SECONDS;
@@ -347,6 +353,7 @@ export class Simulation {
 
   _nextWave() {
     this.round++;
+    this.waveSlot = 0;
     this.phase = 'wave'; this.unspawned = Math.min(60, 6 + (this.round - 1) * 3);
     this.remaining = this.unspawned; this.spawnTimer = 0.6;
     this._emit('wave', { round: this.round, count: this.remaining });
@@ -361,9 +368,8 @@ export class Simulation {
 
   _spawnEnemy() {
     const spawnRoll = this.random(), roll = this.random();
-    const type = this.round >= 4 && roll < 0.12 ? 'brute' : this.round >= 2 && roll < Math.min(0.5, 0.15 + this.round * 0.035) ? 'runner' : 'shambler';
-    const brute = type === 'brute', runner = type === 'runner';
-    const radius = brute ? 0.47 : 0.32;
+    const type = waveSpecies(this.round, this.waveSlot, roll, this.enemies);
+    const profile = SPECIES[type], radius = profile.radius;
     // Resolve collision clearance before measuring spawn distance, using the actual enemy radius.
     const anchors = this.world.spawnPoints.map(p => this._closestOpen(p.x, p.z, radius)).filter(Boolean);
     if (!anchors.length) return null;
@@ -392,12 +398,24 @@ export class Simulation {
     const concealed = points.filter(p => {
       const dx = p.x-this.player.x, dz = p.z-this.player.z;
       return dx*facing.x + dz*facing.z < 0.3*Math.hypot(dx,dz) ||
-        !this._blastClear(this.player, { ...p, y:1.55 });
+        !this._blastClear(this.player, { ...p, y:profile.height*.82 });
     });
     if (concealed.length) points = concealed;
     const safe = points[Math.min(points.length - 1, Math.floor(spawnRoll * points.length))];
-    const maxHealth = Math.round((brute ? 240 : runner ? 62 : 74) * (1 + Math.min(20, this.round - 1) * 0.12));
-    const enemy = { id: ++this._serial, x: safe.x, z: safe.z, y: 0, health: maxHealth, maxHealth, type, phase: this.random() * Math.PI * 2, attackTimer: 0.6 + this.random() * 0.4, attackPose: 0, hitFlash: 0, dead: false, deathTime: 0, deathAge: 0, speed: (brute ? 1.16 : runner ? 2.85 : 1.25) * (1 + Math.min(15, this.round - 1) * 0.035), radius, height: brute ? 2.25 : 1.83, yaw: 0, stagger: 0 };
+    const maxHealth = Math.round(profile.health * (1 + Math.min(20, this.round - 1) * 0.12));
+    const id = ++this._serial, appearanceSeed = (this.random()*4294967296)^Math.imul(id,0x9e3779b1);
+    const enemy = { id, type, x:safe.x, z:safe.z, y:0, yaw:Math.atan2(this.player.x-safe.x,this.player.z-safe.z),
+      health:maxHealth, maxHealth, speed:profile.speed*(1+Math.min(15,this.round-1)*.035), radius, height:profile.height,
+      appearanceSeed, phase:this.random()*Math.PI*2, poseTime:this.elapsed, stride:0, motion:0,
+      attackTimer:.6+this.random()*.4, attackPose:0, action:null, actionTime:0, specialCooldown:0,
+      hitFlash:0, impactTime:0, stagger:0, dead:false, deathTime:0, deathAge:0, wounds:[], woundVersion:0 };
+    if (type==='shambler') {
+      this.wardrobeOffset ??= appearanceSeed>>>0;
+      enemy.occupation=(this.wardrobeOffset+this.walkerCount*5)%6;
+      enemy.decay=((this.wardrobeOffset>>>8)+this.walkerCount)%4;
+      this.walkerCount++;
+    }
+    this.waveSlot++;
     enemy.arrival = !concealed.length && this.phase === 'wave' ? 0.65 : 0;
     enemy.y = enemy.arrival ? -enemy.height-.2 : 0;
     this.enemies.push(enemy);
@@ -411,6 +429,10 @@ export class Simulation {
     for (const enemy of this.enemies) {
       enemy.hitFlash = Math.max(0, enemy.hitFlash - dt);
       if (enemy.dead) { enemy.deathAge += dt; continue; }
+      enemy.poseTime = (enemy.poseTime || 0)+dt;
+      enemy.impactTime = Math.max(0,(enemy.impactTime || 0)-dt);
+      enemy.specialCooldown = Math.max(0,(enemy.specialCooldown || 0)-dt);
+      enemy.motion = (enemy.motion || 0)*Math.exp(-dt*9);
       if (enemy.arrival > 0) {
         enemy.arrival = Math.max(0, enemy.arrival-dt);
         enemy.y = -(enemy.height+.2)*enemy.arrival/.65;
@@ -419,8 +441,14 @@ export class Simulation {
       enemy.attackTimer -= dt; enemy.stagger = Math.max(0, enemy.stagger - dt);
       enemy.attackPose = Math.max(0, (enemy.attackPose || 0) - dt);
       const toPlayer = distance(enemy, this.player);
+      const profile = SPECIES[enemy.type] || SPECIES.shambler;
+      if (enemy.action) {
+        this._advanceCreatureAttack(enemy, dt);
+        if (this.phase === 'gameover') break;
+        continue;
+      }
       enemy.yaw = Math.atan2(this.player.x - enemy.x, this.player.z - enemy.z);
-      const barrier = this.barricades.find(b => b.integrity > 0 && distance(enemy, b) < 2.1 &&
+      const barrier = enemy.type!=='k9' && this.barricades.find(b => b.integrity > 0 && distance(enemy, b) < 2.1 &&
         distance(this.player, b) > 2.8 && this._lineOpen(enemy, b, 0.05));
       if (barrier) {
         enemy.yaw = Math.atan2(barrier.x - enemy.x, barrier.z - enemy.z);
@@ -430,18 +458,39 @@ export class Simulation {
         }
         continue;
       }
-      if (toPlayer < (enemy.type === 'brute' ? 1.55 : 1.25) && this._lineOpen(enemy, this.player, 0.05)) {
+      if (enemy.type==='k9' && !enemy.specialCooldown && !enemy.stagger && toPlayer>=2.05 && toPlayer<=4.65 &&
+          this._pathOpen(enemy,this.player,enemy.radius)) {
+        enemy.action='coil'; enemy.actionTime=POUNCE_TELL;
+        enemy.boundSpeed=Math.min(9,(toPlayer-.54)/POUNCE_TIME);
+        this._emit('creaturetell',{enemyId:enemy.id,creature:'k9',x:enemy.x,z:enemy.z});
+        continue;
+      }
+      if (toPlayer < profile.reach && this._lineOpen(enemy, this.player, 0.05)) {
         if (enemy.attackTimer <= 0) {
-          enemy.attackTimer = enemy.type === 'runner' ? 0.9 : 1.25; enemy.attackPose = 0.38;
-          this._emit('attack', { id: enemy.id, x: enemy.x, z: enemy.z });
-          this._hurt(enemy.type === 'brute' ? 28 : 16, enemy);
+          if(enemy.type==='mutant') {
+            if(!enemy.stagger) {
+              enemy.action='heave';enemy.actionTime=HEAVE_TELL;
+              this._emit('creaturetell',{enemyId:enemy.id,creature:'mutant',x:enemy.x,z:enemy.z});
+            }
+            continue;
+          }
+          enemy.attackTimer = profile.interval; enemy.attackPose = .38;
+          this._emit('attack', { id: enemy.id, creature:enemy.type, x: enemy.x, z: enemy.z });
+          this._hurt(profile.damage, enemy);
           if (this.phase === 'gameover') break;
         }
         continue;
       }
       if (enemy.stagger > 0) continue;
-      const target = this._pathOpen(enemy, this.player, enemy.radius) ? this.player : this._flowTarget(enemy);
+      const direct = this._pathOpen(enemy, this.player, enemy.radius);
+      let target = direct ? this.player : this._flowTarget(enemy);
       if (!target) continue;
+      // The hound circles across open ground before lining up its committed jump.
+      if (direct && enemy.type==='k9' && toPlayer>4.6 && toPlayer<10.5) {
+        const arc=(enemy.id%2?1:-1)*Math.min(2.1,toPlayer*.30)/toPlayer;
+        const flank={x:this.player.x+(this.player.z-enemy.z)*arc,z:this.player.z-(this.player.x-enemy.x)*arc};
+        if(this._pathOpen(enemy,flank,enemy.radius)) target=flank;
+      }
       let dx = target.x - enemy.x, dz = target.z - enemy.z;
       const length = Math.hypot(dx, dz);
       if (length > 0.01) { dx /= length; dz /= length; enemy.yaw = Math.atan2(dx, dz); } else { dx = 0; dz = 0; }
@@ -457,13 +506,46 @@ export class Simulation {
           separationX += sign * desired * 1.4;
         }
       }
-      const step = Math.min(length, enemy.speed * dt);
+      const pull = enemy.type==='crawler' ? .82+.44*Math.sin(enemy.stride*2+enemy.phase) : 1;
+      const step = Math.min(length, enemy.speed * (enemy.lameSide ? .64 : 1) * pull * dt);
       // Keep crowd steering bounded so it cannot overpower pursuit.
       const separationLength = Math.hypot(separationX, separationZ);
       const scale = separationLength > enemy.speed * 0.55 ? enemy.speed * 0.55 / separationLength : 1;
+      const oldX=enemy.x, oldZ=enemy.z;
       this._move(enemy, dx * step + separationX * scale * dt, dz * step + separationZ * scale * dt, enemy.radius);
+      const travelled=Math.hypot(enemy.x-oldX,enemy.z-oldZ);
+      enemy.stride=(enemy.stride||0)+travelled*(enemy.type==='crawler'?5.5:enemy.type==='k9'?5.9:4.2);
+      enemy.motion=Math.min(1,enemy.motion+travelled*6);
     }
     this.enemies = this.enemies.filter(e => !e.dead || e.deathAge < 3.2);
+  }
+
+  _advanceCreatureAttack(enemy, dt) {
+    const action=enemy.action, stepTime=Math.min(dt,enemy.actionTime);
+    enemy.actionTime=Math.max(0,enemy.actionTime-dt);
+    if(action==='coil' && !enemy.actionTime) {
+      enemy.action='bound'; enemy.actionTime=POUNCE_TIME;
+    } else if(action==='bound') {
+      const step=enemy.boundSpeed*stepTime, dx=Math.sin(enemy.yaw), dz=Math.cos(enemy.yaw);
+      const next={x:enemy.x+dx*step,z:enemy.z+dz*step};
+      const clear=this._pathOpen(enemy,next,enemy.radius);
+      if(clear) this._move(enemy,dx*step,dz*step,enemy.radius);
+      const touch=distance(enemy,this.player)<.94 && this._lineOpen(enemy,this.player,.06);
+      if(touch || !clear || !enemy.actionTime) {
+        enemy.action='recover';enemy.actionTime=.64;enemy.specialCooldown=3.6;
+        if(touch) {
+          enemy.attackPose=.38;enemy.attackTimer=1.0;
+          this._emit('attack',{id:enemy.id,creature:'k9',x:enemy.x,z:enemy.z});
+          this._hurt(20,enemy);
+        }
+      }
+    } else if(action==='heave' && !enemy.actionTime) {
+      const x=this.player.x-enemy.x,z=this.player.z-enemy.z,d=Math.hypot(x,z);
+      enemy.attackPose=.38;enemy.attackTimer=SPECIES.mutant.interval;enemy.action=null;
+      this._emit('attack',{id:enemy.id,creature:'mutant',x:enemy.x,z:enemy.z});
+      if(d<SPECIES.mutant.reach+.10 && (d<.05 || (x*Math.sin(enemy.yaw)+z*Math.cos(enemy.yaw))/d>.57) && this._lineOpen(enemy,this.player,.06))
+        this._hurt(enemy.weakArm===1?21:SPECIES.mutant.damage,enemy);
+    } else if(action==='recover' && !enemy.actionTime) enemy.action=null;
   }
 
   _hurt(amount, source) {
@@ -490,52 +572,57 @@ export class Simulation {
     if (!direction) return false;
     weapon.ammo--; this.shotCooldown = weapon.interval; this.shotsFired++;
     const spread = aiming ? weapon.aimSpread : weapon.spread;
-    const traces = []; let shotConnected = false;
+    const traces = [], shotCache = new Map(); let shotConnected = false;
     // The same integrity count controls visible planks and their ray blockers.
     // Resolve dynamic surfaces once per shot, not once per shotgun pellet.
     const obstacles = [...this.world.obstacles, ...this.world.shotObstacles].filter(o => this._surfaceActive(o));
     for (let pellet = 0; pellet < weapon.pellets; pellet++) {
       const ray = this._spread(direction, spread);
-      let nearest = weapon.range, hitEnemy = null, headshot = false, worldHit = null;
+      let nearest = weapon.range, hitEnemy = null, contact = null, worldHit = null;
       for (const obstacle of obstacles) {
         const hit = surfaceRay(origin, ray, obstacle, nearest);
         if (hit < nearest) { nearest = hit; worldHit = obstacle; }
       }
       for (const enemy of this.enemies) {
         if (enemy.dead) continue;
-        const brute = enemy.type === 'brute';
-        const baseY = enemy.y || 0;
-        const headY = baseY + (brute ? 2.01 : 1.65);
-        const headDistance = raySphere(origin, ray, { x: enemy.x, y: headY, z: enemy.z }, brute ? 0.27 : 0.22);
-        const bodyDistance = rayBox(origin, ray, { minX: enemy.x - enemy.radius, maxX: enemy.x + enemy.radius, minY: baseY + 0.2, maxY: baseY + (brute ? 1.78 : 1.42), minZ: enemy.z - enemy.radius, maxZ: enemy.z + enemy.radius }, nearest);
-        const hitDistance = Math.min(headDistance, bodyDistance);
-        if (hitDistance < nearest) { nearest = hitDistance; hitEnemy = enemy; headshot = headDistance <= bodyDistance; }
+        const hit = intersectInfected(enemy,origin,ray,nearest,shotCache);
+        if (hit) { nearest=hit.distance; hitEnemy=enemy; contact=hit; }
       }
+      const headshot = contact?.region === 'head';
       const position = { x: origin.x + ray.x * nearest, y: origin.y + ray.y * nearest, z: origin.z + ray.z * nearest };
       if (hitEnemy) {
         shotConnected = true;
         const falloff = weapon.id === 'shotgun' ? clamp(1 - nearest / 55, 0.35, 1) : 1;
-        this._damageEnemy(hitEnemy, weapon.damage * (weapon.upgraded ? 1.85 : 1) * (headshot ? 2.65 : 1) * falloff, { headshot, position, direction: ray, source: weapon.id });
+        const locationScale=headshot?2.65:contact.region.endsWith('Leg')?.80:contact.region.endsWith('Arm')?.88:1;
+        this._damageEnemy(hitEnemy, weapon.damage * (weapon.upgraded ? 1.85 : 1) * locationScale * falloff, { headshot, position, direction: ray, source: weapon.id, contact });
       }
       traces.push({ origin: { ...origin }, end: position, hit: !!hitEnemy, headshot,
-        impact: hitEnemy ? 'enemy' : worldHit ? 'world' : 'range', material: !hitEnemy && worldHit ? worldHit.soundMaterial || 'masonry' : null, enemyId: hitEnemy?.id ?? null });
+        impact: hitEnemy ? 'enemy' : worldHit ? 'world' : 'range', material: !hitEnemy && worldHit ? worldHit.soundMaterial || 'masonry' : null, enemyId: hitEnemy?.id ?? null, region:contact?.region });
     }
     if (shotConnected) this.shotsHit++;
     this._emit('shoot', { weapon: weapon.id, weaponId: weapon.id, upgraded: weapon.upgraded, origin: { ...origin }, direction: { ...direction }, aiming, traces, hits: traces.filter(t => t.hit), endPoint: traces[0].end, ammo: weapon.ammo });
     return true;
   }
 
-  _damageEnemy(enemy, amount, { headshot = false, position, direction, source } = {}) {
+  _damageEnemy(enemy, amount, { headshot = false, position, direction, source, contact } = {}) {
     if (enemy.dead) return;
     enemy.health = Math.max(0, enemy.health - amount); enemy.hitFlash = 0.14;
     enemy.stagger = Math.max(enemy.stagger, source === 'shotgun' || source === 'melee' ? 0.2 : 0.06);
+    if(contact) {
+      recordGunWound(enemy,contact,amount,source);
+      const stopBound=enemy.action==='coil' && (contact.region.endsWith('Leg') || contact.region.endsWith('Arm'));
+      const stopHeave=enemy.action==='heave' && (contact.region==='rightArm' || headshot);
+      if(stopBound || stopHeave) {
+        enemy.action='recover';enemy.actionTime=.58;enemy.specialCooldown=2.4;enemy.attackTimer=1.15;
+      }
+    }
     const hitPosition = position || { x: enemy.x, y: enemy.height * 0.6, z: enemy.z };
-    this._emit('hit', { id: enemy.id, enemyId: enemy.id, enemy, amount, headshot, position: hitPosition, x: hitPosition.x, y: hitPosition.y, z: hitPosition.z, direction, source });
+    this._emit('hit', { id: enemy.id, enemyId: enemy.id, enemy, amount, headshot, contact, position: hitPosition, x: hitPosition.x, y: hitPosition.y, z: hitPosition.z, direction, source });
     if (enemy.health > 0) { this.player.points += 10; return; }
     enemy.dead = true; enemy.deathTime = this.elapsed; enemy.deathAge = 0;
     enemy.headshot = headshot; enemy.deathDirection = direction || { x: 0, y: 0, z: -1 };
     this.kills++; if (headshot) this.headshots++;
-    const reward = headshot ? 110 : enemy.type === 'brute' ? 130 : 70;
+    const reward = headshot ? 110 : enemy.type === 'brute' || enemy.type === 'mutant' ? 130 : 70;
     this.player.points += reward;
     this._emit('kill', { id: enemy.id, enemyId: enemy.id, enemy, headshot, reward, position: hitPosition, x: enemy.x, y: hitPosition.y, z: enemy.z, direction, source });
     if (this.kills === NIGHT_VISION_KILLS) this._emit('nightvisionearned');

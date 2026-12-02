@@ -442,7 +442,7 @@ function syncLamp(){
   flashlight.distance=infrared?44:49;
   // Cloth and exposed skin reflect the active illuminator. World depth and
   // occlusion still determine which parts of a contact reach the tubes.
-  actors?.materials.body.color.setScalar(infrared?2.2:1);
+  actors?.setInfrared(infrared);
   weaponView.fill.intensity=white?.56:.22;
   weaponView.key.intensity=white?1.48:.55;
   byId('lamp-status').textContent=infrared?'IR ILLUMINATOR':white?'TORCH ON':'TORCH OFF';

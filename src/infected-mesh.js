@@ -1,0 +1,297 @@
+import * as THREE from '../vendor/three.module.js';
+import { getAnatomy } from './infected-anatomy.js';
+import { MAX_WOUNDS, sampleInfectedPose } from './infected-motion.js';
+
+const cube=new THREE.BoxGeometry(1,1,1), dummy=new THREE.Object3D(), matrix=new THREE.Matrix4();
+export function loadInfectedSurfaces() {
+  if(typeof Image==='undefined') return null;
+  const url=new URL('../assets/infected-surfaces.png',import.meta.url);
+  url.search=new URL(import.meta.url).search;
+  const map=new THREE.TextureLoader().load(url.href);
+  map.anisotropy=2;
+  return map;
+}
+const surfaceCode = `
+varying vec3 vTissue;
+varying vec3 vPlane;
+varying vec3 vFinish;
+varying vec3 vClean;
+varying vec4 vOld;
+uniform sampler2D tissueAtlas;
+uniform float decayStage;
+uniform float showGore;
+uniform int lesionCount;
+uniform vec4 lesions[${MAX_WOUNDS}];
+uniform vec4 lesionFaces[${MAX_WOUNDS}];
+float grainHash(vec3 p){
+  p=fract(p*.1031); p+=dot(p,p.yzx+33.33); return fract((p.x+p.y)*p.z);
+}
+float tissueNoise(vec3 p){
+  vec3 i=floor(p), t=fract(p); t=t*t*(3.-2.*t);
+  return mix(mix(mix(grainHash(i),grainHash(i+vec3(1,0,0)),t.x),
+                 mix(grainHash(i+vec3(0,1,0)),grainHash(i+vec3(1,1,0)),t.x),t.y),
+             mix(mix(grainHash(i+vec3(0,0,1)),grainHash(i+vec3(1,0,1)),t.x),
+                 mix(grainHash(i+vec3(0,1,1)),grainHash(i+vec3(1,1,1)),t.x),t.y),t.z);
+}`;
+const surfacePaint = `
+vec3 site=vTissue+vec3(vFinish.x*.79,0.,0.);
+vec3 axis=abs(vPlane);
+vec2 uv=axis.z>=max(axis.x,axis.y) ? site.xy : axis.x>axis.y ? site.zy : site.xz;
+float tile=vFinish.z;
+vec2 tileIndex=vec2(mod(tile,4.),floor(tile*.25));
+vec2 period=uv*(tile==5.?vec2(1.9,2.6):vec2(2.1,1.8));
+vec2 atlasUV=(tileIndex+(.012+.976*fract(period)))/vec2(4.,2.);
+vec3 field=texture2D(tissueAtlas,atlasUV).rgb;
+float irregular=tissueNoise(site*27.);
+float fleck=field.r;
+float wetness=0., relief=0.;
+diffuseColor.rgb=mix(vClean*diffuse,diffuseColor.rgb,showGore);
+if(tile>=1. && tile<=4.){
+  diffuseColor.rgb*=.46+.47*fleck+.38*field.g;
+  diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.54,.43,.67),field.b*(.40+.12*decayStage));
+  diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.52,.65,.51),smoothstep(.43,.81,field.g)*.72);
+  wetness=decayStage<1.5 ? .11*irregular : 0.;
+}else if(tile==5.){
+  diffuseColor.rgb*=.34+.90*fleck+.36*field.b;
+  diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(1.13,.72,.68),field.g*.65);
+}else{
+  diffuseColor.rgb*=.52+.58*fleck+.22*irregular;
+  diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.52,.46,.39),field.g*.65);
+  diffuseColor.rgb+=vec3(.029,.025,.017)*field.b;
+}
+if(vOld.w>0. && showGore>.5){
+  vec3 injury=(vTissue-vOld.xyz)/vOld.w;
+  float scar=length(injury*vec3(1.,.85,1.1))+.39*(irregular-.5)+.27*(fleck-.5);
+  float downward=max(0.,-injury.y);
+  float crust=(1.-smoothstep(.48,1.12,scar));
+  float track=(1.-smoothstep(.04,.22,abs(injury.x+.09*sin(17.*injury.y)-.17)))*
+               smoothstep(.23,.63,downward)*(1.-smoothstep(.76,2.1,downward))*(1.-smoothstep(.16,.63,abs(injury.z)));
+  float dried=max(crust,track*.85);
+  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.052,.014,.016)*(.54+.88*field.r),dried*(.67+.29*irregular));
+  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.112,.044,.039),dried*field.b*.53);
+  wetness=max(wetness,dried*.14);
+}
+for(int j=0;j<${MAX_WOUNDS};j++){
+  if(j>=lesionCount) break;
+  vec4 face=lesionFaces[j];
+  if(abs(floor(face.w)-vFinish.x)>.1) continue;
+  vec3 delta=vTissue-lesions[j].xyz;
+  float radius=lesions[j].w, plane=dot(delta,face.xyz);
+  if(abs(plane)>radius*1.04 || dot(vPlane,face.xyz)<-.26) continue;
+  vec3 tangentOffset=delta-face.xyz*plane;
+  vec3 tearAxis=normalize(abs(face.y)<.86 ? cross(face.xyz,vec3(.18,1.,.21)) : cross(face.xyz,vec3(1.,.1,.24)));
+  float groove=dot(tangentOffset,tearAxis)/radius;
+  float edge=length(tangentOffset-.19*dot(tangentOffset,tearAxis)*tearAxis)/radius
+    +(irregular-.5)*.68+(fleck-.5)*.28+.085*sin(12.*groove+irregular*2.);
+  float depth=fract(face.w)*10.;
+  float stain=(1.-smoothstep(.83,1.48,edge))*(1.-smoothstep(.44,1.04,abs(plane)/radius));
+  if(stain<=0.) continue;
+  float well=1.-smoothstep(.28,.53,edge);
+  float lip=1.-smoothstep(.09,.22,abs(edge-.66));
+  float fibre=sin(dot(tangentOffset,vec3(132.,208.,93.))+irregular*4.)*.5+.5;
+  vec3 stainColor=mix(diffuseColor.rgb*.44,vec3(.132,.019,.027),showGore);
+  diffuseColor.rgb=mix(diffuseColor.rgb,stainColor,stain*(.69+.2*fleck));
+  vec3 opening=mix(vec3(.061,.058,.046),mix(vec3(.118,.018,.025),vec3(.31,.074,.065),fibre),showGore);
+  opening=mix(opening,mix(vec3(.18,.163,.123),vec3(.42,.142,.103),showGore),lip*(.52+.3*fleck));
+  opening=mix(opening,mix(vec3(.021,.019,.017),vec3(.048,.007,.012),showGore),well*.90);
+  diffuseColor.rgb=mix(diffuseColor.rgb,opening,stain*(1.-smoothstep(.70,.95,edge)));
+  wetness=max(wetness,stain*showGore*(.48+.18*fibre));
+  relief+=stain*(lip*.0024-well*(.0045+.0017*depth));
+}`;
+
+function skinMaterial(model,atlas) {
+  const material=new THREE.MeshStandardMaterial({ vertexColors:true,roughness:1,metalness:.035 });
+  const uniforms={
+    tissueAtlas:{value:atlas},decayStage:{value:model.rot},showGore:{value:1},lesionCount:{value:0},
+    lesions:{value:Array.from({length:MAX_WOUNDS},()=>new THREE.Vector4())},
+    lesionFaces:{value:Array.from({length:MAX_WOUNDS},()=>new THREE.Vector4())},
+  };
+  material.onBeforeCompile=shader=>{
+    Object.assign(shader.uniforms,uniforms);
+    // Every voxel is rigidly attached to one joint. Fetch exactly one transform per vertex.
+    shader.vertexShader=shader.vertexShader.replace('#include <skinbase_vertex>','mat4 boneMatX=getBoneMatrix(skinIndex.x);')
+      .replace('#include <skinnormal_vertex>','objectNormal=mat3(boneMatX)*objectNormal;')
+      .replace('#include <skinning_vertex>','transformed=(boneMatX*vec4(transformed,1.)).xyz;')
+      .replace('#include <common>',`#include <common>
+      attribute vec2 surfaceFinish; attribute vec3 cleanTint; attribute vec4 oldTrauma; varying vec4 vOld;
+      varying vec3 vTissue; varying vec3 vPlane; varying vec3 vFinish; varying vec3 vClean;`)
+      .replace('#include <begin_vertex>',`#include <begin_vertex>
+        vTissue=position; vPlane=normal; vFinish=vec3(skinIndex.x,surfaceFinish); vClean=cleanTint; vOld=oldTrauma;`);
+    shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\n'+surfaceCode)
+      .replace('#include <color_fragment>','#include <color_fragment>\n'+surfacePaint)
+      .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
+        roughnessFactor=clamp(vFinish.y-wetness,.17,1.);`)
+      .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+        if(lesionCount>0){
+          vec3 q0=dFdx(-vViewPosition),q1=dFdy(-vViewPosition);
+          vec3 r0=cross(q1,normal),r1=cross(normal,q0);
+          float det=dot(q0,r0);
+          normal=normalize(max(abs(det),1.e-10)*normal-sign(det)*(dFdx(relief)*r0+dFdy(relief)*r1));
+        }`)
+      .replace('#include <opaque_fragment>',`
+        // Retain facial planes and fabric dyes in the near field of the 76-candela torch.
+        vec3 irrad=reflectedLight.directDiffuse/max(diffuseColor.rgb,vec3(.004));
+        float beam=dot(irrad,vec3(.2126,.7152,.0722));
+        vec3 specularLight=reflectedLight.directSpecular+reflectedLight.indirectSpecular;
+        float glint=mix(.012,.12,clamp((.77-vFinish.y+wetness)*1.9,0.,1.));
+        outgoingLight=reflectedLight.indirectDiffuse+reflectedLight.directDiffuse/(1.+beam*1.32)
+          +specularLight/(1.+max(max(specularLight.r,specularLight.g),specularLight.b)/glint)+totalEmissiveRadiance;
+        #include <opaque_fragment>`);
+  };
+  return {material,uniforms};
+}
+
+// Bevel the larger voxels. The little edge facets catch side light along a
+// cheek, helmet rim or shoulder without smoothing away the cut silhouette.
+function facets(bevelled) {
+  const result=[];
+  const corner=(s,axis)=>({s:s.slice(),axis});
+  function face(points,normal){
+    const sample=p=>p.s.map((v,k)=>v*(p.axis===k||!bevelled?1:.84));
+    const a=new THREE.Vector3(...sample(points[0])), b=new THREE.Vector3(...sample(points[1])), c=new THREE.Vector3(...sample(points[2]));
+    if(b.sub(a).cross(c.sub(a)).dot(new THREE.Vector3(...normal))<0) points.reverse();
+    const n=new THREE.Vector3(...normal).normalize().toArray(); result.push({points,n});
+  }
+  for(let axis=0;axis<3;axis++) for(const sign of [-1,1]){
+    const normal=[0,0,0]; normal[axis]=sign;
+    face([[-1,-1],[-1,1],[1,1],[1,-1]].map(([a,b])=>{
+      const s=normal.slice();s[(axis+1)%3]=a;s[(axis+2)%3]=b;return corner(s,axis);
+    }),normal);
+  }
+  if(bevelled){
+    for(let k=0;k<3;k++) for(const a of [-1,1]) for(const b of [-1,1]){
+      const i=(k+1)%3,j=(k+2)%3,n=[0,0,0];n[i]=a;n[j]=b;
+      const low=n.slice(),high=n.slice();low[k]=-1;high[k]=1;
+      face([corner(low,i),corner(low,j),corner(high,j),corner(high,i)],n);
+    }
+    for(const x of [-1,1]) for(const y of [-1,1]) for(const z of [-1,1]){
+      const s=[x,y,z]; face([corner(s,0),corner(s,1),corner(s,2)],s);
+    }
+  }
+  return result;
+}
+const square=facets(false), bevel=facets(true);
+function bakeModel(model) {
+  const geometry=new THREE.BufferGeometry();
+  let vertices=0,triIndices=0;
+  for(const c of model.cells) {
+    const chamfer=Math.min(c.w,c.h,c.d)>=.082;
+    vertices+=chamfer?96:24;triIndices+=chamfer?132:36;
+  }
+  const position=new Float32Array(vertices*3),normal=new Int8Array(vertices*3);
+  const color=new Uint16Array(vertices*3),clean=new Uint16Array(vertices*3);
+  const finish=new Float32Array(vertices*2),scars=new Float32Array(vertices*4);
+  const joints=new Uint8Array(vertices*4),weights=new Uint8Array(vertices*4);
+  const indices=vertices>65535?new Uint32Array(triIndices):new Uint16Array(triIndices),ranges=[];
+  let vertex=0,index=0;
+  const tint=new THREE.Color(),cleanTint=new THREE.Color();
+  for(const c of model.cells) {
+    const begin=index, b=c.basis, small=Math.min(c.w,c.h,c.d);
+    const edge=small>=.082 ? Math.min(.008,small*.08) : 0;
+    tint.setHex(c.color); cleanTint.setHex(c.clean??c.color);
+    const skin=model.skin.includes(c.color) || (model.type==='k9' && c.finish>=.7);
+    const surface=c.gore ? 6 : skin ? (model.type==='k9'?5:1+model.rot) : c.finish<.58 ? 7 : 0;
+    const scar=model.scars[model.bones[c.bone].name]||[0,0,0,0];
+    const roughness=skin ? (model.rot===3?.85:.63) : c.finish;
+    for(const face of edge?bevel:square) {
+      const first=vertex, [nx,ny,nz]=face.n;
+      const normalX=Math.round(127*(b[0]*nx+b[3]*ny+b[6]*nz));
+      const normalY=Math.round(127*(b[1]*nx+b[4]*ny+b[7]*nz));
+      const normalZ=Math.round(127*(b[2]*nx+b[5]*ny+b[8]*nz));
+      for(const {s,axis} of face.points) {
+        const x=s[0]*(c.w*.5-(axis===0?0:edge)), y=s[1]*(c.h*.5-(axis===1?0:edge)), z=s[2]*(c.d*.5-(axis===2?0:edge));
+        const k=vertex*3;
+        position[k]=c.x+b[0]*x+b[3]*y+b[6]*z;position[k+1]=c.y+b[1]*x+b[4]*y+b[7]*z;position[k+2]=c.z+b[2]*x+b[5]*y+b[8]*z;
+        normal[k]=normalX;normal[k+1]=normalY;normal[k+2]=normalZ;
+        color[k]=tint.r*65535;color[k+1]=tint.g*65535;color[k+2]=tint.b*65535;
+        clean[k]=cleanTint.r*65535;clean[k+1]=cleanTint.g*65535;clean[k+2]=cleanTint.b*65535;
+        finish[vertex*2]=roughness;finish[vertex*2+1]=surface;scars.set(scar,vertex*4);
+        joints[vertex*4]=c.bone;weights[vertex*4]=255;vertex++;
+      }
+      indices[index++]=first;indices[index++]=first+1;indices[index++]=first+2;
+      if(face.points.length===4){indices[index++]=first;indices[index++]=first+2;indices[index++]=first+3;}
+    }
+    ranges.push({begin,end:index,gore:c.gore,gear:c.gear,hand:c.hand,stump:c.stump});
+  }
+  geometry.setAttribute('position',new THREE.BufferAttribute(position,3));
+  geometry.setAttribute('normal',new THREE.BufferAttribute(normal,3,true));
+  geometry.setAttribute('color',new THREE.BufferAttribute(color,3,true));
+  geometry.setAttribute('cleanTint',new THREE.BufferAttribute(clean,3,true));
+  geometry.setAttribute('surfaceFinish',new THREE.BufferAttribute(finish,2));
+  geometry.setAttribute('oldTrauma',new THREE.BufferAttribute(scars,4));
+  geometry.setAttribute('skinIndex',new THREE.BufferAttribute(joints,4));
+  geometry.setAttribute('skinWeight',new THREE.BufferAttribute(weights,4,true));
+  geometry.setIndex(new THREE.BufferAttribute(indices.slice(),1));
+  const full=indices;
+  function expose(gore,broken,lostHands) {
+    const index=geometry.index.array;
+    let count=0;
+    for(const range of ranges) {
+      if((range.gore&&!gore) || (range.gear&broken) || (range.hand&lostHands) || (range.stump && !(range.stump&lostHands))) continue;
+      index.set(full.subarray(range.begin,range.end),count);count+=range.end-range.begin;
+    }
+    geometry.setDrawRange(0,count); geometry.index.needsUpdate=true;
+  }
+  return {geometry,expose};
+}
+
+export function createInfectedActor(enemy,eyeMaterial,atlas) {
+  const model=getAnatomy(enemy), bones={}, rig=new THREE.Group(), group=new THREE.Group();
+  const skeletonBones=[];
+  for(const part of model.bones){
+    const b=new THREE.Bone(); b.position.set(part.x,part.y,part.z); b.name=part.name;
+    (skeletonBones[part.parent]||rig).add(b);skeletonBones.push(b);bones[part.name]=b;
+  }
+  const {geometry,expose}=bakeModel(model),{material,uniforms}=skinMaterial(model,atlas);
+  const mesh=new THREE.SkinnedMesh(geometry,material);
+  // Vertices are authored in individual bone space. Identity inverse binds
+  // make those same coordinates available in the fragment shader for scars.
+  const skeleton=new THREE.Skeleton(skeletonBones,skeletonBones.map(()=>new THREE.Matrix4()));
+  mesh.bindMode=THREE.DetachedBindMode;mesh.bind(skeleton,new THREE.Matrix4());
+  mesh.boundingSphere=new THREE.Sphere(new THREE.Vector3(0,.94,0),1.72);
+  mesh.castShadow=true;mesh.receiveShadow=true;
+  const eyes=new THREE.InstancedMesh(cube,eyeMaterial,model.eyes.length);
+  eyes.frustumCulled=false;eyes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  for(let i=0;i<model.eyes.length;i++) eyes.setColorAt(i,new THREE.Color(model.eyes[i].color).multiplyScalar(2.1));
+  group.add(mesh,eyes);group.scale.setScalar(model.scale);
+  return {id:enemy.id,type:model.type,model,group,rig,mesh,eyes,bones,skeletonBones,uniforms,expose,
+    deathAge:-1,fallSign:model.side,fallLimit:undefined,deathPose:null,
+    dispose(){eyes.dispose();skeleton.dispose();geometry.dispose();material.dispose();}};
+}
+
+export function syncInfectedSurface(actor,enemy,gore) {
+  const version=enemy?.woundVersion??actor.woundVersion??0, broken=enemy?.brokenGear??actor.brokenGear??0;
+  const lost=enemy?.lostHands??actor.lostHands??0;
+  if(actor.gore!==gore || actor.brokenGear!==broken || actor.lostHands!==lost){
+    actor.expose(gore,broken,lost);actor.uniforms.showGore.value=Number(gore);
+    actor.bones.head.scale.setScalar(gore && actor.headshot ? .48 : 1);
+    actor.gore=gore;actor.brokenGear=broken;actor.lostHands=lost;
+  }
+  if(actor.woundVersion===version || !enemy) return;
+  const wounds=enemy.wounds||[], u=actor.uniforms;
+  u.lesionCount.value=wounds.length;
+  for(let j=0;j<wounds.length;j++){
+    const w=wounds[j];
+    u.lesions.value[j].set(w.x,w.y,w.z,w.radius);
+    u.lesionFaces.value[j].set(w.nx,w.ny,w.nz,w.bone+w.depth*.1);
+  }
+  actor.woundVersion=version;
+}
+
+export function poseInfectedActor(actor,enemy,time) {
+  const poses=sampleInfectedPose(actor.model,enemy,time);
+  for(let j=0;j<poses.length;j++){
+    const p=poses[j], b=actor.skeletonBones[j];
+    b.position.set(p.x,p.y,p.z); b.rotation.set(p.rx,p.ry,p.rz);
+  }
+}
+export function finishInfectedPose(actor) {
+  actor.rig.updateMatrixWorld(true);
+  if(!actor.eyes.visible) return;
+  for(let j=0;j<actor.model.eyes.length;j++) {
+    const e=actor.model.eyes[j];
+    dummy.position.set(e.x,e.y,e.z);dummy.scale.set(e.w,e.h,e.d);dummy.updateMatrix();
+    actor.eyes.setMatrixAt(j,matrix.multiplyMatrices(actor.skeletonBones[e.bone].matrixWorld,dummy.matrix));
+  }
+  actor.eyes.instanceMatrix.needsUpdate=true;
+}

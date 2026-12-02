@@ -1,0 +1,230 @@
+import { getAnatomy } from './infected-anatomy.js';
+
+const clamp = (v,a,b) => Math.max(a,Math.min(b,v));
+export const MAX_WOUNDS = 12;
+export const POUNCE_TELL = .54, POUNCE_TIME = .38, HEAVE_TELL = .87;
+
+// The shooter and renderer sample the same clock, gait, joints and impact pose.
+// Scratch storage belongs to this individual, including between shotgun pellets.
+export function sampleInfectedPose(model, enemy, time = 0) {
+  const pose = model.pose ??= model.bones.map(() => ({}));
+  for(let i=0;i<pose.length;i++){
+    const rest=model.bones[i], p=pose[i];
+    p.x=rest.x; p.y=rest.y; p.z=rest.z; p.rx=0; p.ry=0; p.rz=0;
+  }
+  const p = name => pose[model.parts[name]];
+  const root=p('pelvis'), chest=p('torso'), head=p('head'), jaw=p('jaw');
+  const t = enemy.poseTime ?? time, phase=model.phase;
+  const g=(enemy.stride || 0)+phase, step=Math.sin(g), lift=Math.cos(g);
+  const moving=clamp(enemy.motion || 0,0,1), breath=Math.sin(t*2.3+phase);
+  const recovery=clamp((enemy.attackPose || 0)/.38,0,1), swing=recovery*(2-recovery);
+  const type=model.type, tilt=model.cant;
+  if(type==='crawler') {
+    const pull=.5+.5*Math.cos(g*2);
+    chest.rx=1.05+pull*.09*moving; chest.ry=step*.115*moving; chest.rz=tilt*.5;
+    root.y+=pull*.035*moving; root.ry=-step*.06*moving;
+    head.rx=-.89+breath*.045-swing*.22; head.ry=step*.085; head.rz=model.side*.16;
+    jaw.rx=.21+.11*pull+swing*.36;
+    for(const s of [-1,1]) {
+      const side=s<0?'left':'right', v=s*step*moving*(enemy.lameSide===s?.48:1);
+      const arm=p(side+'Arm'), elbow=p(side+'Forearm'), hand=p(side+'Hand');
+      const down=root.y+chest.y+arm.y*Math.cos(chest.rx)-.077-.065*Math.max(0,s*lift)*moving;
+      const reach=.15+s*.048+.14*v+.16*swing;
+      const bend=Math.acos(clamp((down*down+reach*reach-.28**2-.26**2)/(2*.28*.26),-1,1));
+      const shoulder=-Math.atan2(reach,down)+Math.atan2(.26*Math.sin(bend),.28+.26*Math.cos(bend));
+      arm.rx=shoulder-chest.rx;arm.rz=s*.23;
+      elbow.rx=-bend;elbow.rz=-s*.14;
+      hand.rx=-1.40-shoulder+bend;hand.rz=-s*.13;
+      p(side+'Thigh').rx=1.34+.045*v; p(side+'Thigh').rz=s*.18;
+      p(side+'Shin').rx=.055+.04*v; p(side+'Foot').rx=1.48;
+    }
+  } else if(type==='k9'){
+    const tell=enemy.action==='coil' ? 1-enemy.actionTime/POUNCE_TELL : 0;
+    const flight=enemy.action==='bound' ? clamp(1-enemy.actionTime/POUNCE_TIME,0,1) : 0;
+    const air=Math.sin(Math.PI*flight), landing=enemy.action==='recover' ? clamp(enemy.actionTime/.64,0,1) : 0;
+    root.y+=.033*(1-lift*lift)*moving-.125*tell+.32*air-.07*landing;
+    chest.rx=.07*step*moving+.19*tell-.26*air+.18*landing;
+    p('neck').rx=-.13+.085*lift*moving-.12*tell; head.rx=.07+.10*step*moving-.12*swing;
+    head.ry=.07*Math.sin(t*1.8+phase); jaw.rx=.19+breath*.11+air*.44+swing*.37;
+    p('tail').ry=step*.19; p('tail').rx=.18+tell*.40; p('tailTip').rx=.16+.13*lift;
+    for(const s of [-1,1]){
+      const side=s<0?'left':'right', v=s*step*moving*(enemy.lameSide===s?.42:1);
+      p(side+'Arm').rx=v*.53+.33*tell-.94*air;
+      p(side+'Forearm').rx=-Math.max(0,v)*.48-.61*tell+.33*air;
+      p(side+'Hand').rx=-v*.2-.25*air;
+      p(side+'Thigh').rx=-v*.54-.66*tell+.85*air;
+      p(side+'Shin').rx=.16+Math.max(v,0)*.52+.89*tell-.50*air;
+      p(side+'Foot').rx=-.13-v*.18;
+    }
+  } else {
+    const runner=type==='runner', mutant=type==='mutant';
+    // A broken wrist hangs, a bad leg shortens the step on that side. Both persist on a survivor.
+    const crooked=model.injury==='brokenWrist' || model.second==='brokenWrist';
+    const tell=enemy.action==='heave' ? clamp(1-enemy.actionTime/HEAVE_TELL,0,1) : 0;
+    root.y+=Math.abs(step)*.025*moving; root.ry=step*.055*moving;
+    chest.rx=(runner?.24:mutant?.18:.075)+breath*.018+step*.025*moving;
+    chest.ry=step*.072*moving-tell*.65; chest.rz=tilt+(mutant?-.14:0)+lift*.042*moving;
+    head.rx=-chest.rx*.63+.043*breath; head.rz=model.side*(.055+model.rot*.022)+tilt;
+    head.ry=Math.sin(t*.88+phase)*.10; jaw.rx=.07+model.rot*.057+.045*breath+swing*.22;
+    if(model.injury==='tornJaw' || model.second==='tornJaw') { jaw.rz=model.side*.18; jaw.rx+=.19; }
+    for (const s of [-1,1]){
+      const side=s<0?'left':'right', arm=p(side+'Arm'), fore=p(side+'Forearm'), hand=p(side+'Hand');
+      const v=s*step*moving, leg=p(side+'Thigh'), weakLeg=enemy.lameSide===s;
+      const dropped=enemy.weakArm===s || (crooked && model.side===s);
+      const reach=(s<0?-.80:-.64)+(dropped?.46:0);
+      arm.rx=reach-.99*swing+v*(runner?.48:.21);
+      arm.rz=-s*(.14+tilt); arm.ry=s*.11;
+      fore.rx=(dropped?-.10:runner?-.62:-.29)-v*.15;
+      hand.rx=dropped?.66:.18; hand.rz=dropped?s*.29:0;
+      leg.rx=v*(runner?.68:.37)*(weakLeg?.38:1)-(weakLeg?.13:0);
+      p(side+'Shin').rx=Math.max(0,-v)*(runner?.78:.45)+(weakLeg?.25:0);
+      p(side+'Foot').rx=-leg.rx*.40;
+    }
+    if(type==='shambler'){
+      const side=model.side<0?'left':'right', other=model.side<0?'right':'left';
+      if(model.gaitStyle===0) {
+        chest.rx+=.19;head.rx-=.24;p(side+'Arm').rx-=.36;p(other+'Forearm').rx-=.35;
+      } else if(model.gaitStyle===1) {
+        chest.rz+=model.side*.115;p(side+'Thigh').rx*=.51;p(side+'Shin').rx+=.18;
+        p(other+'Arm').rz-=model.side*.22;head.ry+=model.side*.14;
+      } else if(model.gaitStyle===2) {
+        p(side+'Arm').rx+=.58;p(side+'Hand').rx+=.36;p(other+'Arm').rx-=.31;
+        chest.ry+=model.side*.15;head.rz+=model.side*.15;
+      } else {
+        chest.rx+=.09;p('leftForearm').rx-=.57;p('rightForearm').rx-=.32;
+        jaw.rx+=.15;head.ry+=Math.sin(t*.71+phase)*.12;
+      }
+    }
+    if(mutant){
+      const hammer=p('rightArm');
+      hammer.rx=-.15+step*.12*moving-tell*2.42-swing*1.62;
+      hammer.rz=-.24-.47*tell; p('rightForearm').rx=-.28-.78*tell+.13*swing;
+      p('leftArm').rx=-.90-.31*tell-.45*swing;
+      chest.rx-=tell*.21; head.ry+=tell*.21;
+    }
+  }
+  const impact=enemy.lastImpact;
+  if(impact && enemy.impactTime>0){
+    const recoil=Math.sin(clamp(enemy.impactTime/.24,0,1)*Math.PI*.5)*impact.impulse;
+    const hit=pose[impact.bone];
+    hit.rx+=impact.nz*recoil*.38; hit.rz-=impact.nx*recoil*.43;
+    chest.rx-=recoil*(impact.region==='head'?.16:.09);
+    chest.ry+=impact.side*recoil*.19;
+    if(impact.region==='head') head.rz+=impact.side*recoil*.27;
+  }
+  return pose;
+}
+
+// Column-major rigid transforms (basis columns, then translation).
+function buildTransforms(model, pose) {
+  const matrices=model.rayMatrices ??= pose.map(()=>new Float64Array(12));
+  for(let i=0;i<pose.length;i++){
+    const {x,y,z,rx,ry,rz}=pose[i], dest=matrices[i];
+    const a=Math.cos(rx), b=Math.sin(rx), c=Math.cos(ry), d=Math.sin(ry), e=Math.cos(rz), f=Math.sin(rz);
+    dest.set([c*e,a*f+b*d*e,b*f-a*d*e, -c*f,a*e-b*d*f,b*e+a*d*f, d,-b*c,a*c, x,y,z]);
+    const parent=model.bones[i].parent;
+    if(parent<0) continue;
+    const m=matrices[parent];
+    for(let k=0;k<12;k+=3){
+      const u=dest[k],v=dest[k+1],w=dest[k+2], point=k===9;
+      dest[k]=m[0]*u+m[3]*v+m[6]*w+(point?m[9]:0);
+      dest[k+1]=m[1]*u+m[4]*v+m[7]*w+(point?m[10]:0);
+      dest[k+2]=m[2]*u+m[5]*v+m[8]*w+(point?m[11]:0);
+    }
+  }
+  return matrices;
+}
+
+function slab(x,y,z,dx,dy,dz,lx,ly,lz,hx,hy,hz,limit) {
+  let lo=0, hi=limit;
+  if(Math.abs(dx)<1e-9) { if(x<lx || x>hx) return Infinity; }
+  else { const a=(lx-x)/dx,b=(hx-x)/dx; lo=Math.max(lo,Math.min(a,b)); hi=Math.min(hi,Math.max(a,b)); }
+  if(Math.abs(dy)<1e-9) { if(y<ly || y>hy) return Infinity; }
+  else { const a=(ly-y)/dy,b=(hy-y)/dy; lo=Math.max(lo,Math.min(a,b)); hi=Math.min(hi,Math.max(a,b)); }
+  if(Math.abs(dz)<1e-9) { if(z<lz || z>hz) return Infinity; }
+  else { const a=(lz-z)/dz,b=(hz-z)/dz; lo=Math.max(lo,Math.min(a,b)); hi=Math.min(hi,Math.max(a,b)); }
+  return lo<=hi ? lo : Infinity;
+}
+
+export function intersectInfected(enemy, origin, ray, limit, shotCache) {
+  const x=origin.x-enemy.x, y=origin.y-(enemy.y||0), z=origin.z-enemy.z;
+  if(slab(x,y,z,ray.x,ray.y,ray.z,-1.5,-.45,-1.5,1.5,(enemy.height||2.3)+.65,1.5,limit)===Infinity) return null;
+  const model=getAnatomy(enemy);
+  let frame=shotCache.get(enemy);
+  if(!frame) {
+    frame=buildTransforms(model,sampleInfectedPose(model,enemy));
+    shotCache.set(enemy,frame);
+  }
+  const c=Math.cos(enemy.yaw||0), s=Math.sin(enemy.yaw||0), inv=1/model.scale;
+  const ox=(c*x-s*z)*inv, oy=y*inv, oz=(s*x+c*z)*inv;
+  const dx=(c*ray.x-s*ray.z)*inv, dy=ray.y*inv, dz=(s*ray.x+c*ray.z)*inv;
+  let nearest=limit, hit=null;
+  for(let i=0;i<frame.length;i++) {
+    const part=model.bones[i];
+    if(!part.cells.length) continue;
+    const m=frame[i], px=ox-m[9],py=oy-m[10],pz=oz-m[11];
+    const u=m[0]*px+m[1]*py+m[2]*pz, v=m[3]*px+m[4]*py+m[5]*pz, w=m[6]*px+m[7]*py+m[8]*pz;
+    const du=m[0]*dx+m[1]*dy+m[2]*dz,dv=m[3]*dx+m[4]*dy+m[5]*dz,dw=m[6]*dx+m[7]*dy+m[8]*dz;
+    const lo=part.min,hi=part.max;
+    if(slab(u,v,w,du,dv,dw,...lo,...hi,nearest)===Infinity) continue;
+    for(const cell of part.cells) {
+      if(cell.gore || (cell.gear & enemy.brokenGear) || (cell.hand & enemy.lostHands) ||
+          (cell.stump && !(cell.stump & enemy.lostHands))) continue;
+      const a=u-cell.x,b=v-cell.y,d=w-cell.z, basis=cell.basis;
+      let ex=a,ey=b,ez=d, vx=du,vy=dv,vz=dw;
+      if(cell.rotated){
+        ex=basis[0]*a+basis[1]*b+basis[2]*d; ey=basis[3]*a+basis[4]*b+basis[5]*d; ez=basis[6]*a+basis[7]*b+basis[8]*d;
+        vx=basis[0]*du+basis[1]*dv+basis[2]*dw; vy=basis[3]*du+basis[4]*dv+basis[5]*dw; vz=basis[6]*du+basis[7]*dv+basis[8]*dw;
+      }
+      const t=slab(ex,ey,ez,vx,vy,vz,-cell.w/2,-cell.h/2,-cell.d/2,cell.w/2,cell.h/2,cell.d/2,nearest);
+      if(t>=nearest) continue;
+      const at=[(ex+t*vx)/cell.w,(ey+t*vy)/cell.h,(ez+t*vz)/cell.d];
+      let axis=Math.abs(at[1])>Math.abs(at[0]) ? 1 : 0;
+      if(Math.abs(at[2])>Math.abs(at[axis])) axis=2;
+      const sign=Math.sign(at[axis])||1, j=axis*3;
+      nearest=t;
+      hit={ distance:t, bone:i, region:part.region, gear:cell.gear, x:u+du*t,y:v+dv*t,z:w+dw*t,
+        nx:sign*basis[j], ny:sign*basis[j+1], nz:sign*basis[j+2], side:ox+dx*t<0?-1:1 };
+    }
+  }
+  return hit;
+}
+
+export function recordGunWound(enemy, hit, amount, weapon) {
+  const wounds=enemy.wounds ??= [];
+  const radius=weapon==='shotgun'?.060:weapon==='smg'?.063:.082;
+  let wound=wounds.find(w=>w.bone===hit.bone && w.nx*hit.nx+w.ny*hit.ny+w.nz*hit.nz>.50 &&
+    Math.hypot(w.x-hit.x,w.y-hit.y,w.z-hit.z)<w.radius*.86);
+  if(wound){
+    wound.radius=Math.min(.165,wound.radius+radius*.34);
+    wound.depth=Math.min(3,wound.depth+.55);
+  } else {
+    if(wounds.length>=MAX_WOUNDS) wounds.shift();
+    wound={bone:hit.bone,x:hit.x,y:hit.y,z:hit.z,nx:hit.nx,ny:hit.ny,nz:hit.nz,radius,depth:1};
+    wounds.push(wound);
+  }
+  enemy.woundVersion=(enemy.woundVersion||0)+1;
+  enemy.brokenGear=(enemy.brokenGear||0)|hit.gear;
+  const trauma=enemy.trauma ??= {};
+  trauma[hit.region]=(trauma[hit.region]||0)+amount;
+  const side=hit.region.startsWith('left')?-1:1;
+  if(hit.region.endsWith('Leg') && trauma[hit.region]>=27) enemy.lameSide=side;
+  if(hit.region.endsWith('Arm')) {
+    if(trauma[hit.region]>=31) {
+      enemy.weakArm=side;
+      if(enemy.type==='k9') enemy.lameSide=side;
+    }
+    const part=getAnatomy(enemy).bones[hit.bone].name;
+    if(enemy.type!=='k9' && enemy.type!=='crawler' && (part.endsWith('Hand') || part.endsWith('Forearm'))) {
+      const wrist=side<0?'leftWrist':'rightWrist';
+      trauma[wrist]=(trauma[wrist]||0)+amount;
+      const mask=side<0?1:2;
+      if(trauma[wrist]>=63 && !(enemy.lostHands&mask)) {
+        enemy.lostHands=(enemy.lostHands||0)|mask;
+        hit.severed=true;
+      }
+    }
+  }
+  enemy.lastImpact={...hit,impulse:clamp(amount/36,.45,1.35)};
+  enemy.impactTime=.24;
+}

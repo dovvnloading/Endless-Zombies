@@ -1,0 +1,469 @@
+// One set of bone-local solids drives both the character mesh and bullet intersections.
+// Forward is +Z. All measurements are in metres.
+export const SPECIES = Object.freeze({
+  shambler: { health: 74, speed: 1.25, height: 1.88, radius: .32, reach: 1.25, damage: 16, interval: 1.25 },
+  runner:   { health: 62, speed: 2.85, height: 1.80, radius: .32, reach: 1.25, damage: 16, interval: .9 },
+  brute:    { health: 240, speed: 1.16, height: 2.30, radius: .47, reach: 1.55, damage: 28, interval: 1.25 },
+  crawler:  { health: 60, speed: 1.10, height: .72, radius: .32, reach: 1.10, damage: 13, interval: 1.05 },
+  k9:       { health: 64, speed: 2.48, height: .98, radius: .32, reach: 1.16, damage: 15, interval: 1.0 },
+  mutant:   { health: 190, speed: 1.22, height: 2.23, radius: .47, reach: 1.72, damage: 29, interval: 1.65 },
+});
+
+const occupations = ['sentry', 'orderly', 'signalman', 'stoker', 'patient', 'fitter'];
+const uniforms = [
+  [0x53604c,0x394636,0x767b5c], [0xabafa0,0x737f76,0xc5c5ae], [0x657378,0x3b4d53,0x889898],
+  [0x8d7352,0x564838,0xb3986b], [0x8e9f9c,0x5d767a,0xb7c3b5], [0x576678,0x364551,0x84919a],
+];
+// Cold lividity, waxy swelling, marbling, then the dry hide over a skull.
+const skins = [
+  [0xa79d92,0x746966,0xc2b1a0], [0x97a598,0x617a79,0xb7b8a4],
+  [0x939371,0x666445,0xb9ad88], [0x918572,0x554c45,0xb9a789],
+];
+const INJURIES = ['splitBrow','missingCheek','wrappedEye','openRibs','brokenWrist','bareShin','neckBite','tornJaw'];
+const boneWhite = 0xcab998, tendon = 0x995e50, muscle = 0x792f36, deep = 0x42232a;
+const black = 0x242726, leather = 0x4c4036, buckle = 0xa4987a, steel = 0x687477;
+const models = new WeakMap();
+
+function randomSource(seed) {
+  let value = seed | 0;
+  return () => {
+    value = (value + 0x6d2b79f5) | 0;
+    let n = Math.imul(value ^ value >>> 15, 1 | value);
+    n ^= n + Math.imul(n ^ n >>> 7, 61 | n);
+    return ((n ^ n >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+export function getAnatomy(enemy) {
+  const type = SPECIES[enemy.type] ? enemy.type : 'shambler';
+  const previous = models.get(enemy);
+  if (previous?.type === type) return previous;
+  const seed = enemy.appearanceSeed ?? Math.imul(enemy.id || 1, 0x9e3779b1);
+  const rand = randomSource(seed), pick = n => Math.floor(rand()*n);
+  const role = enemy.occupation ?? pick(occupations.length), rot = enemy.decay ?? pick(4);
+  const injury = INJURIES[pick(INJURIES.length)], second = INJURIES[(INJURIES.indexOf(injury)+2+pick(5)) % INJURIES.length];
+  const model = {
+    type, role: occupations[role], rot, injury, second, side: rand() > .5 ? 1 : -1,
+    scale: (type === 'brute' ? 1.19 : type === 'mutant' ? 1.13 : type === 'runner' ? .96 : 1) * (.98 + rand()*.04),
+    build: .91 + rand()*.19, cant: (rand()-.5)*.18, phase: rand()*Math.PI*2, gaitStyle:(seed>>>17)&3,
+    bones: [], cells: [], eyes: [], parts: {}, scars: {}, uniform: uniforms[role], skin: skins[rot],
+  };
+  const art = sculptor(model, rand);
+  if (type === 'k9') buildHound(art);
+  else {
+    buildHuman(art);
+    if(type!=='mutant') dress(art);
+    trauma(art);
+    if (type === 'mutant') buildMutation(art);
+  }
+  models.set(enemy, model);
+  return model;
+}
+
+// Cells have an optional rotation about the local Z axis or X axis. Bounds
+// include that rotation, so a side view of a limb is as shootable as its front.
+function sculptor(m, rand) {
+  function joint(name, parent, x, y, z, region = name) {
+    const part = { name, parent: parent === null ? -1 : m.parts[parent], x,y,z,region, cells: [],
+      min: [Infinity,Infinity,Infinity], max: [-Infinity,-Infinity,-Infinity] };
+    m.parts[name] = m.bones.length;
+    m.bones.push(part);
+  }
+  function box(name,x,y,z,w,h,d,color, options = {}) {
+    const part = m.bones[m.parts[name]];
+    const { rz = 0, rx = 0, finish = .79, gore = false, clean = null, gear = 0, stump = 0 } = options;
+    const cz = Math.cos(rz), sz = Math.sin(rz), cx = Math.cos(rx), sx = Math.sin(rx);
+    // Rz * Rx. Store basis columns, in the same order used for baking vertices.
+    const basis = [cz,sz,0, -sz*cx,cz*cx,sx, sz*sx,-cz*sx,cx];
+    const hand = name==='leftHand' ? 1 : name==='rightHand' ? 2 : 0;
+    const cell = { x,y,z,w,h,d,color,finish,gore,clean,gear,hand,stump,basis,rotated: !!(rz||rx), bone: m.parts[name] };
+    const xyz = [x,y,z];
+    for (let k=0;k<3;k++) {
+      const r = (Math.abs(basis[k])*w+Math.abs(basis[k+3])*h+Math.abs(basis[k+6])*d)*.5;
+      part.min[k] = Math.min(part.min[k],xyz[k]-r);
+      part.max[k] = Math.max(part.max[k],xyz[k]+r);
+    }
+    part.cells.push(cell); m.cells.push(cell);
+  }
+  // Three stepped widths cut the corners from a single anatomical cross-section.
+  function course(name,x,y,z,w,h,d,color,options) {
+    box(name,x,y,z,w*.73,h,d,color,options);
+    for (const s of [-1,1]) box(name,x+s*w*.4325,y,z,w*.135,h,d*.77,color,options);
+  }
+  // Stepped meat, skull and muscle volumes taper toward each attachment.
+  // Cut three different cross-sections instead of inflating a soldier's uniform.
+  function mass(name,x,y,z,w,h,d,color,options) {
+    course(name,x,y-h*.34,z,w*.82,h*.32,d*.81,color,options);
+    course(name,x,y,z,w,h*.37,d,color,options);
+    course(name,x,y+h*.34,z-d*.025,w*.87,h*.32,d*.87,color,options);
+  }
+  function eye(name,x,y,z,w,h,d,color) { m.eyes.push({bone:m.parts[name],x,y,z,w,h,d,color}); }
+  return { m,rand,joint,box,course,mass,eye };
+}
+
+function buildHuman(a) {
+  const {m,joint,box,course,mass,eye,rand} = a, [cloth,shade,light] = m.uniform, [skin,shadow,pale] = m.skin;
+  const crawl = m.type === 'crawler', mutant = m.type === 'mutant', w = m.build;
+  const swollen = m.rot === 1 ? 1.13 : m.rot === 3 ? .88 : 1;
+  joint('pelvis',null,0,crawl ? .205 : mutant ? .90 : .89,crawl ? -.16 : 0,'torso');
+  joint('torso','pelvis',0,crawl ? .09 : .19,crawl ? .21 : 0,'torso');
+  joint('neck','torso',0,.39,.018,'head');
+  joint('head','neck',0,.083,.02,'head');
+  joint('jaw','head',0,.039,.035,'head');
+  course('pelvis',0,.0,0,.37*w,.19,.25,shade);
+  course('torso',0,.032,0,.36*w*swollen,.225,.25,cloth);
+  course('torso',0,.19,-.006,.46*w,.20,.285,cloth);
+  course('torso',0,.305,-.012,.49*w,.103,.268,light);
+  course('neck',0,.04,0,.129,.16,.13,shadow);
+  // Mandible, cheek bones and brow frame a recessed mouth and recessed sockets.
+  mass('head',0,.154,-.013,.262*swollen,.15,.245,skin);
+  mass('head',0,.23,-.019,.236*swollen,.075,.217,pale);
+  course('head',0,.087,-.012,.24,.103,.212,shadow);
+  box('head',0,.076,.104,.113,.053,.043,skin);
+  box('head',0,.113,.121,.041,.073,.051,pale);
+  box('head',-.006,.081,.142,.063,.028,.035,shadow);
+  box('head',0,.024,.078,.172,.086,.088,0x271f21);
+  const jawSide = (m.injury === 'tornJaw' || m.second === 'tornJaw') ? m.side*.025 : 0;
+  course('jaw',jawSide,-.037,.032,.176,.06,.135,skin);
+  box('jaw',jawSide,-.027,.101,.127,.03,.022,shadow);
+  for (const s of [-1,1]) {
+    box('head',s*.078,.139,.108,.093,.047,.035,0x393b36,{rz:s*-.08});
+    box('head',s*.077,.173,.115,.113,.026,.040,pale,{rz:s*.10});
+    box('head',s*.094,.111,.12,.064,.017,.022,shadow,{rz:-s*.15});
+    box('head',s*.021,.076,.158,.013,.013,.009,0x39332e);
+    box('head',s*.102,.085,.093,.061,.047,.052,skin,{rz:s*-.25});
+    box('head',s*.136,.118,-.01,.034,.075,.043,shadow,{rz:s*-.09});
+    box('jaw',s*.08,-.001,.009,.035,.063,.079,skin,{rz:s*-.12});
+    eye('head',s*.076,.135,.131,.035,.020,.014,m.rot === 1 ? 0xffdc8a : 0xffb34e);
+  }
+  for (let j=0;j<6;j++) {
+    if (j === m.rot+1) continue;
+    box('head',(j-2.5)*.023,.045,.127,.017,.023+(j%2)*.008,.013,boneWhite);
+    if(j%2===0) box('jaw',(j-2.3)*.021,-.003,.098,.015,.025,.011,boneWhite);
+  }
+  for (const s of [-1,1]) {
+    const side = s<0?'left':'right', arm=side+'Arm', fore=side+'Forearm', hand=side+'Hand';
+    const thigh=side+'Thigh', shin=side+'Shin', foot=side+'Foot';
+    const heavy = mutant && s===1, armRegion=arm, legRegion=side+'Leg';
+    joint(arm,'torso',s*(heavy?.335:.273)*w,.285,-.004,armRegion);
+    joint(fore,arm,0,heavy?-.41:-.28,0,armRegion);
+    joint(hand,fore,0,heavy?-.45:-.26,.014,armRegion);
+    mass(arm,0,-.067,0,heavy?.29:.174,.17,heavy?.32:.195,heavy?shadow:cloth);
+    course(arm,0,heavy?-.25:-.195,0,heavy?.22:.144,heavy?.26:.14,heavy?.26:.157,heavy?skin:shade);
+    const bare = crawl || heavy || m.role==='patient' || s===m.side;
+    mass(fore,0,-.073,0,heavy?.22:.139,.16,heavy?.23:.145,bare?skin:cloth);
+    course(fore,0,heavy?-.275:-.181,0,heavy?.153:.106,heavy?.25:.122,heavy?.18:.116,bare?shadow:shade);
+    box(fore,-s*.027,-.118,.068,.021,.118,.013,bare?pale:light,{rz:-s*.13});
+    course(hand,0,-.048,.004,heavy?.177:.109,heavy?.153:.105,heavy?.13:.081,skin);
+    for (let f=0;f<4;f++) {
+      const x=(f-1.5)*(heavy?.044:.025), len=(heavy?.157:.071)+rand()*.024;
+      box(hand,x,-(heavy?.106:.082)-len/2,.021,heavy?.035:.021,len,.031,shadow,{rx:-.17,rz:(f-1.5)*.055});
+      box(hand,x+(f-1.5)*.004,-(heavy?.106:.082)-len,.033,heavy?.025:.016,.025,.026,m.rot===3?boneWhite:pale);
+    }
+    box(hand,s*(heavy?.11:.063),-.041,.019,.036,.071,.045,skin,{rz:s*.46});
+    if(!crawl) {
+      const stump=s<0?1:2, wrist=heavy?-.45:-.26;
+      course(fore,0,wrist+.009,.009,heavy?.142:.098,.046,heavy?.121:.082,shadow,{stump});
+      box(fore,0,wrist-.017,.014,heavy?.082:.054,.04,.059,muscle,{stump,gore:true,finish:.31});
+      box(fore,-s*.018,wrist-.030,.014,.023,.037,.026,boneWhite,{stump,gore:true});
+    }
+    joint(thigh,'pelvis',s*.113,-.015,0,legRegion);
+    const stump = crawl && s===m.side;
+    joint(shin,thigh,0,crawl?-.235:-.39,0,legRegion);
+    joint(foot,shin,0,crawl?-.21:-.384,.012,legRegion);
+    mass(thigh,0,crawl?-.12:-.19,0,.18*w,crawl?.258:.401,.207,shade);
+    if (stump) {
+      course(shin,0,-.035,0,.131,.10,.143,shadow);
+      box(shin,s*.022,-.095,.008,.055,.093,.064,boneWhite,{gore:true});
+      box(shin,-s*.033,-.08,.04,.036,.097,.031,muscle,{gore:true});
+    } else {
+      course(shin,0,crawl?-.107:-.176,0,.152,crawl?.22:.36,.164,shade);
+      course(shin,0,crawl?-.148:-.29,0,.161,crawl?.13:.17,.178,leather);
+      course(foot,0,-.029,.046,.174,.115,.266,black);
+      box(foot,0,-.083,.052,.177,.029,.275,0x33332c);
+      for (let i=0;i<3;i++) box(shin,0,-(crawl?.118:.253)-i*.028,.092,.074,.012,.012,0x817663,{rz:(i%2-.5)*.32});
+    }
+  }
+}
+
+function dress(a) {
+  const {m,box,course} = a, [cloth,shade,light] = m.uniform;
+  const {role} = m, w=m.build, dull={finish:.48}, helmet={gear:1,finish:.43};
+  const strap = (x,angle,color) => box('torso',x,.167,.147,.046,.355,.022,color,{rz:angle});
+  // A garment has a back and a side silhouette as well as a front.
+  if (role==='sentry' || m.type==='brute') {
+    course('head',0,.231,-.012,.349,.064,.306,0x68715b,helmet);
+    course('head',0,.278,-.025,.293,.067,.262,0x535e4d,helmet);
+    course('head',0,.319,-.030,.218,.033,.196,0x7d8169,helmet);
+    for(const s of [-1,1]) box('head',s*.133,.093,.026,.015,.189,.025,leather,{rz:s*.12,gear:1});
+    strap(-.107,.3,leather);
+    for(const s of [-1,1]) {
+      box('torso',s*.154,.14,.151,.105,.093,.033,shade);
+      box('torso',s*.154,.182,.168,.114,.032,.023,light,{rz:s*.05});
+      box('pelvis',s*.14,-.027,.128,.102,.117,.048,leather);
+    }
+    box('torso',0,.123,-.164,.26,.29,.115,shade);
+  } else if (role==='orderly') {
+    course('head',0,.249,-.026,.265,.082,.212,0xc4c5ae,{gear:1});
+    box('head',0,.257,.089,.087,.057,.014,0x929b8c,{gear:1});
+    box('torso',0,.098,.147,.298,.35,.026,0xbac0ac);
+    for (const s of [-1,1]) {
+      strap(s*.13,s*-.18,0xc1c3ad);
+      box('pelvis',s*.082,-.125,.136,.151,.208,.025,0xa6ad9c,{rz:s*.045});
+    }
+    box('leftArm',0,-.112,0,.181,.072,.193,0xc0bca5);
+    box('leftArm',-.092,-.11,0,.008,.045,.019,0x78463b);
+    box('leftArm',-.093,-.11,0,.008,.016,.050,0x78463b);
+    box('torso',0,.061,-.147,.36,.042,.022,light);
+  } else if (role==='signalman') {
+    box('head',0,.266,-.005,.254,.027,.036,black);
+    for(const s of [-1,1]) {
+      box('head',s*.131,.197,-.005,.021,.14,.034,steel,{finish:.36});
+      course('head',s*.152,.134,-.004,.052,.10,.079,black);
+      strap(s*.133,-s*.14,leather);
+    }
+    box('head',-.07,.068,.132,.13,.017,.018,black,{rz:.19});
+    box('torso',0,.186,-.202,.313,.32,.166,0x485845);
+    for(let j=0;j<4;j++) box('torso',-.05,.101+j*.038,-.292,.133,.012,.013,black);
+    box('torso',.093,.442,-.215,.015,.307,.015,steel,{rz:-.09});
+    box('torso',-.121,.071,.17,.095,.145,.055,black,dull);
+  } else if (role==='stoker') {
+    course('torso',0,.111,.024,.386*w,.319,.272,0x67503a);
+    box('torso',0,.317,.14,.247,.102,.045,leather);
+    box('pelvis',0,-.112,.133,.29,.247,.042,0x594436);
+    strap(-.138,-.24,0x8f7456); strap(.138,.24,0x8f7456);
+    for(const s of [-1,1]){
+      box('head',s*.070,.211,.104,.093,.063,.043,leather,{gear:1});
+      box('head',s*.070,.211,.129,.062,.041,.016,0x677e79,{gear:1,finish:.19});
+    }
+    course('head',0,.207,-.009,.275,.035,.239,0x4a3f35,{gear:1});
+    course('rightForearm',0,-.123,0,.157,.213,.16,leather);
+  } else if (role==='patient') {
+    box('torso',0,.148,.145,.274,.347,.019,light);
+    for(let j=-2;j<=2;j++) box('torso',j*.052,.14,.157,.009,.327,.008,cloth);
+    for(const s of [-1,1]) {
+      box('pelvis',s*.091,-.125,.108,.168,.22,.063,cloth,{rz:s*.07});
+      box('torso',s*.081,.19,-.151,.151,.274,.019,light,{rz:s*-.11});
+    }
+    for(const y of [.28,.135]) box('torso',.005,y,-.17,.098,.020,.012,0xc1bca0,{rz:.16});
+    course('leftForearm',0,-.218,0,.122,.042,.135,0xd1cbb2);
+    box('torso',-.079,.223,.165,.072,.042,.01,0xd0c8a8);
+  } else {
+    course('head',0,.249,-.015,.289,.073,.238,0x5b6670,{gear:1});
+    box('head',0,.22,.118,.239,.02,.114,shade,{gear:1,rx:.05});
+    strap(.103,.35,0x75644f);
+    box('torso',-.139,.177,.153,.124,.116,.026,shade);
+    box('torso',-.165,.249,.154,.013,.079,.013,buckle);
+    box('pelvis',.167,-.031,.053,.091,.145,.164,leather);
+    box('pelvis',.192,.025,.083,.026,.17,.036,steel,{rz:-.20});
+  }
+  if(role!=='patient') {
+    course('pelvis',0,.076,0,.387*w,.043,.265,leather);
+    box('pelvis',.006,.075,.144,.067,.043,.015,buckle,dull);
+  }
+  for(const s of [-1,1]) box('torso',s*.082,.314,.135,.089,.099,.023,shade,{rz:s*-.49});
+  for(let j=0;j<3;j++) box('torso',.011,.084+j*.074,.154,.015,.016,.011,buckle,dull);
+  if(m.type==='brute') {
+    course('torso',0,.164,.042,.46,.35,.286,0x4b5652);
+    for(const s of [-1,1]) {
+      box('torso',s*.11,.16,.20,.182,.27,.04,0x66726b,{rz:s*.09,gear:2,finish:.47});
+      course(s<0?'leftArm':'rightArm',0,-.042,0,.232,.16,.231,0x515e57);
+    }
+  }
+}
+
+function trauma(a) {
+  const {m,box,course,rand} = a, s=m.side, [skin,shadow,pale]=m.skin;
+  const exposed={gore:true,finish:.34}, rag={gore:true,finish:.65};
+  const has = name => m.injury===name || m.second===name;
+  const faceTrauma=has('splitBrow')||has('missingCheek')||has('tornJaw');
+  if(faceTrauma || m.rot>=2) {
+    m.scars.head=[s*.089,has('splitBrow')?.184:.078,.109,faceTrauma?.105:.077];
+    m.scars.jaw=[s*.056,-.014,.089,.092];
+  }
+  if(has('neckBite') || m.type==='crawler') m.scars.neck=[s*.039,.054,.058,.084];
+  if(has('openRibs') || m.type==='crawler') m.scars.torso=[s*.086,.184,.152,.175];
+  else if (faceTrauma || has('neckBite')) m.scars.torso=[s*.063,.326,.13,.126];
+  m.scars[s<0?'leftHand':'rightHand']=[.012,-.1,.041,.086];
+  if(has('bareShin')) m.scars[s<0?'leftShin':'rightShin']=[s*.017,-.12,.082,.118];
+  // Deep rot changes the face planes, the neckline and the hands even at a distance.
+  if(m.rot===1) {
+    course('neck',.014,.016,.008,.18,.106,.157,shadow);
+    for(const sign of [-1,1]) box('head',sign*.093,.067,.102,.071,.063,.047,pale,{rz:sign*.19});
+  } else if(m.rot>=2) {
+    for(let j=0;j<4;j++) {
+      const x=s*(.017+j*.026);
+      box('head',x,.212-j*.011,.092+j*.002,.039,.033,.018,j%2?shadow:pale,{rz:s*.2});
+      box('neck',s*(.016+j*.012),.048,.059,.009,.084,.012,j%2?pale:shadow,{rz:s*-.20});
+    }
+    if(m.rot===3) for(const side of ['left','right']) {
+      for(let j=0;j<3;j++) box(side+'Hand',(j-1)*.027,-.052,.045,.012,.079,.009,boneWhite,rag);
+      box('head',side==='left'?-.101:.101,.064,.123,.051,.041,.016,boneWhite,rag);
+    }
+  }
+  // Some scalps are bare, others retain wet wisps and an uneven hairline.
+  if(m.role==='patient' || m.role==='signalman' || m.type==='mutant') {
+    for(let j=0;j<9;j++) {
+      const a=j*.60+.46, x=.108*Math.cos(a), z=-.018+.094*Math.sin(a);
+      if(m.rot>=2 && j%3===0) continue;
+      box('head',x,.241+rand()*.014,z,.051,.031+rand()*.046,.049,
+        j%3===0?0x676452:0x4c4b40,{rz:(rand()-.5)*.26});
+    }
+  }
+  if(has('splitBrow') || has('missingCheek')) {
+    const cheek=has('missingCheek'), y=cheek?.073:.194;
+    box('head',s*.091,y,.128,.095,.083,.016,deep,{...exposed,rz:s*-.27});
+    for(let j=0;j<5;j++) box('head',s*(.052+j*.016),y+(j%2)*.011,.14,.012,.048+rand()*.026,.009,j%2?muscle:tendon,{...exposed,rz:s*.29});
+    box('head',s*.102,y+.033,.147,.061,.016,.011,boneWhite,{...rag,rz:s*-.24});
+  }
+  if(has('wrappedEye')) {
+    course('head',0,.147,-.008,.28,.042,.246,0x96917c);
+    for(let j=0;j<3;j++) box('head',s*.067,.142+j*.013,.147,.117,.018,.018,j===1?0xaaac96:0xc2bca4,{rz:s*.15});
+    m.eyes = m.eyes.filter(e=>Math.sign(e.x)!==s);
+  }
+  if(has('openRibs') || m.type==='crawler') {
+    box('torso',s*.078,.162,.179,.213,.242,.031,deep,{...exposed,rz:s*.09});
+    for(let j=0;j<4;j++){
+      box('torso',s*.095,.072+j*.05,.201,.149-j*.009,.017,.019,j%2?boneWhite:tendon,{...rag,rz:s*(.17+j*.017)});
+      box('torso',s*.177,.078+j*.048,.18,.046,.022,.044,m.uniform[1],{rz:-s*.44});
+    }
+  }
+  if(has('neckBite') || m.type==='crawler'){
+    for(let j=0;j<4;j++) box('neck',s*(.015+j*.016),.021-j*.014,.065,.022,.096-j*.013,.018,j%2?muscle:tendon,{...exposed,rz:s*-.17});
+  }
+  if(has('brokenWrist')){
+    const fore=s<0?'leftForearm':'rightForearm';
+    for(let j=0;j<3;j++) course(fore,0,-.148-j*.032,0,.141-j*.006,.026,.148-j*.005,j%2?0xa49e84:0xc1b99b);
+    box(fore,s*.052,-.17,.018,.026,.19,.034,leather,{rz:s*.13});
+  }
+  if(has('bareShin') && m.type!=='crawler'){
+    const shin=s<0?'leftShin':'rightShin';
+    box(shin,0,-.128,.084,.10,.21,.023,deep,exposed);
+    box(shin,s*.018,-.131,.105,.037,.171,.027,boneWhite,{...rag,rz:s*.084});
+  }
+  if(has('tornJaw')){
+    for(let j=0;j<3;j++) box('jaw',s*(.035+j*.021),-.064-j*.013,.093,.017,.083-j*.014,.022,j%2?muscle:tendon,{...exposed,rz:s*(.11+j*.10)});
+  }
+  // Ragged hems and dried tide marks follow the garment around both sides.
+  for(let j=0;j<3+m.rot;j++) {
+    const x=(rand()-.5)*.29, len=.045+rand()*.087;
+    box('torso',x,-.068-len/2,j%3===0?-.121:.139,.029+rand()*.044,len,.023,m.uniform[j%2],{rz:(rand()-.5)*.24});
+  }
+}
+
+function buildMutation({m,box,course,mass}) {
+  // The receiver coils fused into one shoulder and pulled the spine off-centre.
+  const wet={finish:.37}, exposed={gore:true,finish:.33};
+  m.scars.head=[.085,.105,.10,.13];m.scars.rightArm=[.038,-.06,.119,.155];
+  m.scars.rightForearm=[.017,-.11,.09,.18];m.scars.torso=[.138,.338,.147,.21];
+  mass('torso',.104,.277,-.012,.56,.284,.337,0x807760);
+  mass('torso',.19,.426,-.055,.37,.18,.324,0x978a72);
+  mass('rightArm',.034,-.035,-.006,.324,.241,.31,0x91765e);
+  for(let j=0;j<5;j++) {
+    const x=.035+j*.063, y=.442+Math.sin(j*.71)*.089;
+    box('torso',x,y,-.073,.059,.151+(j%2)*.048,.079,0xab9f85,{rz:-.18-j*.13});
+    box('torso',x-.01,y+.083,-.074,.032,.054,.041,0xd0bb94,{rz:-.24-j*.13});
+    box('torso',.08+j*.031,.239+j*.021,.172,.034,.129,.037,j%2?tendon:muscle,{...exposed,rz:-.44});
+  }
+  for(let j=0;j<4;j++) {
+    box('rightForearm',.016,-.077-j*.071,.088,.165-j*.012,.043,.048,j%2?0x58635d:0x98937b,{rz:-.18,finish:.5});
+    box('torso',-.078,.383+j*.029,.044,.116,.022,.091,steel,{...wet,rz:.18});
+  }
+  box('torso',.19,.332,.158,.208,.117,.05,0x6c7770,{gear:2,finish:.35,rz:-.31});
+  box('torso',.174,.362,.188,.155,.024,.016,buckle,{gear:2,finish:.37,rz:-.31});
+  mass('torso',.234,.408,-.094,.335,.216,.309,0x867763);
+  mass('torso',.257,.498,-.116,.241,.097,.227,0xb0a187);
+  for(const [x,y,z,size] of [[.27,.40,.077,.15],[.32,.332,.061,.12],[.179,.458,.05,.11],[.316,.456,-.07,.14]]) {
+    mass('torso',x,y,z,size,size*.92,size*.78,0x8c725e);
+    course('torso',x+.009,y+.017,z+size*.34,size*.55,size*.26,.023,0x774e46,{clean:0x716d54,finish:.45});
+  }
+  for(let j=0;j<5;j++){
+    box('rightArm',.011+(j-2)*.034,-.152,.123-Math.abs(j-2)*.012,.021,.203,.032,j%2?0xa76e57:0x643e3b,{rz:(j-2)*.16,clean:0x817a62,finish:.46});
+    box('rightForearm',.015+(j-2)*.029,-.298,.082,.017,.18-j*.012,.025,j%2?tendon:muscle,{rz:-.16+j*.045,clean:0x777966,finish:.36});
+  }
+  for(let j=0;j<3;j++) {
+    box('jaw',-.052+j*.041,-.092,.068,.025,.111-j*.013,.041,tendon,{gore:true,rz:-.11+j*.14});
+    box('head',-.095+j*.031,.03,.135,.026,.058-j*.012,.026,boneWhite,{rz:-.29+j*.09});
+  }
+  for(let j=0;j<5;j++) {
+    box('head',.083+j*.009,.104-j*.023,.112,.063,.041,.034,j%2?0x9a8977:0xb8a991,{rz:-.42});
+    box('torso',-.121,.126+j*.046,.149,.156-j*.01,.022,.026,boneWhite,{gore:true,rz:.19});
+  }
+  box('torso',-.033,.178,.177,.055,.435,.033,leather,{rz:-.54});
+  box('torso',-.041,.177,.201,.071,.047,.017,buckle,{rz:-.54,finish:.4});
+  course('leftForearm',0,-.144,0,.153,.091,.151,0x5c655e,{finish:.46});
+  for(let j=0;j<3;j++) course('rightHand',.031*j,-.101,.039,.071,.082,.067,j===1?tendon:0x938571);
+}
+
+function buildHound({m,joint,box,course,mass,eye}) {
+  const hide=[0x695d50,0x726858,0x574e4a,0x766a59][m.rot], dark=0x393532, ridge=0x9a8b73;
+  m.scars.torso=[m.side*.136,.048,.043,.16];m.scars.head=[m.side*.07,.019,.129,.097];
+  m.scars.jaw=[.012,-.003,.165,.11];
+  joint('pelvis',null,0,.515,-.225,'torso');
+  joint('torso','pelvis',0,.058,.34,'torso');
+  joint('neck','torso',0,.097,.232,'head');
+  joint('head','neck',0,.083,.149,'head');
+  joint('jaw','head',0,-.042,.041,'head');
+  joint('tail','pelvis',0,.042,-.16,'torso');
+  joint('tailTip','tail',0,-.104,-.234,'torso');
+  mass('pelvis',0,.018,-.011,.262,.215,.322,hide);
+  course('torso',0,-.013,-.098,.213,.181,.305,dark);
+  mass('torso',0,.037,.079,.37,.283,.354,hide);
+  course('torso',0,.139,.104,.241,.094,.309,ridge);
+  course('neck',0,.045,.061,.198,.186,.231,hide);
+  mass('head',0,.036,.029,.239,.153,.209,hide);
+  mass('head',0,-.004,.143,.163,.086,.169,ridge);
+  course('head',0,-.014,.227,.115,.054,.077,dark);
+  box('head',0,-.003,.264,.098,.041,.022,0x302e2c,{finish:.28});
+  course('jaw',0,-.033,.095,.132,.061,.211,0x635249);
+  box('jaw',0,-.001,.101,.099,.018,.168,0x834e50,{finish:.33,clean:dark});
+  for(const s of [-1,1]) {
+    const ear=s===m.side?.78:1;
+    box('head',s*.084,.108,-.029,.087,.085,.072,hide,{rz:-s*.33});
+    box('head',s*.104,.157,-.037,.06,.078*ear,.049,hide,{rz:-s*.38});
+    box('head',s*.123,.179+.029*ear,-.044,.032,.053*ear,.029,dark,{rz:-s*.43});
+    box('head',s*.091,.13,.008,.039,.068,.009,0x73564d,{rz:-s*.29});
+    box('head',s*.079,.056,.101,.061,.032,.035,black,{rz:-s*.14});
+    eye('head',s*.082,.058,.12,.033,.017,.017,0xff783e);
+    mass('head',s*.092,-.005,.054,.075,.093,.109,hide);
+    for(let j=0;j<3;j++) box('neck',s*(.096+j*.009),.074-j*.034,.032-j*.021,.041,.112,.067,j%2?dark:hide,{rz:s*(.35+j*.11),rx:-.21});
+    box('head',s*.071,-.057,.184,.027,.065,.032,boneWhite,{rz:s*.11,rx:.10});
+    box('head',s*.071,-.09,.18,.015,.025,.021,boneWhite,{rz:s*.16});
+    box('head',s*.085,.079,.088,.075,.019,.059,ridge,{rz:s*.15});
+    for(let j=0;j<4;j++) {
+      const z=.097+j*.040;
+      box('head',s*(.068-j*.004),-.052,z,.016,j===2?.064:.026,.019,boneWhite);
+      box('jaw',s*.052,-.001,z-.04,.014,.023,.016,boneWhite);
+    }
+    const side=s<0?'left':'right';
+    const arm=side+'Arm', fore=side+'Forearm', hand=side+'Hand', thigh=side+'Thigh', shin=side+'Shin', foot=side+'Foot';
+    joint(arm,'torso',s*.114,0,.092,arm); joint(fore,arm,0,-.277,-.042,arm); joint(hand,fore,0,-.237,.028,arm);
+    joint(thigh,'pelvis',s*.099,.003,-.022,side+'Leg'); joint(shin,thigh,0,-.215,.056,side+'Leg'); joint(foot,shin,0,-.242,-.051,side+'Leg');
+    course(arm,0,-.103,-.011,.119,.258,.139,hide);
+    box(arm,0,-.231,-.034,.079,.099,.084,dark,{rx:.13});
+    course(fore,0,-.108,.002,.069,.248,.084,ridge);
+    mass(thigh,0,-.095,.017,.153,.229,.163,hide);
+    box(shin,0,-.082,-.038,.080,.193,.091,ridge,{rx:.39});
+    box(shin,0,-.189,-.068,.06,.112,.067,dark,{rx:-.15});
+    for(const paw of [hand,foot]){
+      course(paw,0,-.012,.032,.101,.065,.152,dark);
+      for(let f=0;f<3;f++) box(paw,(f-1)*.029,-.036,.106,.018,.021,.035,boneWhite,{rx:.23});
+    }
+    for(let j=0;j<5;j++){
+      box('torso',s*(.14-.008*Math.abs(2-j)),.023,-.047+j*.052,.024,.122-j*.004,.032,j%2?ridge:0xb4a28a,{rx:.37});
+      box('torso',s*.153,-.003,-.025+j*.051,.012,.073,.021,muscle,{rx:.34,gore:true,finish:.35});
+    }
+  }
+  // A broken kennel restraint, sprung buckles and vertebral spurs distinguish it from a wolf.
+  course('neck',0,.032,.056,.236,.066,.201,0x49443a,{gear:1});
+  box('neck',0,-.005,.158,.079,.071,.021,buckle,{gear:1,finish:.33});
+  for(let j=0;j<3;j++) box('neck',-.027,-.035-j*.032,.139,.029,.037,.013,steel,{gear:1,rz:(j%2-.5)*.6,finish:.35});
+  for(let j=0;j<6;j++) {
+    const z=-.22+j*.072, y=.125+.039*Math.sin(j*.6);
+    box('torso',0,y,z,.073,.079,.08,ridge,{rx:-.18});
+    box('torso',0,y+.054,z-.023,.035,.084,.043,boneWhite,{rx:-.52});
+  }
+  box('tail',0,-.055,-.126,.067,.084,.278,hide,{rx:-.39});
+  box('tailTip',0,-.051,-.094,.043,.055,.222,ridge,{rx:-.45});
+  box('head',m.side*.092,.018,.097,.045,.061,.04,muscle,{gore:true,finish:.35});
+}

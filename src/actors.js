@@ -1,11 +1,10 @@
 import * as THREE from '../vendor/three.module.js';
+import { createInfectedActor, poseInfectedActor, finishInfectedPose, syncInfectedSurface, loadInfectedSurfaces } from './infected-mesh.js';
 import { getWeaponProfile, sampleReloadPose, sampleShotPose, ShotMotion } from './weapon-motion.js';
 
 // Original procedural voxel art and bounded effects; no model or texture downloads.
 const CUBE = new THREE.BoxGeometry(1, 1, 1);
 const TEMP = new THREE.Object3D();
-const MAT = new THREE.Matrix4();
-const HIDDEN_DETAIL = new THREE.Matrix4().makeScale(0, 0, 0);
 const FORWARD = new THREE.Vector3(0, 0, 1);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const damp = (a, b, s, dt) => THREE.MathUtils.lerp(a, b, 1 - Math.exp(-s * dt));
@@ -34,75 +33,6 @@ function voxels(cells, bone, center, size, step, palette, rand, options = {}) {
     if (options.color && (value >> 16) > 1.5 * ((value >> 8) & 255))
       voxel.clean = new THREE.Color(palette[(ix + iy + iz) % palette.length]).multiplyScalar(shade);
   }
-}
-function createZombie(id, type, materials) {
-  const rand = seeded(id), rig = new THREE.Group(), cells = [], bones = {};
-  function bone(name, parent, x, y, z) { const b = new THREE.Object3D(); b.position.set(x, y, z); parent.add(b); bones[name] = b; return b; }
-  const brute = type === 'brute';
-  const uniform = rand() > .48 ? [0x303e38, 0x3b453e, 0x454b42, 0x353a32] : [0x3c403b, 0x42443b, 0x3a3c35, 0x4b4b40];
-  const skin = [0x777e66, 0x737460, 0x888573, 0x626955, 0x8e8c76];
-  const flesh = [0x4b1313, 0x611b19, 0x7f3026, 0x38201b], boot = [0x191b18, 0x24241e, 0x2d2b24];
-  const torso = bone('torso', rig, 0, 1.15, 0), head = bone('head', torso, 0, .39, .015), pelvis = bone('pelvis', rig, 0, .90, 0);
-  voxels(cells, torso, [0, .10, 0], [.46, .52, .27], .087, uniform, rand, { color(x, y, z) {
-    if (z > .08 && x > -.09 && x < .18 && y > 0 && y < .25) return flesh[Math.floor(rand() * flesh.length)];
-    return y < -.09 && rand() > .83 ? 0x5c3930 : null;
-  }});
-  voxels(cells, pelvis, [0, -.015, 0], [.37, .23, .25], .09, uniform, rand);
-  cell(cells, torso, -.14, .15, .152, .06, .37, .035, 0x232b26, -.08);
-  cell(cells, torso, .19, .13, .147, .04, .39, .03, 0x222b25, .10);
-  cell(cells, torso, 0, -.14, .145, .45, .05, .032, 0x26241e);
-  cell(cells, torso, -.025, -.14, .17, .065, .045, .025, 0x7c7461);
-  for (let i = 0; i < 4; i++)
-    cell(cells, torso, .038, .04 + i * .053, .15, .19 - i * .014, .022, .026, i % 2 ? 0xa79b7b : 0xb0a388, -.12).wound = true;
-  // Give each contact a different injury silhouette at flashlight range.
-  const injured = type === 'runner' ? head : torso;
-  for (let i = 0; i < 4; i++) {
-    const x = type === 'runner' ? .09 - i * .021 : .10 - i * .034;
-    const y = type === 'runner' ? -.018 : -.064;
-    const length = .055 + rand() * (type === 'runner' ? .055 : .14);
-    cell(cells, injured, x, y - length / 2, brute ? .215 : .156, .022, length, .031,
-      i === 1 ? 0xa45b46 : 0x681e20, .15 - i * .09).wound = true;
-  }
-  cell(cells, torso, -.155, .23, .165, .07, .06, .023, 0x76765e);
-  cell(cells, torso, -.155, .235, .18, .045, .01, .005, 0xbdb89b);
-  voxels(cells, head, [0, .10, .015], [.295, .34, .265], .073, skin, rand, { color(x, y, z) {
-    if (z > .085 && y < .05 && Math.abs(x) < .11) return rand() > .65 ? 0x9d9275 : 0x33251d;
-    if (x > .08 && y < .16) return flesh[Math.floor(rand() * flesh.length)];
-    return y > .2 && rand() > .62 ? 0xa5a18b : null;
-  }});
-  cell(cells, head, .005, .105, .168, .047, .071, .05, 0x8b8a70);
-  cell(cells, head, 0, .005, .159, .13, .039, .03, 0x201a16);
-  for (let i = 0; i < 4; i++) cell(cells, head, -.052 + i * .035, .018, .18, .023, .025, .012, 0xb3a686);
-  for (const x of [-.074, .075]) cell(cells, head, x, .158, .158, .095, .045, .027, 0x282b20);
-  if (rand() > .28 || brute) {
-    voxels(cells, head, [0, .28, -.004], [.37, .18, .33], .075, [0x303930, 0x354034, 0x404636], rand, { trim(x, y, z) { return x*x/.04 + z*z/.0361 < (y > .32 ? .65 : 1.13); } });
-    cell(cells, head, 0, .205, .03, .385, .035, .36, 0x2c342b);
-    cell(cells, head, -.16, .05, .03, .018, .23, .04, 0x343225);
-  }
-  for (const side of [-1, 1]) {
-    const name = side < 0 ? 'left' : 'right';
-    const arm = bone(`${name}Arm`, torso, side * .295, .255, -.015), forearm = bone(`${name}Forearm`, arm, 0, -.33, 0), hand = bone(`${name}Hand`, forearm, 0, -.34, .012);
-    voxels(cells, arm, [0, -.155, 0], [.18, .33, .19], .085, uniform, rand);
-    voxels(cells, forearm, [0, -.165, 0], [.145, .33, .15], .077, side < 0 ? skin : uniform, rand, { color(x, y) { return y < -.22 && rand() > .6 ? 0x5a2a21 : null; } });
-    cell(cells, hand, 0, -.065, .005, .13, .14, .09, skin[1]);
-    for (let f = 0; f < 4; f++) cell(cells, hand, -.046 + f * .03, -.16 - rand() * .018, .03, .025, .105, .035, skin[f]);
-    cell(cells, hand, side * .075, -.04, .035, .036, .09, .035, 0x72735b, side * -.3);
-    const thigh = bone(`${name}Thigh`, rig, side * .115, .92, 0), shin = bone(`${name}Shin`, thigh, 0, -.41, 0);
-    voxels(cells, thigh, [0, -.205, 0], [.185, .41, .22], .087, uniform, rand);
-    voxels(cells, shin, [0, -.185, .003], [.158, .37, .18], .085, uniform, rand, { color(x, y, z) { return side > 0 && y < -.16 && z > .04 ? 0x4e2c24 : null; } });
-    voxels(cells, shin, [0, -.355, .048], [.20, .18, .32], .085, boot, rand);
-    cell(cells, shin, 0, -.448, .055, .205, .025, .33, 0x121612);
-  }
-  if (brute) {
-    cell(cells, torso, 0, .13, .18, .36, .40, .04, 0x39413b);
-    for (let i = -1; i < 2; i++) cell(cells, torso, i * .10, .13, .212, .075, .28, .028, 0x4b5349);
-    for (const s of [-1, 1]) cell(cells, bones[s < 0 ? 'leftArm' : 'rightArm'], 0, -.025, 0, .255, .17, .26, 0x424c40);
-  }
-  const group = new THREE.Group(), mesh = new THREE.InstancedMesh(CUBE, materials.body, cells.length), eyes = new THREE.InstancedMesh(CUBE, materials.eyes, 2);
-  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.castShadow = true; mesh.receiveShadow = true; mesh.frustumCulled = false; eyes.frustumCulled = false;
-  for (let i = 0; i < cells.length; i++) mesh.setColorAt(i, cells[i].color);
-  group.add(mesh, eyes); group.scale.setScalar(brute ? 1.22 : type === 'runner' ? .96 : .98 + rand() * .04);
-  return { id, type, group, mesh, eyes, cells, rig, bones, phase: rand() * 6.28, deathAge: -1, hitTime: 0, flashed: false, lastX: null, lastZ: null, gait: 0, fallSign: rand() < .5 ? -1 : 1 };
 }
 function pointFor(event, camera, y = 1.2) {
   const p = event.position || event.point || event.impact || event.enemy || event;
@@ -153,8 +83,9 @@ function makeSmoke(capacity) {
 export class ActorSystem {
   constructor(scene, { quality = 'high', gore = true, simulation = null } = {}) {
     this.simulation = simulation;
+    this.infectedSurfaces = loadInfectedSurfaces();
     this.scene = scene; this.gore = gore; this.quality = quality; this.reducedMotion = false; this.actors = new Map(); this.retired = new Set();
-    this.materials = { body: new THREE.MeshStandardMaterial({ roughness: .84, metalness: .08 }), eyes: new THREE.MeshBasicMaterial({ color: new THREE.Color(3.7, 1.04, .18), toneMapped: false }) };
+    this.materials = { eyes: new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }) };
     this.maxParticles = quality === 'low' ? 180 : 340; this.maxSparks = quality === 'low' ? 55 : 110; this.maxSmoke = quality === 'low' ? 24 : 60;
     this.particles = []; this.sparks = []; this.smoke = []; this.puddles = []; this.tracers = []; this.shockwaves = []; this.grenades = new Map(); this.pickups = new Map(); this.time = 0;
     this.debrisMaterial = new THREE.MeshStandardMaterial({ roughness: .54, metalness: .06 });
@@ -191,10 +122,14 @@ export class ActorSystem {
     }
   }
   setReducedMotion(value) { this.reducedMotion = !!value; if (value) this.explosionLight.intensity = 0; }
+  setInfrared(active) {
+    this.infrared = active;
+    for (const actor of this.actors.values()) actor.mesh.material.color.setScalar(active ? 2.2 : 1);
+  }
   setGore(value) {
     this.gore = !!value; this.puddleMesh.visible = this.gore;
     if (!this.gore) { this.particles = this.particles.filter(p => !p.blood); this.puddles.length = 0; }
-    for (const actor of this.actors.values()) actor.bones.head.scale.setScalar(this.gore && actor.headshot ? .48 : 1);
+    for (const actor of this.actors.values()) syncInfectedSurface(actor, null, this.gore);
   }
   _particle(pos, velocity, color, size, life, { spark = false, blood = false, gravity = 7, stretch = 1 } = {}) {
     const list = spark ? this.sparks : this.particles, capacity = spark ? this.maxSparks : this.maxParticles;
@@ -227,7 +162,17 @@ export class ActorSystem {
     if (event.type === 'hit' || event.type === 'kill') {
       const kill = event.type === 'kill', pos = pointFor(event, camera, event.headshot ? 1.65 : 1.2);
       this._blood(pos, kill ? event.headshot ? 38 : 26 : event.headshot ? 24 : 15, event.direction, kill);
-      if (actor) { actor.hitTime = .13; if (kill && actor.deathAge < 0) { actor.deathAge = 0; actor.headshot = !!event.headshot; actor.bones.head.scale.setScalar(actor.headshot && this.gore ? .48 : 1); } }
+      if (!kill && event.contact?.gear) {
+        for(let j=0;j<4;j++) this._particle(pos,{x:(Math.random()-.5)*2.5,y:1.3+Math.random(),z:(Math.random()-.5)*2.5},
+          j%2?0x525247:0x807861,.032+j*.008,.85,{gravity:9,stretch:1.8});
+      }
+      if (!kill && event.contact?.severed && this.gore) {
+        this._particle(pos,{x:(event.direction?.x||0)*1.6,y:.9,z:(event.direction?.z||0)*1.6},0x864b40,.076,2,{gravity:9,blood:true,stretch:1.7});
+      }
+      if (actor && kill && actor.deathAge < 0) {
+        actor.deathAge = 0; actor.headshot = !!event.headshot;
+        actor.bones.head.scale.setScalar(actor.headshot && this.gore ? .48 : 1);
+      }
     } else if (event.type === 'explosion') {
       const pos = pointFor(event, camera, .25); this._sparks(pos, 65, 11); this._smoke(pos, 16, 2.2);
       for (let i = 0; i < 30; i++) this._particle(pos, new THREE.Vector3((Math.random() - .5) * 10, 2 + Math.random() * 6, (Math.random() - .5) * 10), [0x6e6a57, 0x3d4138, 0x8c7b5a][i % 3], .03 + Math.random() * .08, 1.2 + Math.random(), { gravity: 11 });
@@ -263,81 +208,58 @@ export class ActorSystem {
     }
   }
   _animate(actor, enemy, dt, player, time) {
-    const { bones, group, mesh, rig, cells } = actor;
-    // A corpse can be reconstructed after a settings change or a kill before
-    // its first render. Always place it at the simulation's coordinates.
+    const { bones, group } = actor;
+    syncInfectedSurface(actor, enemy, this.gore);
     if (enemy) { group.position.x = enemy.x; group.position.z = enemy.z; }
-    if (actor.deathAge >= 0) {
+    if (actor.deathAge < 0 && enemy) {
+      group.position.y = enemy.y || 0;
+      if (Number.isFinite(enemy.yaw)) group.rotation.y = enemy.yaw;
+      poseInfectedActor(actor, enemy, time);
+      if (enemy.arrival > 0 && !actor.arriving) {
+        this._smoke(new THREE.Vector3(enemy.x,.2,enemy.z),5,.8);
+        actor.arriving = true;
+      }
+    } else {
+      const low = actor.type === 'k9' || actor.type === 'crawler';
       if (actor.fallLimit === undefined) {
         actor.fallLimit = 1;
         group.rotation.order = 'YXZ';
-        if (this.simulation) {
-          const yaw = group.rotation.y, length = actor.type === 'brute' ? 2.45 : 2.05;
-          const radius = actor.type === 'brute' ? .48 : .36;
+        // Freeze the actual hit pose, including a pouncing hound or raised mutant arm.
+        poseInfectedActor(actor, enemy || {}, time);
+        if (this.simulation && !low) {
+          const yaw = group.rotation.y, large = actor.type === 'brute' || actor.type === 'mutant';
+          const length = large ? 2.48 : 2.08, radius = large ? .48 : .36;
           actor.fallLimit = 0;
-          for (const offset of [0, .25, -.25, .5, -.5, .75, -.75, 1]) {
-            const angle = yaw + offset*Math.PI;
+          for (const offset of [0,.25,-.25,.5,-.5,.75,-.75,1]) {
+            const angle = yaw+offset*Math.PI;
             const end = { x:group.position.x-Math.sin(angle)*length, z:group.position.z-Math.cos(angle)*length };
-            const shoulder = { x:group.position.x - .55*Math.sin(angle), z:group.position.z - .55*Math.cos(angle) };
+            const shoulder = { x:group.position.x-.55*Math.sin(angle), z:group.position.z-.55*Math.cos(angle) };
             if (this.simulation._pathOpen(group.position,end,radius) &&
                 this.simulation._pathOpen(shoulder,end,radius+.16)) {
-              group.rotation.y = angle; actor.fallLimit = 1; break;
+              group.rotation.y=angle;actor.fallLimit=1;break;
             }
           }
         }
+        actor.deathPose = {hip:bones.pelvis.position.y, left:bones.leftArm.rotation.x, right:bones.rightArm.rotation.x};
       }
-      actor.deathAge += dt; const fall = Math.min(1, actor.deathAge / .62);
-      group.rotation.x = -actor.fallLimit * .5 * Math.PI * Math.sin(fall * Math.PI / 2); group.rotation.z = actor.fallSign * .035 * fall; group.position.y = .17 * fall;
-      actor.eyes.visible = false; bones.leftArm.rotation.x = -.25; bones.rightArm.rotation.x = -.35; bones.leftForearm.rotation.x = -.4; bones.rightForearm.rotation.x = -.5;
-      if (!actor.fallLimit) group.scale.multiplyScalar(Math.exp(-dt*4));
-      if (actor.deathAge > 7) group.scale.multiplyScalar(Math.max(0, 1 - dt * 1.6));
-    } else if (enemy) {
-      group.position.set(enemy.x, 0, enemy.z);
-      const dx = enemy.x - (actor.lastX ?? enemy.x), dz = enemy.z - (actor.lastZ ?? enemy.z), speed = Math.hypot(dx, dz) / Math.max(dt, .001);
-      actor.lastX = enemy.x; actor.lastZ = enemy.z;
-      const yaw = Number.isFinite(enemy.yaw) ? enemy.yaw : player ? Math.atan2(player.x - enemy.x, player.z - enemy.z) : Math.atan2(dx, dz);
-      group.rotation.y += Math.atan2(Math.sin(yaw - group.rotation.y), Math.cos(yaw - group.rotation.y)) * Math.min(1, dt * 7);
-      const running = actor.type === 'runner'; actor.gait += dt * (running ? 9 : 5.1) * Math.max(.22, Math.min(1.7, speed));
-      const gait = actor.gait + actor.phase, motion = Math.min(1, speed * 2), limp = Math.sin(gait), breathe = Math.sin(time * 2.2 + actor.phase);
-      // The simulation sets attackPose at damage time, not at wind-up.
-      // Start at full extension on impact and recover monotonically.
-      const recovery = clamp((enemy.attackPose || 0) / .38, 0, 1);
-      const swing = recovery * (2 - recovery);
-      const reach = (running ? -.62 : -.78) - .92 * swing;
-      bones.torso.rotation.set(.10 + breathe * .018 + (running ? .15 : 0), Math.sin(gait) * .045 * motion, Math.sin(gait * .5) * .035);
-      bones.head.rotation.set(-.07 + breathe * .018, Math.sin(time * .8 + actor.phase) * .12, actor.fallSign * .08);
-      bones.leftArm.rotation.set(reach + Math.sin(gait + .7) * .18 * motion, -.08, .13); bones.rightArm.rotation.set(reach - .13 - Math.sin(gait) * .17 * motion, .12, -.15);
-      bones.leftForearm.rotation.x = -.18 + Math.sin(gait) * .12; bones.rightForearm.rotation.x = -.35 - Math.sin(gait) * .09;
-      bones.leftHand.rotation.x = .12; bones.rightHand.rotation.x = .16;
-      bones.leftThigh.rotation.x = limp * (running ? .62 : .36) * motion; bones.rightThigh.rotation.x = -limp * (running ? .62 : .27) * motion;
-      bones.leftShin.rotation.x = Math.max(0, -limp) * .45 * motion; bones.rightShin.rotation.x = Math.max(0, limp) * .55 * motion;
-      group.position.y = Math.abs(Math.sin(gait)) * .026 * motion;
-      if (enemy.arrival > 0) {
-        if (!actor.arriving) {
-          this._smoke(new THREE.Vector3(enemy.x, .2, enemy.z), 5, .8);
-          actor.arriving = true;
-        }
-        group.position.y += enemy.y;
+      actor.deathAge += dt;
+      const fall = Math.sin(Math.min(1,actor.deathAge/(low ? .43 : .62))*Math.PI/2);
+      actor.eyes.visible = false;
+      if (low) {
+        group.rotation.z=actor.fallSign*fall*(actor.type==='k9'?1.36:.68);
+        bones.pelvis.position.y=actor.deathPose.hip*(1-.63*fall);
+        group.position.y=fall*(actor.type==='k9'?.14:.075);
+      } else {
+        group.rotation.x=-actor.fallLimit*.5*Math.PI*fall;group.rotation.z=actor.fallSign*.035*fall;
+        group.position.y=.17*fall;
+        bones.leftArm.rotation.x=THREE.MathUtils.lerp(actor.deathPose.left,-.25,fall);
+        bones.rightArm.rotation.x=THREE.MathUtils.lerp(actor.deathPose.right,-.35,fall);
+        bones.leftForearm.rotation.x=-.4;bones.rightForearm.rotation.x=-.5;
+        if(!actor.fallLimit) group.scale.multiplyScalar(Math.exp(-dt*4));
       }
+      if(actor.deathAge>7) group.scale.multiplyScalar(Math.max(0,1-dt*1.6));
     }
-    if (enemy?.hitFlash > 0 && actor.hitTime <= 0) actor.hitTime = .08;
-    actor.hitTime = Math.max(0, actor.hitTime - dt);
-    if ((actor.hitTime > 0) !== actor.flashed || actor.gore !== this.gore) {
-      actor.gore = this.gore;
-      actor.flashed = actor.hitTime > 0;
-      const flash = new THREE.Color(.7, .25, .12);
-      for (let i = 0; i < cells.length; i++) {
-        const color = (!this.gore && cells[i].clean) || cells[i].color;
-        mesh.setColorAt(i, actor.flashed ? color.clone().lerp(flash, .42) : color);
-      }
-      mesh.instanceColor.needsUpdate = true;
-    }
-    rig.updateMatrixWorld(true);
-    for (let i = 0; i < cells.length; i++)
-      mesh.setMatrixAt(i, !this.gore && cells[i].wound ? HIDDEN_DETAIL : MAT.multiplyMatrices(cells[i].bone.matrixWorld, cells[i].matrix));
-    mesh.instanceMatrix.needsUpdate = true;
-    for (let i = 0; i < 2; i++) { TEMP.position.set(i ? .073 : -.073, .151, .179); TEMP.rotation.set(0, 0, 0); TEMP.scale.set(.032, .025, .015); TEMP.updateMatrix(); actor.eyes.setMatrixAt(i, MAT.multiplyMatrices(bones.head.matrixWorld, TEMP.matrix)); }
-    actor.eyes.instanceMatrix.needsUpdate = true;
+    finishInfectedPose(actor);
   }
   _updateParticles(list, mesh, dt) {
     for (let i = list.length - 1; i >= 0; i--) {
@@ -408,7 +330,8 @@ export class ActorSystem {
       if (this.retired.has(enemy.id) && (enemy.dead || enemy.health <= 0)) continue;
       present.add(enemy.id); let actor = this.actors.get(enemy.id);
       if (!actor) {
-        actor = createZombie(enemy.id, enemy.type || 'shambler', this.materials);
+        actor = createInfectedActor(enemy, this.materials.eyes, this.infectedSurfaces);
+        actor.mesh.material.color.setScalar(this.infrared ? 2.2 : 1);
         actor.group.position.set(enemy.x, 0, enemy.z);
         if (Number.isFinite(enemy.yaw)) actor.group.rotation.y = enemy.yaw;
         this.actors.set(enemy.id, actor); this.scene.add(actor.group);
@@ -422,7 +345,7 @@ export class ActorSystem {
     const corpses = [];
     for (const [id, actor] of this.actors) { if (!present.has(id)) { if (actor.deathAge < 0) actor.deathAge = 0; this._animate(actor, null, dt, player, this.time); } if (actor.deathAge >= 0) corpses.push(actor); }
     corpses.sort((a, b) => b.deathAge - a.deathAge); const limit = this.quality === 'low' ? 5 : 12;
-    for (let i = 0; i < corpses.length; i++) { const actor = corpses[i]; if (actor.deathAge > 8.2 || corpses.length - i > limit) { this.scene.remove(actor.group); actor.mesh.dispose(); actor.eyes.dispose(); this.actors.delete(actor.id); if (simulationIds.has(actor.id)) this.retired.add(actor.id); } }
+    for (let i = 0; i < corpses.length; i++) { const actor = corpses[i]; if (actor.deathAge > 8.2 || corpses.length - i > limit) { this.scene.remove(actor.group); actor.dispose(); this.actors.delete(actor.id); if (simulationIds.has(actor.id)) this.retired.add(actor.id); } }
     this._updateParticles(this.particles, this.debrisMesh, dt); this._updateParticles(this.sparks, this.sparkMesh, dt);
     const geometry = this.smokeMesh.geometry;
     for (let i = this.smoke.length - 1; i >= 0; i--) { const p = this.smoke[i]; p.life -= dt; if (p.life <= 0) { this.smoke.splice(i, 1); continue; } p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.size += dt * .35; }
@@ -439,7 +362,7 @@ export class ActorSystem {
     this._objects(projectiles, pickups, dt, this.time);
   }
   reset() {
-    for (const a of this.actors.values()) { this.scene.remove(a.group); a.mesh.dispose(); a.eyes.dispose(); } this.actors.clear(); this.retired.clear();
+    for (const a of this.actors.values()) { this.scene.remove(a.group); a.dispose(); } this.actors.clear(); this.retired.clear();
     for (const m of this.grenades.values()) this.scene.remove(m); for (const m of this.pickups.values()) this.scene.remove(m); this.grenades.clear(); this.pickups.clear();
     for (const s of this.shockwaves) { this.scene.remove(s.mesh); s.mesh.material.dispose(); }
     for (const key of ['particles', 'sparks', 'smoke', 'puddles', 'tracers', 'shockwaves']) this[key].length = 0;
@@ -447,6 +370,7 @@ export class ActorSystem {
   }
   dispose() {
     this.reset();
+    this.infectedSurfaces?.dispose();
     for (const mesh of [this.debrisMesh, this.sparkMesh, this.smokeMesh, this.puddleMesh, this.tracerMesh, this.explosionLight]) this.scene.remove(mesh);
     for (const m of [...Object.values(this.materials), this.debrisMaterial, this.sparkMaterial, this.puddleMaterial, this.tracerMaterial, this.grenadeMaterial, ...Object.values(this.pickupMaterials), ...Object.values(this.pickupHaloMaterials), this.smokeMesh.material]) m.dispose();
     for (const g of [this.puddleGeometry, this.shockGeometry, this.grenadeGeometry, this.pickupGeometry, this.pickupCoinGeometry, this.smokeMesh.geometry]) g.dispose();
