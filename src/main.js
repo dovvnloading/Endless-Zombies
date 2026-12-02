@@ -232,8 +232,21 @@ function menuCamera(){
 function applySettings(recreateActors=false){
   document.body.classList.toggle('reduced-motion',!!settings.reducedMotion);
   engine?.setQuality(settings.quality);engine?.setBrightness(settings.brightness);engine?.setReducedMotion(settings.reducedMotion);
-  world?.setQuality(settings.quality);world?.setGore?.(settings.gore);audio?.setVolume(settings.volume);
-  if(actors&&recreateActors){const Type=actors.constructor;actors.dispose();actors=new Type(engine.scene,{quality:settings.quality,gore:settings.gore});}
+  world?.setQuality(settings.quality);world?.setGore?.(settings.gore);
+  if (world?.fireLight.shadow.needsUpdate) {
+    const camera = engine.camera, previousMask = camera.layers.mask;
+    const previousTarget = engine.renderer.getRenderTarget();
+    try {
+      camera.layers.set(2);
+      engine.renderer.setRenderTarget(engine.sceneTarget);
+      engine.renderer.render(engine.scene,camera);
+    } finally {
+      camera.layers.mask = previousMask;
+      engine.renderer.setRenderTarget(previousTarget);
+    }
+  }
+  audio?.setVolume(settings.volume);
+  if(actors&&recreateActors){const Type=actors.constructor;actors.dispose();actors=new Type(engine.scene,{quality:settings.quality,gore:settings.gore,simulation:sim});}
   actors?.setGore(settings.gore);actors?.setReducedMotion?.(settings.reducedMotion);weaponView?.setReducedMotion(settings.reducedMotion);
   if(settings.reducedMotion)shake=0;
   writeSaved('dead-signal-settings',settings);
@@ -413,8 +426,8 @@ async function boot(){
     await new Promise(resolve=>requestAnimationFrame(resolve));
     byId('load-status').textContent='Constructing Kaltvar research bunker…';
     world=new BunkerWorld(engine.scene,{quality:settings.quality});
-    actors=new ActorSystem(engine.scene,{quality:settings.quality,gore:settings.gore});weaponView=new WeaponView(engine.camera);weaponView.setVisible(false);
     audio=new AudioEngine();sim=new Simulation({onEvent:onGameEvent});sim.setWorld(world.collision);
+    actors=new ActorSystem(engine.scene,{quality:settings.quality,gore:settings.gore,simulation:sim});weaponView=new WeaponView(engine.camera);weaponView.setVisible(false);
     shotDirection=new THREE.Vector3();shotOrigin=new THREE.Vector3();
     flashlight=new THREE.SpotLight(0xdce8db,65,34,Math.PI/7,.6,1.7);flashlight.position.set(.09,-.06,.05);flashlight.castShadow=false;
     flashTarget=new THREE.Object3D();flashTarget.position.set(0,0,-25);engine.camera.add(flashlight,flashTarget);flashlight.target=flashTarget;flashlight.visible=false;

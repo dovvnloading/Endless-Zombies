@@ -93,16 +93,49 @@ function pointFor(event, camera, y = 1.2) {
   return camera ? camera.getWorldPosition(new THREE.Vector3()).addScaledVector(camera.getWorldDirection(new THREE.Vector3()), 3) : new THREE.Vector3(0, y, 0);
 }
 function makeSmoke(capacity) {
-  const geometry = new THREE.BufferGeometry();
-  for (const [name, size] of [['position', 3], ['aSize', 1], ['aAlpha', 1]]) geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(capacity * size), size).setUsage(THREE.DynamicDrawUsage));
-  const material = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uScale: { value: 700 } },
-    vertexShader: 'attribute float aSize;attribute float aAlpha;varying float vAlpha;uniform float uScale;void main(){vec4 mv=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*mv;gl_PointSize=clamp(aSize*uScale/max(.1,-mv.z),1.,240.);vAlpha=aAlpha;}',
-    fragmentShader: 'varying float vAlpha;void main(){vec2 p=gl_PointCoord*2.-1.;float r=dot(p,p);if(r>1.)discard;gl_FragColor=vec4(.22,.24,.22,pow(1.-r,2.)*vAlpha);}' });
-  const mesh = new THREE.Points(geometry, material); mesh.frustumCulled = false; geometry.setDrawRange(0, 0); return mesh;
+  // A camera-facing quad avoids GPU point-size limits at high DPR and during ADS.
+  const geometry = new THREE.InstancedBufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([
+    -.5,-.5,0, .5,-.5,0, .5,.5,0, -.5,.5,0,
+  ], 3));
+  geometry.setIndex([0,1,2, 0,2,3]);
+  for (const [name, size] of [['center',3], ['aSize',1], ['aAlpha',1]]) {
+    geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(capacity*size),size).setUsage(THREE.DynamicDrawUsage));
+  }
+  geometry.instanceCount = 0;
+  const material = new THREE.ShaderMaterial({
+    transparent:true, depthWrite:false,
+    vertexShader:`
+      attribute vec3 center;
+      attribute float aSize, aAlpha;
+      varying vec2 vCorner;
+      varying float vAlpha;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(center,1.);
+        // Limit the closest puffs to half the screen height on every preset.
+        float diameter = min(aSize,max(0.,-mv.z)/projectionMatrix[1][1]);
+        mv.xy += position.xy * diameter;
+        gl_Position = projectionMatrix * mv;
+        vCorner = position.xy * 2.;
+        vAlpha = aAlpha;
+      }`,
+    fragmentShader:`
+      varying vec2 vCorner;
+      varying float vAlpha;
+      void main() {
+        float r = dot(vCorner,vCorner);
+        if (r > 1.) discard;
+        gl_FragColor = vec4(.22,.24,.22,pow(1.-r,2.)*vAlpha);
+      }`,
+  });
+  const mesh = new THREE.Mesh(geometry,material);
+  mesh.frustumCulled = false;
+  return mesh;
 }
 
 export class ActorSystem {
-  constructor(scene, { quality = 'high', gore = true } = {}) {
+  constructor(scene, { quality = 'high', gore = true, simulation = null } = {}) {
+    this.simulation = simulation;
     this.scene = scene; this.gore = gore; this.quality = quality; this.reducedMotion = false; this.actors = new Map(); this.retired = new Set();
     this.materials = { body: new THREE.MeshStandardMaterial({ roughness: .84, metalness: .08 }), eyes: new THREE.MeshBasicMaterial({ color: new THREE.Color(3.7, 1.04, .18), toneMapped: false }) };
     this.maxParticles = quality === 'low' ? 180 : 340; this.maxSparks = quality === 'low' ? 55 : 110; this.maxSmoke = quality === 'low' ? 24 : 60;
@@ -203,9 +236,28 @@ export class ActorSystem {
     // its first render. Always place it at the simulation's coordinates.
     if (enemy) { group.position.x = enemy.x; group.position.z = enemy.z; }
     if (actor.deathAge >= 0) {
+      if (actor.fallLimit === undefined) {
+        actor.fallLimit = 1;
+        group.rotation.order = 'YXZ';
+        if (this.simulation) {
+          const yaw = group.rotation.y, length = actor.type === 'brute' ? 2.45 : 2.05;
+          const radius = actor.type === 'brute' ? .48 : .36;
+          actor.fallLimit = 0;
+          for (const offset of [0, .25, -.25, .5, -.5, .75, -.75, 1]) {
+            const angle = yaw + offset*Math.PI;
+            const end = { x:group.position.x-Math.sin(angle)*length, z:group.position.z-Math.cos(angle)*length };
+            const shoulder = { x:group.position.x - .55*Math.sin(angle), z:group.position.z - .55*Math.cos(angle) };
+            if (this.simulation._pathOpen(group.position,end,radius) &&
+                this.simulation._pathOpen(shoulder,end,radius+.16)) {
+              group.rotation.y = angle; actor.fallLimit = 1; break;
+            }
+          }
+        }
+      }
       actor.deathAge += dt; const fall = Math.min(1, actor.deathAge / .62);
-      group.rotation.x = -.5 * Math.PI * Math.sin(fall * Math.PI / 2); group.rotation.z = actor.fallSign * .17 * fall; group.position.y = .065 * fall;
+      group.rotation.x = -actor.fallLimit * .5 * Math.PI * Math.sin(fall * Math.PI / 2); group.rotation.z = actor.fallSign * .035 * fall; group.position.y = .17 * fall;
       actor.eyes.visible = false; bones.leftArm.rotation.x = -.25; bones.rightArm.rotation.x = -.35; bones.leftForearm.rotation.x = -.4; bones.rightForearm.rotation.x = -.5;
+      if (!actor.fallLimit) group.scale.multiplyScalar(Math.exp(-dt*4));
       if (actor.deathAge > 7) group.scale.multiplyScalar(Math.max(0, 1 - dt * 1.6));
     } else if (enemy) {
       group.position.set(enemy.x, 0, enemy.z);
@@ -228,6 +280,13 @@ export class ActorSystem {
       bones.leftThigh.rotation.x = limp * (running ? .62 : .36) * motion; bones.rightThigh.rotation.x = -limp * (running ? .62 : .27) * motion;
       bones.leftShin.rotation.x = Math.max(0, -limp) * .45 * motion; bones.rightShin.rotation.x = Math.max(0, limp) * .55 * motion;
       group.position.y = Math.abs(Math.sin(gait)) * .026 * motion;
+      if (enemy.arrival > 0) {
+        if (!actor.arriving) {
+          this._smoke(new THREE.Vector3(enemy.x, .2, enemy.z), 5, .8);
+          actor.arriving = true;
+        }
+        group.position.y += enemy.y;
+      }
     }
     if (enemy?.hitFlash > 0 && actor.hitTime <= 0) actor.hitTime = .08;
     actor.hitTime = Math.max(0, actor.hitTime - dt);
@@ -245,8 +304,23 @@ export class ActorSystem {
   _updateParticles(list, mesh, dt) {
     for (let i = list.length - 1; i >= 0; i--) {
       const p = list[i]; p.life -= dt; if (p.life <= 0) { list.splice(i, 1); continue; }
-      p.vy -= p.gravity * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.rx += p.spin * dt; p.ry += p.spin * .7 * dt;
-      if (p.y < .025) { p.y = .025; p.vy = Math.abs(p.vy) * .17; p.vx *= .72; p.vz *= .72; p.spin *= .75; }
+      p.vy -= p.gravity * dt;
+      const delta = { x:p.vx*dt, y:p.vy*dt, z:p.vz*dt };
+      const radius = p.size * .5 * Math.hypot(1,1,p.stretch);
+      const hit = this.simulation?.sweepEnvironment(p, delta, radius, true);
+      const t = hit?.t ?? 1;
+      p.x += delta.x*t; p.y += delta.y*t; p.z += delta.z*t;
+      p.rx += p.spin*dt; p.ry += p.spin*.7*dt;
+      if (hit) {
+        if (hit.overlapping || list === this.sparks) { list.splice(i,1); continue; }
+        const n = hit.normal || { x:0, y:0, z:0 };
+        if (hit.axis) n[hit.axis] = hit.sign;
+        const dot = p.vx*n.x + p.vy*n.y + p.vz*n.z;
+        p.vx = .72*(p.vx-1.2*dot*n.x); p.vy = .72*(p.vy-1.2*dot*n.y); p.vz = .72*(p.vz-1.2*dot*n.z);
+        p.x += n.x*.0001; p.y += n.y*.0001; p.z += n.z*.0001;
+        p.spin *= .75;
+      }
+      p.y = Math.max(.0395 + radius,p.y);
     }
     for (let i = 0; i < list.length; i++) { const p = list[i], size = p.size * Math.min(1, p.life / .18); TEMP.position.set(p.x, p.y, p.z); TEMP.rotation.set(p.rx, p.ry, 0); TEMP.scale.set(size, size, size * p.stretch); TEMP.updateMatrix(); mesh.setMatrixAt(i, TEMP.matrix); mesh.setColorAt(i, p.color); }
     mesh.count = list.length; if (list.length) { mesh.instanceMatrix.needsUpdate = true; mesh.instanceColor.needsUpdate = true; }
@@ -312,10 +386,11 @@ export class ActorSystem {
     corpses.sort((a, b) => b.deathAge - a.deathAge); const limit = this.quality === 'low' ? 5 : 12;
     for (let i = 0; i < corpses.length; i++) { const actor = corpses[i]; if (actor.deathAge > 8.2 || corpses.length - i > limit) { this.scene.remove(actor.group); actor.mesh.dispose(); actor.eyes.dispose(); this.actors.delete(actor.id); if (simulationIds.has(actor.id)) this.retired.add(actor.id); } }
     this._updateParticles(this.particles, this.debrisMesh, dt); this._updateParticles(this.sparks, this.sparkMesh, dt);
-    const geometry = this.smokeMesh.geometry; this.smokeMesh.material.uniforms.uScale.value = (typeof innerHeight === 'number' ? innerHeight : 720) * .8;
+    const geometry = this.smokeMesh.geometry;
     for (let i = this.smoke.length - 1; i >= 0; i--) { const p = this.smoke[i]; p.life -= dt; if (p.life <= 0) { this.smoke.splice(i, 1); continue; } p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.size += dt * .35; }
-    for (let i = 0; i < this.smoke.length; i++) { const p = this.smoke[i]; geometry.attributes.position.setXYZ(i, p.x, p.y, p.z); geometry.attributes.aSize.setX(i, p.size); geometry.attributes.aAlpha.setX(i, Math.sin(Math.PI * p.life / p.maxLife) * .25); }
-    geometry.setDrawRange(0, this.smoke.length); for (const a of Object.values(geometry.attributes)) a.needsUpdate = true;
+    for (let i = 0; i < this.smoke.length; i++) { const p = this.smoke[i]; geometry.attributes.center.setXYZ(i, p.x, p.y, p.z); geometry.attributes.aSize.setX(i, p.size); geometry.attributes.aAlpha.setX(i, Math.sin(Math.PI * p.life / p.maxLife) * .25); }
+    geometry.instanceCount = this.smoke.length;
+    for (const name of ['center','aSize','aAlpha']) geometry.attributes[name].needsUpdate = true;
     for (let i = 0; i < this.puddles.length; i++) { const p = this.puddles[i]; p.age += dt; const scale = p.size * Math.min(1, .25 + p.age * .4); TEMP.position.set(p.x, .056 + i * .00015, p.z); TEMP.rotation.set(-Math.PI / 2, 0, p.angle); TEMP.scale.set(scale * 1.5, scale, 1); TEMP.updateMatrix(); this.puddleMesh.setMatrixAt(i, TEMP.matrix); }
     this.puddleMesh.count = this.puddles.length; this.puddleMesh.instanceMatrix.needsUpdate = true;
     for (let i = this.tracers.length - 1; i >= 0; i--) { this.tracers[i].life -= dt; if (this.tracers[i].life <= 0) this.tracers.splice(i, 1); }
@@ -330,7 +405,7 @@ export class ActorSystem {
     for (const m of this.grenades.values()) this.scene.remove(m); for (const m of this.pickups.values()) this.scene.remove(m); this.grenades.clear(); this.pickups.clear();
     for (const s of this.shockwaves) { this.scene.remove(s.mesh); s.mesh.material.dispose(); }
     for (const key of ['particles', 'sparks', 'smoke', 'puddles', 'tracers', 'shockwaves']) this[key].length = 0;
-    for (const mesh of [this.debrisMesh, this.sparkMesh, this.puddleMesh, this.tracerMesh]) mesh.count = 0; this.smokeMesh.geometry.setDrawRange(0, 0); this.flashLife = 0; this.explosionLight.intensity = 0;
+    for (const mesh of [this.debrisMesh, this.sparkMesh, this.puddleMesh, this.tracerMesh]) mesh.count = 0; this.smokeMesh.geometry.instanceCount = 0; this.flashLife = 0; this.explosionLight.intensity = 0;
   }
   dispose() {
     this.reset();

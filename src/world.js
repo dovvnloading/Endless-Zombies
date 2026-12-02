@@ -127,6 +127,8 @@ export class BunkerWorld {
     this._lighting();
     this._atmosphere();
     this._mergeStaticMeshes();
+    // Layer 2 contains the stationary geometry used to bake local-light shadows.
+    this.root.traverse(object => { if (!object.userData.dynamic && !object.userData.dynamicShadow) object.layers.enable(2); });
     this.setQuality(quality);
   }
 
@@ -228,8 +230,23 @@ export class BunkerWorld {
     this.batches.get(material).push({ x, y, z, sx, sy, sz, tint, rotation });
   }
 
-  _solid(x, z, sx, sz, height = 2, baseY = 0) {
-    this.collision.obstacles.push({ minX: x - sx / 2, maxX: x + sx / 2, minZ: z - sz / 2, maxZ: z + sz / 2, minY: baseY, maxY: baseY + height });
+  _coverBox(x, y, z, sx, sy, sz, material, tint = 1, rotation = 0) {
+    this._box(x, y, z, sx, sy, sz, material, tint, rotation);
+    this._boxSurface(x, y, z, sx, sy, sz, rotation);
+  }
+
+  _boxSurface(x, y, z, sx, sy, sz, rotation = 0) {
+    (this.collision.shotObstacles ||= []).push({ minX: x - sx / 2, maxX: x + sx / 2,
+      minY: y - sy / 2, maxY: y + sy / 2, minZ: z - sz / 2, maxZ: z + sz / 2, rotation });
+  }
+
+  _cylinderSurface(x, z, radius, bottom, top) {
+    (this.collision.shotObstacles ||= []).push({ minX: x - radius, maxX: x + radius,
+      minZ: z - radius, maxZ: z + radius, minY: bottom, maxY: top, radius });
+  }
+
+  _solid(x, z, sx, sz, height = 2, baseY = 0, movementOnly = false) {
+    this.collision.obstacles.push({ movementOnly, minX: x - sx / 2, maxX: x + sx / 2, minZ: z - sz / 2, maxZ: z + sz / 2, minY: baseY, maxY: baseY + height });
   }
 
   _mesh(geometry, material, x, y, z) {
@@ -292,16 +309,16 @@ export class BunkerWorld {
         }
       }
       for (const z of [-8.25, 7.0]) {
-        this._box(side * 17.96, 2.55, z, 0.12, 2.4, 3.6, m.grime);
-        this._box(side * 17.62, 1.38, z, 0.8, 0.23, 3.9, m.concrete);
-        this._box(side * 17.62, 3.79, z, 0.8, 0.25, 3.9, m.concrete);
-        for (let j = -1; j <= 1; j++) this._box(side * 17.5, 2.6, z + j * 0.9, 0.17, 2.45, 0.10, m.steel);
+        this._coverBox(side * 17.96, 2.55, z, 0.12, 2.4, 3.6, m.grime);
+        this._coverBox(side * 17.62, 1.38, z, 0.8, 0.23, 3.9, m.concrete);
+        this._coverBox(side * 17.62, 3.79, z, 0.8, 0.25, 3.9, m.concrete);
+        for (let j = -1; j <= 1; j++) this._coverBox(side * 17.5, 2.6, z + j * 0.9, 0.17, 2.45, 0.10, m.steel);
         for (let j = 0; j < 4; j++) {
           // Keep the original seeded random sequence for the rest of the map,
           // even though the west repair window now has its own plank meshes.
           const tint = 0.6 + r() * 0.6, tilt = (r() - 0.5) * 0.05;
           if (side !== -1 || z !== REPAIR_WINDOW.z)
-            this._box(side * 17.35, 1.85 + j * 0.42, z, 0.16, 0.21, 3.65, m.wood, tint, tilt);
+            this._coverBox(side * 17.35, 1.85 + j * 0.42, z, 0.16, 0.21, 3.65, m.wood, tint, tilt);
         }
         if (side === -1 && z === REPAIR_WINDOW.z) this._buildBarricadePlanks();
       }
@@ -318,31 +335,33 @@ export class BunkerWorld {
     }
     // Massive load-bearing columns, with flanges and narrow broken voxel edges.
     for (const x of [-10.5, 10.5]) for (const z of [-12, 7]) {
-      this._box(x, 4.25, z, 1.05, 8.5, 1.05, m.concrete, 0.92);
-      this._box(x, 0.25, z, 1.65, 0.5, 1.65, m.concrete, 0.7);
-      this._box(x, 8.45, z, 1.7, 0.45, 1.7, m.concrete, 0.8);
-      this._solid(x, z, 1.65, 1.65, 9);
+      this._coverBox(x, 4.25, z, 1.05, 8.5, 1.05, m.concrete, 0.92);
+      this._coverBox(x, 0.25, z, 1.65, 0.5, 1.65, m.concrete, 0.7);
+      this._coverBox(x, 8.45, z, 1.7, 0.45, 1.7, m.concrete, 0.8);
+      this._solid(x, z, 1.65, 1.65, 9, 0, true);
       for (let j = 0; j < 24; j++) {
         this._box(x + (r() - 0.5) * 1.05, r() * 8.2, z - 0.56, 0.07 + r() * 0.17, 0.08 + r() * 0.2, 0.07, m.masonry, 0.55 + r() * 0.65);
       }
     }
     for (const z of [-18, -4, 10, 20]) {
-      this._box(0, 8.4, z, 36, 0.65, 0.55, m.steel, 0.6);
-      this._box(0, 8.0, z, 36, 0.10, 0.95, m.rust, 0.75);
+      this._coverBox(0, 8.4, z, 36, 0.65, 0.55, m.steel, 0.6);
+      this._coverBox(0, 8.0, z, 36, 0.10, 0.95, m.rust, 0.75);
     }
     // Irregular, stepped roof fracture; a real opening exposes the night sky.
     for (let x = -17; x <= 17; x += 2) for (let z = -21; z <= 21; z += 2) {
       if (x > -8 && x < 8 && z > -12 && z < 8 && (Math.abs(x) < 6 || r() < 0.72)) continue;
-      this._box(x, 9.0 + r() * 0.12, z, 1.98, 0.5 + r() * 0.25, 1.98, m.concrete, 0.55 + r() * 0.4);
+      this._coverBox(x, 9.0 + r() * 0.12, z, 1.98, 0.5 + r() * 0.25, 1.98, m.concrete, 0.55 + r() * 0.4);
       if (Math.abs(x) < 10 && z > -14 && z < 10) {
-        for (let i = 0; i < 4; i++) this._box(x + (r() - 0.5) * 1.8, 8.65 - r() * 0.3, z + (r() - 0.5) * 1.8, 0.15 + r() * 0.3, 0.2 + r() * 0.45, 0.2 + r() * 0.3, m.concrete, 0.65);
+        for (let i = 0; i < 4; i++) this._coverBox(x + (r() - 0.5) * 1.8, 8.65 - r() * 0.3, z + (r() - 0.5) * 1.8, 0.15 + r() * 0.3, 0.2 + r() * 0.45, 0.2 + r() * 0.3, m.concrete, 0.65);
       }
     }
     // Sealed north blast door.
-    this._box(0, 2.85, -21.68, 6.8, 5.7, 0.4, m.darkSteel, 0.9);
-    for (let x = -3.1; x <= 3.2; x += 0.44) this._box(x, 2.8, -21.39, 0.09, 5.2, 0.12, m.steel, 0.8);
-    for (const y of [0.4, 1.8, 4.1, 5.3]) this._box(0, y, -21.25, 6.4, 0.12, 0.14, m.rust);
-    this._box(0, 2.7, -21.07, 0.13, 5.2, 0.2, m.rust);
+    this._coverBox(0, 2.85, -21.68, 6.8, 5.7, 0.4, m.darkSteel, 0.9);
+    for (let x = -3.1; x <= 3.2; x += 0.44) this._coverBox(x, 2.8, -21.39, 0.09, 5.2, 0.12, m.steel, 0.8);
+    for (const y of [0.4, 1.8, 4.1, 5.3]) this._coverBox(0, y, -21.25, 6.4, 0.12, 0.14, m.rust);
+    this._coverBox(0, 2.7, -21.07, 0.13, 5.2, 0.2, m.rust);
+    this._solid(0, -21.5, 6.4, 0.64, 5.7, 0, true);
+    this._solid(0, -21.07, 0.13, 0.2, 5.2, 0.1, true);
     this._sign('SEKTOR 04', 'QUARANTÄNE  ·  ZUTRITT VERBOTEN', 0, 6.55, -21.4, 5.8, 1.1, 0);
   }
 
@@ -352,6 +371,7 @@ export class BunkerWorld {
     if (!station) return;
     this.barricadePlanks ||= new Map();
     const mesh = new THREE.InstancedMesh(BOX, this.mat.wood, station.maxIntegrity);
+    mesh.userData.dynamicShadow = true;
     mesh.name = 'Repairable west window planks'; mesh.castShadow = true; mesh.receiveShadow = true;
     mesh.frustumCulled = false;
     for (let j = 0; j < station.maxIntegrity; j++) {
@@ -413,15 +433,17 @@ export class BunkerWorld {
       }
     }
     this._pipe([-16.1, 6.8, -19], [-16.1, 0.6, -19], 0.22, m.rust);
+    this._solid(-16.1, -19, 0.44, 0.44, 6.2, 0.6, true);
+    this._cylinderSurface(-16.1, -19, 0.22, 0.6, 6.8);
     this._pipe([16.9, 6.8, -19.6], [8, 6.8, -19.6], 0.16, m.rust);
     // Service rails disappear into the sealed loading gate.
     for (const x of [-2.4, 2.4]) {
-      this._box(x, 0.09, -2, 0.13, 0.15, 39, m.steel, 1.15);
-      this._box(x, 0.055, -2, 0.29, 0.05, 39, m.darkSteel);
+      this._coverBox(x, 0.09, -2, 0.13, 0.15, 39, m.steel, 1.15);
+      this._coverBox(x, 0.055, -2, 0.29, 0.05, 39, m.darkSteel);
     }
     for (let z = -21; z < 18; z += 1.25) {
-      this._box(0, 0.02, z, 5.8, 0.085, 0.22, m.wood, 0.53);
-      for (const x of [-2.4, 2.4]) this._box(x + 0.21, 0.08, z, 0.1, 0.05, 0.13, m.rust);
+      this._coverBox(0, 0.02, z, 5.8, 0.085, 0.22, m.wood, 0.53);
+      for (const x of [-2.4, 2.4]) this._coverBox(x + 0.21, 0.08, z, 0.1, 0.05, 0.13, m.rust);
     }
     // Cable looms sag from the broken roof, with small block-shaped insulators.
     for (const x of [-7.3, 6.6]) {
@@ -458,7 +480,11 @@ export class BunkerWorld {
     this._mesh(new THREE.CylinderGeometry(0.38, 0.4, 1.22, 12), red ? m.red : m.darkSteel, x, 0.61, z);
     for (const y of [0.08, 0.35, 0.92, 1.17]) this._mesh(new THREE.CylinderGeometry(0.41, 0.41, 0.05, 12), m.rust, x, y, z);
     this._mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.04, 8), m.steel, x + 0.2, 1.25, z);
-    this._solid(x, z, 0.81, 0.81, 1.3);
+    this._solid(x, z, 0.82, 0.82, 1.22, 0, true);
+    // The tapered twelve-sided drum varies by 2 cm. Keep its rim and cap heights distinct.
+    this._cylinderSurface(x, z, 0.39, 0, 1.22);
+    for (const y of [0.08, 0.35, 0.92, 1.17]) this._cylinderSurface(x, z, 0.41, y-0.025, y+0.025);
+    this._cylinderSurface(x + 0.2, z, 0.06, 1.23, 1.27);
   }
 
   _props() {
@@ -466,7 +492,7 @@ export class BunkerWorld {
     for (const [x, z] of [[-13.6, 11], [-13.5, 12.7], [13.5, 11.5], [14.4, -10], [-12.7, -3.9], [11.9, 19]]) this._crate(x, z);
     this._crate(-13.6, 11, 1.25, 0.95, 1.2, 1.35);
     this._crate(13.5, 11.5, 1.15, 0.8, 1.0, 1.35);
-    for (const [x, z, red] of [[15, -10.1, true], [16.1, -10.6, true], [15.8, 12.3, false], [-16, -12.7, false], [-15.1, -12.7, true], [15.7, 19.7, true]]) this._barrel(x, z, red);
+    for (const [x, z, red] of [[15.8, -9.45, true], [16.1, -10.6, true], [15.8, 12.3, false], [-16, -12.7, false], [-15.1, -12.7, true], [15.7, 19.7, true]]) this._barrel(x, z, red);
     for (const side of [-1, 1]) {
       for (let row = 0; row < 3; row++) for (let i = 0; i < 5 - row % 2; i++) {
         this._box(side * (11.9 + i * 0.78 + row % 2 * 0.36), 0.17 + row * 0.31, 2.0 + (r() - 0.5) * 0.08, 0.76, 0.28, 0.61, m.sandbag, 0.8 + r() * 0.3, (r() - 0.5) * 0.08);
@@ -475,13 +501,14 @@ export class BunkerWorld {
       this._solid(side * 13.45, 2.0, 3.9, 0.7, 1);
     }
     // Rusted gurney beside the medic station.
-    this._box(3.3, 0.85, 19.5, 0.85, 0.15, 2.3, m.sandbag, 0.6);
+    this._coverBox(3.3, 0.85, 19.5, 0.85, 0.15, 2.3, m.sandbag, 0.6);
     for (const x of [2.9, 3.7]) for (const z of [18.65, 20.35]) {
-      this._box(x, 0.43, z, 0.065, 0.75, 0.065, m.steel);
+      this._coverBox(x, 0.43, z, 0.065, 0.75, 0.065, m.steel);
+      this._boxSurface(x, 0.1, z, 0.055, 0.22, 0.22);
       this._mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.055, 8), m.grime, x, 0.1, z).rotation.z = Math.PI / 2;
     }
-    this._solid(3.3, 19.5, 1, 2.4, 1.1);
-    this._box(3.3, 0.95, 19.3, 0.54, 0.04, 1.3, m.blood);
+    this._solid(3.3, 19.5, 1, 2.4, 1.1, 0, true);
+    this._coverBox(3.3, 0.95, 19.3, 0.54, 0.04, 1.3, m.blood);
     // A broken signal cabinet with physically modelled buttons and meters.
     this._box(-16.4, 1.4, -1.6, 0.8, 2.8, 1.7, m.darkSteel);
     this._solid(-16.4, -1.6, 0.8, 1.7, 2.8);
@@ -585,17 +612,21 @@ export class BunkerWorld {
     this._stationIndicator(stations[0].id ?? 'power', -14, 1.83, -16.46, 0.32, 0.2, 0.04);
     this._box(-14, 1.44, -16.35, 0.10, 0.30, 0.10, m.red);
     this._stationMarker(stations[0], -14, 3.0, -17.1);
-    this._box(-17.35, 1.6, 15, 0.18, 1.5, 2.1, m.darkSteel);
-    this._box(-17.20, 1.7, 15, 0.13, 0.18, 1.3, m.steel);
-    this._box(-17.18, 1.74, 14.05, 0.09, 0.1, 0.65, m.steel);
-    this._box(-17.17, 1.39, 15.1, 0.12, 0.5, 0.16, m.darkSteel);
-    this._box(-17.16, 1.48, 15.49, 0.1, 0.34, 0.14, m.wood);
-    this._box(-17.18, 1.63, 15.77, 0.11, 0.24, 0.35, m.wood);
+    this._solid(-17.57, 15, 0.62, 2.1, 1.5, 0.85, true);
+    this._coverBox(-17.57, 1.6, 15, 0.38, 1.3, 1.95, m.darkSteel);
+    this._coverBox(-17.35, 1.6, 15, 0.18, 1.5, 2.1, m.darkSteel);
+    this._coverBox(-17.20, 1.7, 15, 0.13, 0.18, 1.3, m.steel);
+    this._coverBox(-17.18, 1.74, 14.05, 0.09, 0.1, 0.65, m.steel);
+    this._coverBox(-17.17, 1.39, 15.1, 0.12, 0.5, 0.16, m.darkSteel);
+    this._coverBox(-17.16, 1.48, 15.49, 0.1, 0.34, 0.14, m.wood);
+    this._coverBox(-17.18, 1.63, 15.77, 0.11, 0.24, 0.35, m.wood);
     this._stationMarker(stations[1], -17.18, 2.8, 15, Math.PI / 2);
-    this._box(16.7, 1.7, -5, 0.18, 1.7, 2.7, m.darkSteel);
-    this._box(16.55, 1.8, -5.25, 0.11, 0.13, 1.9, m.steel);
-    this._box(16.53, 1.68, -5.75, 0.14, 0.12, 0.8, m.wood);
-    this._box(16.53, 1.62, -4.1, 0.17, 0.31, 0.54, m.wood);
+    this._coverBox(17.23, 1.7, -5, 1, 1.6, 2.6, m.darkSteel);
+    this._solid(17.16, -5, 1.25, 2.7, 1.7, 0.85, true);
+    this._coverBox(16.7, 1.7, -5, 0.18, 1.7, 2.7, m.darkSteel);
+    this._coverBox(16.55, 1.8, -5.25, 0.11, 0.13, 1.9, m.steel);
+    this._coverBox(16.53, 1.68, -5.75, 0.14, 0.12, 0.8, m.wood);
+    this._coverBox(16.53, 1.62, -4.1, 0.17, 0.31, 0.54, m.wood);
     this._stationMarker(stations[2], 16.5, 3.0, -5, -Math.PI / 2);
     this._crate(14.3, 18.35, 2.3, 0.65, 1.15);
     for (const x of [13.6, 14.3, 15]) {
@@ -610,8 +641,12 @@ export class BunkerWorld {
     this._solid(-16.1, 2.8, 1.7, 2, 2.6);
     this._stationIndicator(stations[4].id ?? 'upgrade', -15.43, 1.5, 2.8, 0.08, 0.85, 0.85);
     for (const z of [2.24, 3.36]) {
+      this._cylinderSurface(-16.1, z, 0.12, 2, 3.5);
       this._pipe([-16.1, 2.0, z], [-16.1, 3.5, z], 0.12, m.steel);
-      for (let y = 2.2; y < 3.6; y += 0.23) this._mesh(new THREE.TorusGeometry(0.25, 0.045, 4, 12), m.rust, -16.1, y, z).rotation.x = Math.PI / 2;
+      for (let y = 2.2; y < 3.6; y += 0.23) {
+        this._cylinderSurface(-16.1, z, 0.295, y - 0.045, y + 0.045);
+        this._mesh(new THREE.TorusGeometry(0.25, 0.045, 4, 12), m.rust, -16.1, y, z).rotation.x = Math.PI / 2;
+      }
     }
     this._stationMarker(stations[4], -15.14, 3.2, 2.8, Math.PI / 2);
     this._box(0, 1.2, 20.64, 1.5, 2.0, 0.5, m.bone, 0.77);
@@ -637,16 +672,28 @@ export class BunkerWorld {
 
   _debris() {
     const r = this.random, m = this.mat;
+    const tracks = this.collision.shotObstacles.filter(o => o.minY < .17 && o.maxY <= .17);
+    const groundFragment = (x, z, sx, sy, sz, material, tint, rotation) => {
+      const reach = Math.hypot(sx, sz) / 2;
+      if (this.collision.obstacles.some(o => o.minY < .3 && x+reach > o.minX && x-reach < o.maxX &&
+          z+reach > o.minZ && z-reach < o.maxZ)) return;
+      // Bare tile tops vary from .035 to .044. Use their midpoint unless a track supports the fragment.
+      let support = .0395;
+      for (const o of tracks) {
+        if (x >= o.minX && x <= o.maxX && z >= o.minZ && z <= o.maxZ) support = Math.max(support,o.maxY);
+      }
+      this._box(x, support+sy/2, z, sx, sy, sz, material, tint, rotation);
+    };
     for (let i = 0; i < 1750; i++) {
       let x = (r() - 0.5) * 34, z = (r() - 0.5) * 42;
       if (i % 3 === 0) x = (r() > 0.5 ? 1 : -1) * (15.9 + r() * 1.4);
       else if (i % 4 === 0) x = (r() > 0.5 ? 1 : -1) * (6.7 + r() * 1.5);
       const size = 0.04 + r() * (i % 5 === 0 ? 0.28 : 0.12);
-      this._box(x, 0.06 + size * 0.35, z, size * (0.7 + r()), size * 0.6, size * (0.7 + r()), i % 5 === 0 ? m.rust : m.concrete, 0.4 + r() * 0.8, r() * Math.PI);
+      groundFragment(x, z, size * (0.7 + r()), size * 0.6, size * (0.7 + r()), i % 5 === 0 ? m.rust : m.concrete, 0.4 + r() * 0.8, r() * Math.PI);
     }
     for (let i = 0; i < 34; i++) {
       const x = (r() - 0.5) * 31, z = (r() - 0.5) * 39;
-      this._box(x, 0.07, z, 0.07, 0.08, 0.6 + r() * 1.5, m.wood, 0.5 + r() * 0.5, r() * Math.PI);
+      groundFragment(x, z, 0.07, 0.08, 0.6 + r() * 1.5, m.wood, 0.5 + r() * 0.5, r() * Math.PI);
     }
     const water = new THREE.MeshPhysicalMaterial({ color: 0x213a3a, roughness: 0.14, metalness: 0.42, transparent: true, opacity: 0.71, clearcoat: 1, clearcoatRoughness: 0.08, depthWrite: false });
     for (let i = 0; i < 32; i++) this._decal((r() - 0.5) * 31, (r() - 0.5) * 39, 0.45 + r() * 2, water, 0.35 + r() * 0.6);
@@ -654,7 +701,7 @@ export class BunkerWorld {
       this._decal(x, z, rad, m.blood, 0.6);
       for (let j = 0; j < 12; j++) this._decal(x + (r() - 0.5) * 2.7, z + (r() - 0.5) * 2.7, 0.025 + r() * 0.12, m.blood);
     }
-    for (let i = 0; i < 12; i++) this._box(3.5 + (r() - 0.5), 0.13, 17.6 + (r() - 0.5) * 1.2, 0.06 + r() * 0.15, 0.08, 0.05 + r() * 0.18, i % 3 ? m.blood : m.goreBone, 0.7, r() * Math.PI);
+    for (let i = 0; i < 12; i++) groundFragment(3.5 + (r() - 0.5), 17.6 + (r() - 0.5) * 1.2, 0.06 + r() * 0.15, 0.08, 0.05 + r() * 0.18, i % 3 ? m.blood : m.goreBone, 0.7, r() * Math.PI);
   }
 
   _lighting() {
@@ -692,7 +739,8 @@ export class BunkerWorld {
       hood.castShadow = false;
       const bulb = this._mesh(new THREE.BoxGeometry(0.3, 0.07, 0.3), i === 2 || i === 4 ? this.mat.green : this.mat.lamp, x, y, z);
       bulb.castShadow = false;
-      this._pipe([x, y + 0.25, z], [x, 7.8, z], 0.018, this.mat.grime);
+      this._mesh(new THREE.BoxGeometry(0.28, 0.32, 0.28), this.mat.steel, x, 8.87, z);
+      this._pipe([x, y + 0.25, z], [x, 8.91, z], 0.018, this.mat.grime);
     });
     // Subtle fill keeps dark geometry readable without washing out the fire.
     const bounce = new THREE.DirectionalLight(0x5b91a0, 0.4);
@@ -869,6 +917,17 @@ export class BunkerWorld {
     this.emberCount = low ? 45 : medium ? 85 : 140;
     if (this.dust) this.dust.geometry.setDrawRange(0, this.dustCount);
     if (this.embers) this.embers.geometry.setDrawRange(0, this.emberCount);
+    // Cache stationary light occlusion while intensity flickers. Performance skips these maps.
+    for (const light of [this.fireLight, ...(this.practicals || []).map(p => p.light)]) {
+      if (!light) continue;
+      light.layers.enable(2);
+      light.castShadow = !low;
+      light.shadow.mapSize.set(256, 256);
+      light.shadow.camera.near = 0.12;
+      light.shadow.bias = -0.001;
+      light.shadow.autoUpdate = false;
+      light.shadow.needsUpdate = !low && !light.shadow.map;
+    }
     if (this.moon) this.moon.castShadow = !low;
     if (this.shafts) this.shafts.forEach((s, i) => { s.visible = !low || i === 0; });
   }
