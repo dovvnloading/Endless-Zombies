@@ -197,8 +197,8 @@ export class BunkerWorld {
     this.batches.get(material).push({ x, y, z, sx, sy, sz, tint, rotation });
   }
 
-  _solid(x, z, sx, sz, height = 2) {
-    this.collision.obstacles.push({ minX: x - sx / 2, maxX: x + sx / 2, minZ: z - sz / 2, maxZ: z + sz / 2, minY: 0, maxY: height });
+  _solid(x, z, sx, sz, height = 2, baseY = 0) {
+    this.collision.obstacles.push({ minX: x - sx / 2, maxX: x + sx / 2, minZ: z - sz / 2, maxZ: z + sz / 2, minY: baseY, maxY: baseY + height });
   }
 
   _mesh(geometry, material, x, y, z) {
@@ -313,6 +313,7 @@ export class BunkerWorld {
     this._box(7, 2.9, -17, 5.4, 5.8, 3.1, m.darkSteel, 0.8);
     this._solid(7, -17, 5.5, 3.2, 5.8);
     this._box(7, 0.24, -16.4, 6.2, 0.48, 4.5, m.concrete, 0.7);
+    this._solid(7, -16.4, 6.2, 4.5, 0.48);
     this._box(7, 1.42, -15.39, 4.3, 1.34, 0.12, m.orange);
     this._box(7, 1.52, -15.30, 3.8, 0.52, 0.05, m.fire);
     for (const x of [4.65, 9.35]) this._box(x, 1.5, -15.22, 0.4, 2.0, 0.4, m.rust);
@@ -382,7 +383,8 @@ export class BunkerWorld {
     }
     for (let dy = 0.25; dy < sy; dy += 0.28) this._box(x, y + dy, z + sz / 2 + 0.03, sx, 0.018, 0.02, m.grime, 0.6);
     this._box(x, y + sy * 0.5, z + sz / 2 + 0.04, sx * 0.24, sy * 0.28, 0.014, m.sandbag, 1.4);
-    if (y === 0) this._solid(x, z, sx + 0.1, sz + 0.1, sy);
+    // Include raised stacks and their top rails in bullet collision, not just the base crate.
+    this._solid(x, z, sx + 0.1, sz + 0.14, sy + 0.075, y);
   }
 
   _barrel(x, z, red = false) {
@@ -488,6 +490,7 @@ export class BunkerWorld {
     for (const x of [13.6, 14.3, 15]) {
       this._box(x, 0.92, 18.35, 0.6, 0.5, 0.82, m.darkSteel);
       this._box(x, 1.19, 18.35, 0.64, 0.06, 0.86, m.steel);
+      this._solid(x, 18.35, 0.64, 0.86, 0.55, 0.67);
       this._box(x, 0.94, 17.92, 0.26, 0.08, 0.02, m.sandbag, 1.6);
     }
     this._stationMarker(stations[3], 14.3, 2.2, 18.32);

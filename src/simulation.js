@@ -71,9 +71,9 @@ export class Simulation {
 
   _placePlayer() {
     const p = this.world.playerStart;
-    this.player.x = p.x; this.player.z = p.z; this.player.yaw = p.yaw || 0;
-    const safe = this._closestOpen(p.x, p.z);
-    if (!this._walkable(p.x, p.z, 0.3)) { this.player.x = safe.x; this.player.z = safe.z; }
+    const safe = this._closestOpen(p.x, p.z, 0.3);
+    if (!safe) throw new Error('No walkable player start in world');
+    this.player.x = safe.x; this.player.z = safe.z; this.player.yaw = p.yaw || 0;
   }
 
   reset() {
@@ -161,8 +161,13 @@ export class Simulation {
       this.spawnTimer -= dt;
       const aliveCount = this.enemies.reduce((n, e) => n + (!e.dead ? 1 : 0), 0);
       if (this.unspawned > 0 && aliveCount < 30 && this.spawnTimer <= 0) {
-        this._spawnEnemy(); this.unspawned--;
-        this.spawnTimer = Math.max(0.28, 1.15 - this.round * 0.055);
+        if (this._spawnEnemy()) {
+          this.unspawned--;
+          this.spawnTimer = Math.max(0.28, 1.15 - this.round * 0.055);
+        } else {
+          // Never count a rejected spawn as a defeated enemy. Retry without a tight loop.
+          this.spawnTimer = 0.5;
+        }
       }
     }
     this._updateEnemies(dt);
@@ -189,15 +194,18 @@ export class Simulation {
   }
 
   _spawnEnemy() {
-    let points = this.world.spawnPoints.filter(p => distance(p, this.player) > 5);
-    if (!points.length) points = this.world.spawnPoints;
-    const spawn = points[Math.min(points.length - 1, Math.floor(this.random() * points.length))];
-    const safe = this._closestOpen(spawn.x, spawn.z);
-    const roll = this.random();
+    const spawnRoll = this.random(), roll = this.random();
     const type = this.round >= 4 && roll < 0.12 ? 'brute' : this.round >= 2 && roll < Math.min(0.5, 0.15 + this.round * 0.035) ? 'runner' : 'shambler';
     const brute = type === 'brute', runner = type === 'runner';
+    const radius = brute ? 0.47 : 0.32;
+    // Resolve collision clearance before measuring spawn distance, using the actual enemy radius.
+    const candidates = this.world.spawnPoints.map(p => this._closestOpen(p.x, p.z, radius)).filter(Boolean);
+    if (!candidates.length) return null;
+    let points = candidates.filter(p => distance(p, this.player) > 5);
+    if (!points.length) points = candidates;
+    const safe = points[Math.min(points.length - 1, Math.floor(spawnRoll * points.length))];
     const maxHealth = Math.round((brute ? 240 : runner ? 62 : 74) * (1 + Math.min(20, this.round - 1) * 0.12));
-    const enemy = { id: ++this._serial, x: safe.x, z: safe.z, y: 0, health: maxHealth, maxHealth, type, phase: this.random() * Math.PI * 2, attackTimer: 0.6 + this.random() * 0.4, hitFlash: 0, dead: false, deathTime: 0, deathAge: 0, speed: (brute ? 1.16 : runner ? 2.85 : 1.25) * (1 + Math.min(15, this.round - 1) * 0.035), radius: brute ? 0.47 : 0.32, height: brute ? 2.25 : 1.83, yaw: 0, stagger: 0 };
+    const enemy = { id: ++this._serial, x: safe.x, z: safe.z, y: 0, health: maxHealth, maxHealth, type, phase: this.random() * Math.PI * 2, attackTimer: 0.6 + this.random() * 0.4, hitFlash: 0, dead: false, deathTime: 0, deathAge: 0, speed: (brute ? 1.16 : runner ? 2.85 : 1.25) * (1 + Math.min(15, this.round - 1) * 0.035), radius, height: brute ? 2.25 : 1.83, yaw: 0, stagger: 0 };
     this.enemies.push(enemy);
     this._emit('spawn', { enemy, id: enemy.id, x: enemy.x, z: enemy.z });
     return enemy;
@@ -408,7 +416,7 @@ export class Simulation {
   _updatePickups(dt) {
     for (const pickup of this.pickups) {
       pickup.age += dt; pickup.life -= dt;
-      if (distance(pickup, this.player) < 1.15) {
+      if (pickup.life > 0 && distance(pickup, this.player) < 1.15 && this._lineOpen(this.player, pickup)) {
         if (pickup.type === 'ammo') {
           for (const weapon of this.weapons) if (weapon.owned) weapon.reserve = Math.min(weapon.maxReserve, weapon.reserve + weapon.magSize * 2);
         } else if (pickup.type === 'health') this.player.health = Math.min(this.player.maxHealth, this.player.health + 45);
@@ -423,7 +431,7 @@ export class Simulation {
     let nearest = null, range = 2.5;
     for (const station of this.world.stations) {
       const d = distance(station, this.player);
-      if (d < range) { nearest = station; range = d; }
+      if (d < range && this._lineOpen(this.player, station)) { nearest = station; range = d; }
     }
     if (!nearest) return null;
     const s = nearest, type = s.type;
@@ -546,23 +554,26 @@ export class Simulation {
 
   _cellCenter(index) { return { x: this.world.bounds.minX + (index % this._gridWidth + 0.5) * this._cellSize, z: this.world.bounds.minZ + (Math.floor(index / this._gridWidth) + 0.5) * this._cellSize }; }
 
-  _closestOpen(x, z) {
-    if (this._walkable(x, z, 0.49)) return { x, z };
-    let nearest = 0, best = Infinity;
+  _closestOpenCell(x, z, radius = 0.38) {
+    let nearest = -1, best = Infinity;
     for (let i = 0; i < this._grid.length; i++) {
-      if (!this._grid[i]) continue;
       const p = this._cellCenter(i), d = (p.x - x) ** 2 + (p.z - z) ** 2;
-      if (d < best) { best = d; nearest = i; }
+      if (d >= best || !this._walkable(p.x, p.z, radius)) continue;
+      best = d; nearest = i;
     }
-    return this._cellCenter(nearest);
+    return nearest;
+  }
+
+  _closestOpen(x, z, radius = 0.49) {
+    if (this._walkable(x, z, radius)) return { x, z };
+    const cell = this._closestOpenCell(x, z, radius);
+    return cell < 0 ? null : this._cellCenter(cell);
   }
 
   _updateFlow(cell) {
     this._flowCell = cell; this._flow.fill(-1);
-    if (!this._grid[cell]) {
-      const p = this._closestOpen(this.player.x, this.player.z);
-      cell = this._cell(p.x, p.z);
-    }
+    if (!this._grid[cell]) cell = this._closestOpenCell(this.player.x, this.player.z);
+    if (cell < 0) return;
     const queue = new Int32Array(this._grid.length); let head = 0, tail = 1;
     queue[0] = cell; this._flow[cell] = 0;
     const width = this._gridWidth;
