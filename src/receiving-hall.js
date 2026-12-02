@@ -651,10 +651,12 @@ export function lightReceivingHall(w) {
   const dome=new THREE.Mesh(new THREE.SphereGeometry(118,48,18,0,tau,0,Math.PI*.54),
     new THREE.MeshBasicMaterial({map:w.receiving.skyMap,color:0x94a5b9,side:THREE.BackSide,fog:false,depthWrite:false}));
   dome.name='Clouds above Kaltvar';dome.rotation.y=-1.87;dome.renderOrder=-10;w.scene.add(dome);
+  const southernSpots=[];
   for(const f of lamps) {
     const light=new THREE.SpotLight(f.color,f.power,f.reach,.94,.7,2);
     light.position.set(f.x,f.y-.115,f.z); light.target.position.set(...f.target);
     w.scene.add(light,light.target);
+    if(f.z>0) southernSpots.push(light);
   }
   const booth=new THREE.PointLight(0xffc78a,8.5,5.5,2);
   booth.position.set(7.66,2.67,3.69);w.scene.add(booth);
@@ -669,4 +671,5 @@ export function lightReceivingHall(w) {
   sky.shadow.camera.near=.65;sky.shadow.bias=-.00042;sky.shadow.normalBias=.025;
   sky.shadow.autoUpdate=false;sky.shadow.needsUpdate=true;sky.layers.enable(2);
   w.scene.add(sky,sky.target);w.receivingSkylight=sky;
+  return {spots:southernSpots,bounce};
 }

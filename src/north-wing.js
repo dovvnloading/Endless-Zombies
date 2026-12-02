@@ -1,5 +1,6 @@
 import * as THREE from '../vendor/three.module.js';
 
+import { buildWaterworksThresholds } from './waterworks.js';
 import { clockwork, disc, plate, rim, sheet, strut } from './receiving-hall.js';
 
 // North is -Z. All dimensions are metres and all positions are in world space.
@@ -72,7 +73,7 @@ function wingShell(w) {
   w._coverBox(centre, -.16, z, width, .39, depth, m.floor);
   solid(w, west - .22, galleryRoof / 2, z, .44, galleryRoof, depth, m.concrete);
   solid(w, east + .22, hallRoof / 2, z, .44, hallRoof, depth, m.concrete);
-  solid(w, centre, hallRoof / 2, north - .22, width + .88, hallRoof, .44, m.concrete);
+  buildWaterworksThresholds(w, west - .44, east + .44, north, hallRoof);
   solid(w, divider, hallRoof / 2, (crossover + join) / 2, .44, hallRoof, join - crossover, m.concrete);
   w._coverBox(divider, (hallRoof + galleryRoof) / 2, (north + crossover) / 2,
     .44, hallRoof - galleryRoof, crossover - north, m.concrete);
@@ -269,21 +270,11 @@ function galleryEquipment(w) {
   w._sign('SENDEHALLE  →', 'GLEIS 1', -10.52, 3.2, -39.90, 3.38, .54);
 }
 
-function serviceHatch(w) {
-  const m = w.mat, x = 6.13;
-  solid(w, x, 1.51, -39.87, 2.65, 3.02, .26, m.darkSteel);
-  w._coverBox(x, 1.48, -39.69, 2.22, 2.72, .12, m.enamel);
-  for (const dx of [-.97, .97]) w._box(x + dx, 1.48, -39.59, .12, 2.56, .09, m.steel);
-  for (let j = 0; j < 6; j++) w._box(x, 2.05 + j * .09, -39.58, 1.25, .04, .11, m.grime);
-  w._coverBox(x, 1.27, -39.52, 1.92, .12, .15, m.rust);
-  w._sign('PRÜFSTAND IV', 'TRÄGERWELLE  /  4,8 MHz', 5.80, 3.62, -39.95, 3.62, .72);
-}
-
 // The ventilation plant fills the end elevation above the turnaround. Its two
 // impellers have separate cowls, pitched blades and guards that cast real silhouettes.
 function ventilationPlant(w) {
   const a=w.receiving, m=w.mat;
-  sheet(w,.88,3.12,-39.974,9.95,6.16,a.plaster,0,2.7);
+  sheet(w,.20,3.12,-39.974,8.57,6.16,a.plaster,0,2.7);
   w._coverBox(.62,3.16,-39.78,6.82,3.66,.30,a.enamel);
   for (const x of [-1.04,2.22]) {
     const y=3.25;
@@ -311,22 +302,6 @@ function ventilationPlant(w) {
   }
   for(const y of [1.38,5.0]) w._coverBox(.62,y,-39.53,6.98,.12,.25,a.cast);
   w._sign('ABLUFTWERK', 'MASCHINENSATZ  1  /  2',.64,1.02,-39.87,2.37,.46);
-  for(const x of [4.68,7.56]) {
-    w._coverBox(x,1.56,-39.62,.16,3.03,.37,a.oxide);
-    for(const y of [.34,2.67]) {
-      w._coverBox(x, y,-39.38,.30,.18,.14,a.cast);
-      disc(w,x,y,-39.29,.048,.037,a.brass,6);
-    }
-  }
-  for (const x of [5.22,7.05]) {
-    w._coverBox(x,1.31,-39.48,.13,.24,.15,a.brass);
-  }
-  rim(w,6.18,1.48,-39.39,.34,.048,a.oxide,24);
-  disc(w,6.18,1.48,-39.45,.092,.20,a.brass,12);
-  for(let i=0;i<3;i++){
-    const t=i*2*Math.PI/3;
-    w._pipe([6.18,1.48,-39.38],[6.18+.32*Math.cos(t),1.48+.32*Math.sin(t),-39.39],.03,a.iron);
-  }
   // Cooler daylight high above the fans reads past the warm transmitter from the gate.
   for (let j=0;j<8;j++) {
     const x=-2.45+j*.86;
@@ -473,7 +448,6 @@ export function buildNorthWing(w) {
   floorsAndFrames(w);
   transmitterCarriage(w);
   galleryEquipment(w);
-  serviceHatch(w);
   ventilationPlant(w);
   cableTestBench(w);
   carriageRear(w);

@@ -20,3 +20,11 @@ The transmitter needs cooling water. Beyond its ventilation plant is a 22.5 × 2
 - Test brute access through both portals and around both wells. Check the refill, the blocked wells and exterior strips, the open door volumes, railing impacts and the bridge floor against the production collision map.
 - Inspect the freight reveal, west entrance, both bridge approaches, both pumps, operator board, supply counter and return at player height. Compare the normal beam, torch off and restored power. Record a specific visual critique before making the repair pass.
 - Run the project checks and test suite, publish via the normal Pages workflow, then walk into the third zone on the public build and verify its deployed revision.
+
+## Playtest and repairs
+
+The first player-height review exposed freight-wall cladding across part of the east hatch. The sheet now stops at the jamb. The west exit was hard to find without the torch, so its reveal has a lamp, a backed sign and a lit approach. The intake lamp moved to the inlet side of the casing. A mechanical level recorder now marks the west end of the bridge. Surface ripples, tide marks and drain covers help distinguish the water below the crossing from the dry floor.
+
+Fourteen matched views cover the thresholds, both bridge approaches, wheel, vertical pump, waterline, gauge board, stores and return. Additional passes covered the torch-off return, restored power and Performance mode. A round-one run from the original spawn crossed the bridge, spent 300 points at the counter, returned through the cable gallery and finished back at spawn with 100 health. The release candidate repeated the route through the generator exit after the lighting change. The southern hall and the waterworks reuse four spotlights and one fill light across the freight-room transition.
+
+The two original imagegen sources were a sheet of four municipal waterworks prints and a top-down blue-green reservoir surface. The print quadrants supply the waterworks poster, cooling diagram, sector plaque and water-level chart. The pumps and all instruments are geometry. [Plant prints](../assets/waterworks/plant-prints.jpg) · [Reservoir texture](../assets/waterworks/reservoir.jpg)

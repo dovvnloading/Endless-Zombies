@@ -5,6 +5,7 @@ import { ActorSystem } from '../src/actors.js';
 import { Simulation } from '../src/simulation.js';
 import { BunkerWorld, createBunkerLayout } from '../src/world.js';
 import { buildNorthWing } from '../src/north-wing.js';
+import { buildWaterworks } from '../src/waterworks.js';
 import { buildServiceBays } from '../src/service-bays.js';
 import { buildReceivingHall } from '../src/receiving-hall.js';
 
@@ -33,6 +34,7 @@ function productionMap() {
   for (const build of ['_architecture', '_furnace', '_industrial', '_props', '_stations']) world[build]();
   world.receiving = {};
   buildNorthWing(world);
+  buildWaterworks(world);
   buildServiceBays(world);
   buildReceivingHall(world);
   return world.collision;
@@ -86,6 +88,42 @@ test('service bench, issue counters and raised gantry preserve the outer circula
   for(const station of sim.world.stations) {
     assert.ok(sim._walkable(station.x,station.z,.28),'clear interaction mark '+station.id);
   }
+});
+
+test('waterworks doors, apron and bridge carry player and brute bodies in either direction', () => {
+  const {sim}=create(productionMap());
+  const loop=[[6.12,-38],[6.12,-44],[3.80,-46],[3.80,-52],[-10,-52],[-10,-60],
+    [4.04,-60.64],[4.35,-45.0],[-6.7,-43.4],[-6.7,-38]];
+  for(const radius of [.3,.47]) {
+    for(let i=1;i<loop.length;i++){
+      const [x,z]=loop[i-1], [nx,nz]=loop[i];
+      assert.ok(sim._pathOpen({x,z},{x:nx,z:nz},radius),'blocked leg '+i);
+    }
+    for(const [x,z] of [[-3,-48],[-3,-55],[-15.4,-54],[10.1,-56],[0,-64]])
+      assert.equal(sim._walkable(x,z,radius),false,JSON.stringify([x,z,radius]));
+  }
+  for(const x of [6.12,-6.7]){
+    assert.equal(sim.sweepEnvironment({x,y:1.65,z:-38.7},{x:0,y:0,z:-3.2},.07),null);
+    assert.ok(sim.sweepEnvironment({x,y:3.72,z:-38.7},{x:0,y:0,z:-3.2},.07));
+  }
+  sim.player.points=620;Object.assign(sim.player,{x:4.04,z:-60.64});
+  const oldReserve=sim.weapon.reserve;sim.weapon.reserve=0;
+  assert.equal(sim.nearestStation().id,'pumpStores');
+  sim.interact();assert.equal(sim.player.points,320);assert.ok(sim.weapon.reserve>=oldReserve);
+});
+
+test('waterworks rails, bridge grating and recessed water stop projectiles at their visible heights', () => {
+  const {sim}=create(productionMap());
+  const across=y=>sim.sweepEnvironment({x:-6.6,y,z:-45},{x:0,y:0,z:-2},.018);
+  assert.ok(across(1.02),'top rail');
+  assert.equal(across(.78),null,'space between rails');
+  const down=z=>sim.sweepEnvironment({x:.67,y:1.5,z},{x:0,y:-3,z:0},.01);
+  assert.ok(Math.abs(1.5-3*down(-52).t-.079)<.01,'bridge deck');
+  assert.ok(Math.abs(1.5-3*down(-48.3).t+.94)<.01,'water below grade');
+  const wet=projectile(sim,{x:.67,y:.35,z:-48.3,vy:-2}),dry=projectile(sim,{x:.67,y:.35,z:-52,vy:-2});
+  for(let i=0;i<65;i++)sim._updateGrenades(.016);
+  assert.ok(wet.y<-.55 && wet.y>-.96,'grenade settles in the well');
+  assert.ok(dry.y>.06 && dry.y<.25,'grenade rests on the bridge');
 });
 
 test('normal and brute flow fields distinguish a narrow doorway and choose legal detours', () => {

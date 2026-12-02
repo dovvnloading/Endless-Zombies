@@ -1,5 +1,6 @@
 import * as THREE from '../vendor/three.module.js';
 import { buildNorthWing, lightNorthWing, northBrickPieces, northWallSpans, WING } from './north-wing.js';
+import { WATERWORKS, WELLS, waterworksMaterials, buildWaterworks, lightWaterworks, updateWaterworksLights, onWaterworksBridge } from './waterworks.js';
 import { buildServiceBays } from './service-bays.js';
 import { buildAftermath } from './bunker-aftermath.js';
 import { buildReceivingHall, lightReceivingHall, receivingMaterials } from './receiving-hall.js';
@@ -80,13 +81,14 @@ export function createBunkerLayout() {
     minX: span.left, maxX: span.right, minY: span.bottom, maxY: 9, minZ: -22.45, maxZ: -21.65,
   }));
   return {
-  bounds: { minX: -17.6, maxX: 17.6, minZ: WING.north, maxZ: 21.4 },
+  bounds: { minX: -17.6, maxX: 17.6, minZ: WATERWORKS.north, maxZ: 21.4 },
   obstacles: [
     ...northWall.filter(s => s.minY === 0),
     ...[[-18.7, WING.west], [WING.east, 18.7]].map(([minX, maxX]) => ({
-      minX, maxX, minZ: WING.north - 1, maxZ: WING.join, minY: 0, maxY: 0, movementOnly: true,
+      minX, maxX, minZ: WATERWORKS.north - 1, maxZ: WING.join, minY: 0, maxY: 0, movementOnly: true,
     })),
   ],
+  floorRecesses: WELLS,
   // Bullet surfaces correspond to the sealed perimeter and tiled floor.
   // They stay separate from movement/navigation bounds and leave roof openings clear.
   shotObstacles: [
@@ -106,10 +108,12 @@ export function createBunkerLayout() {
     { id: 'health', type: 'health', x: 0, z: 19.3, cost: 200, label: 'FIELD MEDIC' },
     { id: REPAIR_WINDOW.id, type: 'repair', x: -16, z: REPAIR_WINDOW.z, cost: 0,
       integrity: 3, maxIntegrity: REPAIR_WINDOW.maxIntegrity, label: 'REPAIR BARRICADE' },
+    { id: 'pumpStores', type: 'ammo', x: 4.04, z: -60.64, cost: 300, label: 'PUMP STORES' },
   ],
   spawnPoints: [
     { x: -16.7, z: -20.1 }, { x: 16.7, z: -19.4 }, { x: -16.3, z: -7.4 },
     { x: 16.4, z: 5 }, { x: -16.5, z: 7.4 }, { x: 14.1, z: 20.2 }, { x: -10, z: 20.4 },
+    { x: -11.20, z: -60.4 }, { x: 6.4, z: -54.7 },
     { x: 6.2, z: -38.1 }, { x: -11.8, z: -38.2 },
   ],
   playerStart: { x: 1, z: 12, yaw: 0 },
@@ -132,6 +136,7 @@ export class BunkerWorld {
     this.collision = createBunkerLayout();
     this._materials();
     this.receiving = receivingMaterials();
+    this.waterworks = waterworksMaterials();
     this._architecture();
     this._furnace();
     this._industrial();
@@ -143,6 +148,7 @@ export class BunkerWorld {
     const decalReceivers = [];
     this._flushBatches(decalReceivers);
     buildNorthWing(this);
+    buildWaterworks(this);
     this._flushBatches(decalReceivers);
     this._lighting();
     this._atmosphere();
@@ -693,9 +699,18 @@ export class BunkerWorld {
     this._box(0, 1.35, 20.35, 0.16, 0.62, 0.05, m.red);
     this._stationMarker(stations[5], 0, 2.8, 20.35, Math.PI);
     this._stationMarker(stations[6], -17.12, 4.26, 7, Math.PI / 2);
+    const stores = stations.find(s => s.id === 'pumpStores');
+    if (stores) this._stationMarker(stores, 4.04, 2.66, -61.89);
+  }
+
+  locationLabel(z) {
+    if (z < WATERWORKS.join) return 'KALTVAR / WASSERWERK III';
+    if (z < WING.join) return 'KALTVAR / SENDEHALLE';
+    return 'KALTVAR / SEKTOR 09';
   }
 
   footSurface(x, z) {
+    if (onWaterworksBridge(x,z)) return 'rail';
     if (z >= -21.5 && z <= 17.5 && Math.abs(Math.abs(x) - 2.4) <= .28) return 'rail';
     for (const p of this.puddles) {
       if (((x-p.x)/p.width)**2 + ((z-p.z)/p.length)**2 <= 1) return 'water';
@@ -806,7 +821,8 @@ export class BunkerWorld {
     inspectionLamp.target.position.set(-17.44,1.95,6.84);
     scene.add(inspectionLamp,inspectionLamp.target);
     lightNorthWing(this);
-    lightReceivingHall(this);
+    const southernLights=lightReceivingHall(this);
+    lightWaterworks(this,[...southernLights.spots,inspectionLamp],southernLights.bounce);
     this.fireLight = new THREE.PointLight(0xff7e30, 22, 6.4, 2);
     this.fireLight.position.set(7, 2.2, -13.9);
     scene.add(this.fireLight);
@@ -951,9 +967,12 @@ export class BunkerWorld {
     }
   }
 
-  update(dt, time, power = false, reducedMotion = false) {
+  update(dt, time, power = false, reducedMotion = false, viewZ = 0) {
     dt = Math.max(0, Math.min(Number(dt) || 0, 0.05));
     time = Number(time) || 0;
+    updateWaterworksLights(this,viewZ);
+    if (this.waterworks && !reducedMotion) this.waterworks.water.normalMap.offset.x += dt * (power ? .022 : .006);
+    if (this.pumpWheel && power && !reducedMotion) this.pumpWheel.rotation.z += dt * 1.45;
     const motion = reducedMotion ? 0.12 : 1;
     const flicker = reducedMotion ? 1 : 0.94 + Math.sin(time * 13.4) * 0.045 + Math.sin(time * 7.9) * 0.035;
     this.fireLight.intensity = 22 * flicker;
