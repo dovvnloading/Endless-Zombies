@@ -28,6 +28,66 @@ function enemy(sim, overrides = {}) {
 
 const FORWARD = { x: 0, y: 0, z: -1 };
 
+test('night vision is earned on the sixth elimination and resets with the run', () => {
+  const { sim, events } = create();
+  const goal = sim.snapshot().nightVisionGoal;
+  assert.equal(goal, 6);
+  for (let count = 0; count < goal; count++) {
+    assert.equal(sim.toggleNightVision(), false);
+    const target = enemy(sim, { z: 3, health: 1 });
+    sim.meleeCooldown = 0;
+    sim.melee();
+    assert.equal(target.dead, true);
+    assert.equal(sim.kills, count + 1);
+  }
+  assert.equal(sim.nightVisionUnlocked, true);
+  assert.equal(sim.nightVisionOn, false);
+  assert.equal(sim.toggleNightVision(), true);
+  assert.equal(sim.snapshot().nightVisionOn, true);
+  sim.pause();
+  assert.equal(sim.toggleNightVision(), false);
+  assert.equal(sim.nightVisionOn, true);
+  sim.pause(false);
+  assert.equal(sim.toggleNightVision(), true);
+  assert.equal(sim.nightVisionOn, false);
+  enemy(sim, { z: 3, health: 1 });
+  sim.meleeCooldown = 0;
+  sim.melee();
+  assert.equal(events.filter(e => e.type === 'nightvisionearned').length, 1);
+  sim.toggleNightVision();
+  sim.start();
+  assert.equal(sim.nightVisionUnlocked, false);
+  assert.equal(sim.nightVisionOn, false);
+});
+
+test('goggle battery drains only in play, raises once at empty and recovers on the stowed mount', () => {
+  const {sim,events}=create({stations:[{id:'bus',type:'power',x:0,z:4}]});
+  sim.intermission=400;sim.kills=6;
+  assert.equal(sim.snapshot().cellPercent,100);
+  sim.toggleNightVision();advance(sim,30);
+  assert.equal(sim.snapshot().cellPercent,50);
+  sim.pause();advance(sim,10);
+  assert.equal(sim.snapshot().cellPercent,50);
+  sim.pause(false);advance(sim,30.01);
+  assert.equal(sim.nightVisionOn,false);
+  assert.equal(events.filter(e=>e.type==='nightvisionempty').length,1);
+  assert.equal(sim.toggleNightVision(),false);
+  advance(sim,9.1);
+  assert.equal(sim.snapshot().cellPercent,10);
+  assert.equal(sim.toggleNightVision(),true);
+  sim.toggleNightVision();
+  sim.power=true;sim.player.x=4;
+  assert.equal(sim.snapshot().cellFastCharge,false);
+  sim.player.x=0;
+  assert.equal(sim.snapshot().cellFastCharge,true);
+  advance(sim,7.5);
+  assert.equal(sim.snapshot().cellPercent,60);
+  advance(sim,10);
+  assert.equal(sim.snapshot().cellPercent,100);
+  assert.equal(sim.snapshot().cellFastCharge,false);
+  assert.equal(events.filter(e=>e.type==='nightvisionempty').length,1);
+});
+
 test('new run has predictable economy and waves advance after the preparation timer', () => {
   const { sim, events } = create();
   assert.equal(sim.phase, 'intermission');

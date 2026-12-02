@@ -1,4 +1,6 @@
 import * as THREE from '../vendor/three.module.js';
+import { buildNorthWing, lightNorthWing, northBrickPieces, northWallSpans, WING } from './north-wing.js';
+import { buildAftermath } from './bunker-aftermath.js';
 
 // Original procedural environment. No asset downloads or runtime dependencies.
 const BOX = new THREE.BoxGeometry(1, 1, 1);
@@ -72,15 +74,23 @@ function repairPlankBounds(index) {
 
 // Pure authored layout metadata shared by runtime and headless map QA.
 export function createBunkerLayout() {
+  const northWall = northWallSpans().map(span => ({
+    minX: span.left, maxX: span.right, minY: span.bottom, maxY: 9, minZ: -22.45, maxZ: -21.65,
+  }));
   return {
-  bounds: { minX: -17.6, maxX: 17.6, minZ: -21.5, maxZ: 21.4 },
-  obstacles: [],
+  bounds: { minX: -17.6, maxX: 17.6, minZ: WING.north, maxZ: 21.4 },
+  obstacles: [
+    ...northWall.filter(s => s.minY === 0),
+    ...[[-18.7, WING.west], [WING.east, 18.7]].map(([minX, maxX]) => ({
+      minX, maxX, minZ: WING.north - 1, maxZ: WING.join, minY: 0, maxY: 0, movementOnly: true,
+    })),
+  ],
   // Bullet surfaces correspond to the sealed perimeter and tiled floor.
   // They stay separate from movement/navigation bounds and leave roof openings clear.
   shotObstacles: [
     { minX: -18.7, maxX: -17.69, minY: 0, maxY: 9, minZ: -22.5, maxZ: 22.5 },
     { minX: 17.69, maxX: 18.7, minY: 0, maxY: 9, minZ: -22.5, maxZ: 22.5 },
-    { minX: -18.7, maxX: 18.7, minY: 0, maxY: 9, minZ: -22.5, maxZ: -21.65 },
+    ...northWall.filter(s => s.minY > 0),
     { minX: -18.7, maxX: 18.7, minY: 0, maxY: 9, minZ: 21.65, maxZ: 22.5 },
     { minX: -19, maxX: 19, minY: -0.52, maxY: 0.035, minZ: -23, maxZ: 23 },
     ...Array.from({ length: REPAIR_WINDOW.maxIntegrity }, (_, i) => repairPlankBounds(i)),
@@ -98,6 +108,7 @@ export function createBunkerLayout() {
   spawnPoints: [
     { x: -16.7, z: -20.1 }, { x: 16.7, z: -19.4 }, { x: -16.3, z: -7.4 },
     { x: 16.4, z: 5 }, { x: -16.5, z: 7.4 }, { x: 14.1, z: 20.2 }, { x: -10, z: 20.4 },
+    { x: 6.2, z: -38.1 }, { x: -11.8, z: -38.2 },
   ],
   playerStart: { x: 1, z: 12, yaw: 0 },
 };
@@ -124,9 +135,14 @@ export class BunkerWorld {
     this._props();
     this._stations();
     this._debris();
-    this._flushBatches();
+    const decalReceivers = [];
+    this._flushBatches(decalReceivers);
+    buildNorthWing(this);
+    this._flushBatches(decalReceivers);
     this._lighting();
     this._atmosphere();
+    this.aftermath = buildAftermath(decalReceivers);
+    this.root.add(this.aftermath);
     this._mergeStaticMeshes();
     // Layer 2 contains the stationary geometry used to bake local-light shadows.
     this.root.traverse(object => { if (!object.userData.dynamic && !object.userData.dynamicShadow) object.layers.enable(2); });
@@ -223,6 +239,13 @@ export class BunkerWorld {
       fire: new THREE.MeshBasicMaterial({ color: 0xffb048, toneMapped: false }),
       green: new THREE.MeshBasicMaterial({ color: 0x87e8c0, toneMapped: false }),
       lamp: new THREE.MeshBasicMaterial({ color: 0xffc490, toneMapped: false }),
+      enamel: standard({ color: 0x526d60, map: steel, bumpMap: steel, bumpScale: .012, roughness: .64, metalness: .23 }),
+      ochre: standard({ color: 0xb39361, map: brick, roughness: .8, metalness: .12 }),
+      copper: standard({ color: 0x986246, roughness: .56, metalness: .58 }),
+      porcelain: standard({ color: 0xd2ceb6, roughness: .28, metalness: .04 }),
+      coldGlass: new THREE.MeshBasicMaterial({ color: 0xa5d0d9, toneMapped: false }),
+      valveGlass: standard({ color: 0xa7ad98, roughness: .18, metalness: .25,
+        transparent: true, opacity: .19, depthWrite: false }),
     };
   }
 
@@ -270,9 +293,11 @@ export class BunkerWorld {
     return pipe;
   }
 
-  _flushBatches() {
-    this.instances = [];
+  _flushBatches(decalReceivers) {
+    this.instances ||= [];
     for (const [material, cells] of this.batches) {
+      if (material.isMeshStandardMaterial && material !== this.mat.blood && material !== this.mat.goreBone)
+        for (const cell of cells) if (!cell.rotation && cell.y-cell.sy/2 < 5) decalReceivers.push(cell);
       const mesh = new THREE.InstancedMesh(BOX, material, cells.length);
       mesh.name = `Voxel batch / ${cells.length} cells`;
       cells.forEach((c, i) => {
@@ -328,12 +353,17 @@ export class BunkerWorld {
       }
     }
     for (let side of [-1, 1]) {
-      this._box(0, 4.5, side * 22.15, 37, 9, 0.6, m.grime);
+      if (side > 0) this._box(0, 4.5, 22.15, 37, 9, 0.6, m.grime);
+      else for (const { left, right, bottom } of northWallSpans()) {
+        this._box((left + right) / 2, (9 + bottom) / 2, -22.15, right - left, 9 - bottom, .6, m.grime);
+      }
       for (let row = 0; row < 26; row++) {
         for (let col = 0; col < 51; col++) {
           const x = -17.75 + col * 0.71 + (row % 2) * 0.355;
-          if (side < 0 && Math.abs(x) < 3.4 && row < 17) continue;
-          this._box(x, 0.18 + row * 0.344, side * 21.96, 0.686, 0.323, 0.52, m.masonry, 0.65 + r() * 0.5);
+          const y = 0.18 + row * 0.344;
+          const pieces = side < 0 ? northBrickPieces(x, y, .686, .323) : [[x, y, .686, .323]];
+          for (const [cx, cy, width, height] of pieces)
+            this._box(cx, cy, side * 21.96, width, height, .52, m.masonry, .65 + r() * .5);
         }
       }
     }
@@ -359,14 +389,7 @@ export class BunkerWorld {
         for (let i = 0; i < 4; i++) this._coverBox(x + (r() - 0.5) * 1.8, 8.65 - r() * 0.3, z + (r() - 0.5) * 1.8, 0.15 + r() * 0.3, 0.2 + r() * 0.45, 0.2 + r() * 0.3, m.concrete, 0.65);
       }
     }
-    // Sealed north blast door.
-    this._coverBox(0, 2.85, -21.68, 6.8, 5.7, 0.4, m.darkSteel, 0.9);
-    for (let x = -3.1; x <= 3.2; x += 0.44) this._coverBox(x, 2.8, -21.39, 0.09, 5.2, 0.12, m.steel, 0.8);
-    for (const y of [0.4, 1.8, 4.1, 5.3]) this._coverBox(0, y, -21.25, 6.4, 0.12, 0.14, m.rust);
-    this._coverBox(0, 2.7, -21.07, 0.13, 5.2, 0.2, m.rust);
-    this._solid(0, -21.5, 6.4, 0.64, 5.7, 0, true);
-    this._solid(0, -21.07, 0.13, 0.2, 5.2, 0.1, true);
-    this._sign('SEKTOR 04', 'QUARANTÄNE  ·  ZUTRITT VERBOTEN', 0, 6.55, -21.4, 5.8, 1.1, 0);
+    this._sign('SENDEHALLE', 'SEKTOR 04  /  GLEIS 1', 0, 5.38, -21.55, 5.4, .95);
   }
 
   _buildBarricadePlanks() {
@@ -445,7 +468,7 @@ export class BunkerWorld {
     this._solid(-16.1, -19, 0.44, 0.44, 6.2, 0.6, true);
     this._cylinderSurface(-16.1, -19, 0.22, 0.6, 6.8);
     this._pipe([16.9, 6.8, -19.6], [8, 6.8, -19.6], 0.16, m.rust);
-    // Service rails disappear into the sealed loading gate.
+    // The freight rails continue at the same gauge beyond the raised north gate.
     for (const x of [-2.4, 2.4]) {
       this._coverBox(x, 0.09, -2, 0.13, 0.15, 39, m.steel, 1.15);
       this._coverBox(x, 0.055, -2, 0.29, 0.05, 39, m.darkSteel);
@@ -746,34 +769,38 @@ export class BunkerWorld {
 
   _lighting() {
     const scene = this.scene;
-    scene.background = new THREE.Color(0x070c12);
-    scene.fog = new THREE.FogExp2(0x0c171e, 0.031);
-    this.hemi = new THREE.HemisphereLight(0xa6c5d9, 0x26211c, 0.27);
+    scene.background = new THREE.Color(0x04070a);
+    scene.fog = new THREE.FogExp2(0x060a0d, 0.039);
+    this.hemi = new THREE.HemisphereLight(0x889cb1, 0x201b19, 0.055);
     scene.add(this.hemi);
-    this.moon = new THREE.DirectionalLight(0xa5c7ec, 1.15);
-    this.moon.position.set(-12, 27, 6);
-    this.moon.target.position.set(3, 0, -5);
+    // Moonlight enters through the broken roof and lands on the north track.
+    this.moon = new THREE.SpotLight(0x93aeca, 16, 13, .29, .8, 2);
+    this.moon.position.set(-5.5, 9.5, -7);
+    this.moon.target.position.set(-1.8, .1, -10.6);
     this.moon.castShadow = true;
-    this.moon.shadow.mapSize.set(1024, 1024);
-    Object.assign(this.moon.shadow.camera, { left: -27, right: 27, top: 31, bottom: -31, near: 1, far: 70 });
+    this.moon.shadow.mapSize.set(512, 512);
+    this.moon.shadow.camera.near = .25;
     this.moon.shadow.bias = -0.0005;
     this.moon.shadow.normalBias = 0.06;
     scene.add(this.moon, this.moon.target);
-    this.fireLight = new THREE.PointLight(0xff7e30, 115, 23, 1.8);
+    lightNorthWing(this);
+    this.fireLight = new THREE.PointLight(0xff7e30, 22, 6.4, 2);
     this.fireLight.position.set(7, 2.2, -13.9);
     scene.add(this.fireLight);
     this.lights.push(this.fireLight);
     const practicals = [
-      [-16.1, 3.7, -16.2, 0xffaa59, 40, 14],
-      [15.3, 4.7, -5.1, 0xffa466, 50, 15],
-      [-16, 4.6, 12.5, 0x6ac8b1, 45, 14],
-      [12, 4.3, 16.6, 0xffb879, 43, 14],
-      [-16.4, 4.4, 3.9, 0x4ee6a8, 19, 11],
+      [-16.1, 3.7, -16.2, 0xffaa59, 12, [-14, 1.6, -16.7]],
+      [15.3, 4.7, -5.1, 0xffa466, 16, [16.6, 2, -5]],
+      [-16, 4.6, 12.5, 0x6ac8b1, 15, [-17.2, 1.9, 15]],
+      [12, 4.3, 16.6, 0xffb879, 13, [14.3, 1, 18.35]],
+      [-16.4, 4.4, 3.9, 0x4ee6a8, 8, [-15, 1.5, 2.8]],
     ];
     this.practicals = [];
-    practicals.forEach(([x, y, z, c, intensity, distance], i) => {
-      const light = new THREE.PointLight(c, intensity, distance, 1.7);
-      light.position.set(x, y, z); scene.add(light);
+    practicals.forEach(([x, y, z, c, intensity, target], i) => {
+      const light = new THREE.SpotLight(c, intensity, 5.8, .62, .75, 2);
+      light.position.set(x, y - .08, z);
+      light.target.position.set(...target);
+      scene.add(light, light.target);
       this.practicals.push({ light, intensity, powered: i === 4, phase: i * 2.2 });
       const hood = this._mesh(new THREE.CylinderGeometry(0.12, 0.34, 0.18, 8), this.mat.darkSteel, x, y + 0.15, z);
       hood.castShadow = false;
@@ -782,10 +809,6 @@ export class BunkerWorld {
       this._mesh(new THREE.BoxGeometry(0.28, 0.32, 0.28), this.mat.steel, x, 8.87, z);
       this._pipe([x, y + 0.25, z], [x, 8.91, z], 0.018, this.mat.grime);
     });
-    // Subtle fill keeps dark geometry readable without washing out the fire.
-    const bounce = new THREE.DirectionalLight(0x678f9c, 0.12);
-    bounce.position.set(0, 5, 20); scene.add(bounce);
-    this.fill = bounce;
   }
 
   _shaft(top, bottom, radius, tint, opacity) {
@@ -794,7 +817,7 @@ export class BunkerWorld {
     const material = new THREE.ShaderMaterial({
       uniforms: {
         uColor: { value: new THREE.Color(tint).multiplyScalar(0.85) },
-        uOpacity: { value: opacity * 0.5 },
+        uOpacity: { value: opacity * 0.14 },
       },
       vertexShader: `
         varying vec2 vUv;
@@ -910,9 +933,9 @@ export class BunkerWorld {
     time = Number(time) || 0;
     const motion = reducedMotion ? 0.12 : 1;
     const flicker = reducedMotion ? 1 : 0.94 + Math.sin(time * 13.4) * 0.045 + Math.sin(time * 7.9) * 0.035;
-    this.fireLight.intensity = 65 * flicker;
+    this.fireLight.intensity = 22 * flicker;
     for (const p of this.practicals) {
-      const powered = p.powered ? (power ? 1.6 : 0.20) : (power ? 1.15 : .67);
+      const powered = p.powered ? (power ? 1 : 0.20) : (power ? 1 : .67);
       const pulse = reducedMotion ? 1 : 0.96 + Math.sin(time * 3.5 + p.phase) * 0.035;
       p.light.intensity = p.intensity * powered * pulse;
       if (p.glow) p.glow.material.opacity = 0.45 * Math.min(powered, 1.3);
@@ -952,6 +975,7 @@ export class BunkerWorld {
     // Bone-colored medical equipment keeps its independent, visible material.
     this.mat.blood.visible = this.gore;
     this.mat.goreBone.visible = this.gore;
+    if (this.aftermath) this.aftermath.visible = this.gore;
   }
 
   setQuality(quality = 'high') {

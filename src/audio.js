@@ -524,6 +524,18 @@ export class AudioEngine {
         this._noise({ type: 'bandpass', frequency: event.paper ? 1800 : 950, volume: .04, duration: event.paper ? .10 : .027, wet: .02 });
         this.encounter?.voice(event.paper ? 'manual-paper' : 'selector', .19, null, .09);
         break;
+      case 'goggleMount':
+        if (!this._limited('goggleMount', .085)) break;
+        this._noise({kind:'pink',type:'bandpass',frequency:event.lowering?1100:730,endFrequency:410,
+          volume:.062,duration:.14,attack:.018,pan:-.25,wet:.015});
+        this._tone(235,{end:135,type:'triangle',cutoff:1150,volume:.039,duration:.038,pan:-.21,wet:.015});
+        break;
+      case 'goggleContact':
+        if (!this._limited('goggleContact', .085)) break;
+        this._noise({type:'bandpass',frequency:1900,endFrequency:800,volume:.055,duration:.032,pan:.14,wet:.015});
+        this._tone(event.powered?650:1180,{end:event.powered?1380:370,volume:.016,duration:.14,
+          attack:.015,pan:.09,wet:.01});
+        break;
       case 'shoot':
         if (event.upgraded) this._tone(715, { end: 195, type: 'triangle', cutoff: 1600, volume: .055, duration: .115, wet: .38 });
         if (event.ammo === 0) this._noise({ type:'bandpass', frequency:2340, endFrequency:920, volume:.06, duration:.07, delay:.11, wet:.05 });
