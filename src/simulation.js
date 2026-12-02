@@ -100,6 +100,8 @@ export class Simulation {
     this.world = {
       bounds,
       obstacles: (world.obstacles || []).map(o => ({ ...o })),
+      // Decorative perimeter surfaces stop rays without changing walking bounds.
+      shotObstacles: (world.shotObstacles || []).map(o => ({ ...o })),
       stations: (world.stations || []).map(s => ({ ...s })),
       spawnPoints: (world.spawnPoints?.length ? world.spawnPoints : DEFAULT_WORLD.spawnPoints).map(p => ({ ...p })),
       playerStart: { x: (bounds.minX + bounds.maxX) / 2, z: bounds.maxZ - 4, yaw: 0, ...(world.playerStart || {}) },
@@ -268,7 +270,7 @@ export class Simulation {
     if (!points.length) return null;
     const safe = points[Math.min(points.length - 1, Math.floor(spawnRoll * points.length))];
     const maxHealth = Math.round((brute ? 240 : runner ? 62 : 74) * (1 + Math.min(20, this.round - 1) * 0.12));
-    const enemy = { id: ++this._serial, x: safe.x, z: safe.z, y: 0, health: maxHealth, maxHealth, type, phase: this.random() * Math.PI * 2, attackTimer: 0.6 + this.random() * 0.4, hitFlash: 0, dead: false, deathTime: 0, deathAge: 0, speed: (brute ? 1.16 : runner ? 2.85 : 1.25) * (1 + Math.min(15, this.round - 1) * 0.035), radius, height: brute ? 2.25 : 1.83, yaw: 0, stagger: 0 };
+    const enemy = { id: ++this._serial, x: safe.x, z: safe.z, y: 0, health: maxHealth, maxHealth, type, phase: this.random() * Math.PI * 2, attackTimer: 0.6 + this.random() * 0.4, attackPose: 0, hitFlash: 0, dead: false, deathTime: 0, deathAge: 0, speed: (brute ? 1.16 : runner ? 2.85 : 1.25) * (1 + Math.min(15, this.round - 1) * 0.035), radius, height: brute ? 2.25 : 1.83, yaw: 0, stagger: 0 };
     this.enemies.push(enemy);
     this._emit('spawn', { enemy, id: enemy.id, x: enemy.x, z: enemy.z });
     return enemy;
@@ -284,19 +286,22 @@ export class Simulation {
       enemy.hitFlash = Math.max(0, enemy.hitFlash - dt);
       if (enemy.dead) { enemy.deathAge += dt; continue; }
       enemy.attackTimer -= dt; enemy.stagger = Math.max(0, enemy.stagger - dt);
+      enemy.attackPose = Math.max(0, (enemy.attackPose || 0) - dt);
       const toPlayer = distance(enemy, this.player);
       enemy.yaw = Math.atan2(this.player.x - enemy.x, this.player.z - enemy.z);
-      const barrier = this.barricades.find(b => b.integrity > 0 && distance(enemy, b) < 2.1 && distance(this.player, b) > 2.8);
+      const barrier = this.barricades.find(b => b.integrity > 0 && distance(enemy, b) < 2.1 &&
+        distance(this.player, b) > 2.8 && this._lineOpen(enemy, b, 0.05));
       if (barrier) {
+        enemy.yaw = Math.atan2(barrier.x - enemy.x, barrier.z - enemy.z);
         if (enemy.attackTimer <= 0) {
-          barrier.integrity--; enemy.attackTimer = enemy.type === 'brute' ? 0.65 : 1.2;
-          this._emit('barricadehit', { id: barrier.id, integrity: barrier.integrity, x: barrier.x, z: barrier.z });
+          barrier.integrity--; enemy.attackTimer = enemy.type === 'brute' ? 0.65 : 1.2; enemy.attackPose = 0.38;
+          this._emit('barricadehit', { id: barrier.id, enemyId: enemy.id, integrity: barrier.integrity, x: barrier.x, z: barrier.z });
         }
         continue;
       }
       if (toPlayer < (enemy.type === 'brute' ? 1.55 : 1.25) && this._lineOpen(enemy, this.player, 0.05)) {
         if (enemy.attackTimer <= 0) {
-          enemy.attackTimer = enemy.type === 'runner' ? 0.9 : 1.25;
+          enemy.attackTimer = enemy.type === 'runner' ? 0.9 : 1.25; enemy.attackPose = 0.38;
           this._emit('attack', { id: enemy.id, x: enemy.x, z: enemy.z });
           this._hurt(enemy.type === 'brute' ? 28 : 16, enemy);
           if (this.phase === 'gameover') break;
@@ -357,8 +362,11 @@ export class Simulation {
     const traces = []; let shotConnected = false;
     for (let pellet = 0; pellet < weapon.pellets; pellet++) {
       const ray = this._spread(direction, spread);
-      let nearest = weapon.range, hitEnemy = null, headshot = false;
-      for (const obstacle of this.world.obstacles) nearest = Math.min(nearest, rayBox(origin, ray, obstacle, nearest));
+      let nearest = weapon.range, hitEnemy = null, headshot = false, worldHit = false;
+      for (const obstacle of [...this.world.obstacles, ...this.world.shotObstacles]) {
+        const hit = rayBox(origin, ray, obstacle, nearest);
+        if (hit < nearest) { nearest = hit; worldHit = true; }
+      }
       for (const enemy of this.enemies) {
         if (enemy.dead) continue;
         const brute = enemy.type === 'brute';
@@ -374,7 +382,8 @@ export class Simulation {
         const falloff = weapon.id === 'shotgun' ? clamp(1 - nearest / 55, 0.35, 1) : 1;
         this._damageEnemy(hitEnemy, weapon.damage * (weapon.upgraded ? 1.85 : 1) * (headshot ? 2.65 : 1) * falloff, { headshot, position, direction: ray, source: weapon.id });
       }
-      traces.push({ origin: { ...origin }, end: position, hit: !!hitEnemy, headshot, enemyId: hitEnemy?.id ?? null });
+      traces.push({ origin: { ...origin }, end: position, hit: !!hitEnemy, headshot,
+        impact: hitEnemy ? 'enemy' : worldHit ? 'world' : 'range', enemyId: hitEnemy?.id ?? null });
     }
     if (shotConnected) this.shotsHit++;
     this._emit('shoot', { weapon: weapon.id, weaponId: weapon.id, upgraded: weapon.upgraded, origin: { ...origin }, direction: { ...direction }, aiming, traces, hits: traces.filter(t => t.hit), endPoint: traces[0].end, ammo: weapon.ammo });
@@ -427,12 +436,13 @@ export class Simulation {
   melee() {
     if (!this.active || this.meleeCooldown > 0) return false;
     this.meleeCooldown = 0.72;
-    const direction = this._lookDirection();
+    // Melee uses horizontal facing: camera pitch must not shrink its cone.
+    const direction = { x: -Math.sin(this.player.yaw), y: 0, z: -Math.cos(this.player.yaw) };
     let closest = null, nearest = 2.0;
     for (const enemy of this.enemies) {
       if (enemy.dead) continue;
       const dx = enemy.x - this.player.x, dz = enemy.z - this.player.z, d = Math.hypot(dx, dz);
-      if (d < nearest && (dx * direction.x + dz * direction.z) / Math.max(d, 0.01) > 0.35 && this._lineOpen(this.player, enemy, 0.04)) { closest = enemy; nearest = d; }
+      if (d < nearest && (d < 0.01 || (dx * direction.x + dz * direction.z) / d > 0.35) && this._lineOpen(this.player, enemy, 0.04)) { closest = enemy; nearest = d; }
     }
     this._emit('melee', { hit: !!closest, id: closest?.id, direction });
     if (closest) this._damageEnemy(closest, 100, { direction, source: 'melee' });
@@ -547,7 +557,8 @@ export class Simulation {
     else if (barrier) { prompt = barrier.integrity >= barrier.maxIntegrity ? 'BARRICADE SECURE' : 'REPAIR BARRICADE · +25'; enabled = barrier.integrity < barrier.maxIntegrity; actionCost = 0; }
     else if (type === 'health' || type === 'medic') { prompt = 'RESTORE HEALTH'; enabled = this.player.health < this.player.maxHealth; }
     else if (type === 'armor') { prompt = this.player.maxHealth >= 150 ? 'ARMOR EQUIPPED' : 'BUY TRAUMA ARMOR'; enabled = this.player.maxHealth < 150; }
-    return { ...s, cost: actionCost, prompt, enabled, distance: range, affordable: this.player.points >= actionCost, integrity: barrier?.integrity, maxIntegrity: barrier?.maxIntegrity };
+    return { ...s, cost: actionCost, prompt, enabled, distance: range, affordable: this.player.points >= actionCost,
+      integrity: barrier?.integrity, maxIntegrity: barrier?.maxIntegrity, repairCooldown: barrier?.cooldown ?? 0 };
   }
 
   interact() {

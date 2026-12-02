@@ -60,6 +60,15 @@ export function createBunkerLayout() {
   return {
   bounds: { minX: -17.6, maxX: 17.6, minZ: -21.5, maxZ: 21.4 },
   obstacles: [],
+  // Bullet surfaces correspond to the sealed perimeter and tiled floor.
+  // They stay separate from movement/navigation bounds and leave roof openings clear.
+  shotObstacles: [
+    { minX: -18.7, maxX: -17.69, minY: 0, maxY: 9, minZ: -22.5, maxZ: 22.5 },
+    { minX: 17.69, maxX: 18.7, minY: 0, maxY: 9, minZ: -22.5, maxZ: 22.5 },
+    { minX: -18.7, maxX: 18.7, minY: 0, maxY: 9, minZ: -22.5, maxZ: -21.65 },
+    { minX: -18.7, maxX: 18.7, minY: 0, maxY: 9, minZ: 21.65, maxZ: 22.5 },
+    { minX: -19, maxX: 19, minY: -0.52, maxY: 0.035, minZ: -23, maxZ: 23 },
+  ],
   stations: [
     { id: 'power', type: 'power', x: -14, z: -16, cost: 1000, label: 'RESTORE POWER' },
     { id: 'smg', type: 'smg', x: -16, z: 15, cost: 1200, label: 'MP-40 / SUBMACHINE GUN' },
@@ -67,7 +76,7 @@ export function createBunkerLayout() {
     { id: 'ammo', type: 'ammo', x: 14, z: 17, cost: 300, label: 'AMMUNITION' },
     { id: 'upgrade', type: 'upgrade', x: -15, z: 2.8, cost: 2500, label: 'OVERCLOCK WEAPON' },
     { id: 'health', type: 'health', x: 0, z: 19.3, cost: 200, label: 'FIELD MEDIC' },
-    { id: 'repair', type: 'repair', x: -16, z: 7, cost: 0, label: 'REPAIR BARRICADE' },
+    { id: 'repair', type: 'repair', x: -16, z: 7, cost: 0, integrity: 3, maxIntegrity: 6, label: 'REPAIR BARRICADE' },
   ],
   spawnPoints: [
     { x: -16.7, z: -20.1 }, { x: 16.7, z: -19.4 }, { x: -16.3, z: -7.4 },
@@ -270,7 +279,8 @@ export class BunkerWorld {
         this._box(side * 17.62, 1.38, z, 0.8, 0.23, 3.9, m.concrete);
         this._box(side * 17.62, 3.79, z, 0.8, 0.25, 3.9, m.concrete);
         for (let j = -1; j <= 1; j++) this._box(side * 17.5, 2.6, z + j * 0.9, 0.17, 2.45, 0.10, m.steel);
-        for (let j = 0; j < 4; j++) this._box(side * 17.35, 1.85 + j * 0.42, z, 0.16, 0.21, 3.65, m.wood, 0.6 + r() * 0.6, (r() - 0.5) * 0.05);
+        if (side === -1 && z === 7) this._buildBarricadePlanks();
+        else for (let j = 0; j < 4; j++) this._box(side * 17.35, 1.85 + j * 0.42, z, 0.16, 0.21, 3.65, m.wood, 0.6 + r() * 0.6, (r() - 0.5) * 0.05);
       }
     }
     for (let side of [-1, 1]) {
@@ -311,6 +321,33 @@ export class BunkerWorld {
     for (const y of [0.4, 1.8, 4.1, 5.3]) this._box(0, y, -21.25, 6.4, 0.12, 0.14, m.rust);
     this._box(0, 2.7, -21.07, 0.13, 5.2, 0.2, m.rust);
     this._sign('SEKTOR 04', 'QUARANTÄNE  ·  ZUTRITT VERBOTEN', 0, 6.55, -21.4, 5.8, 1.1, 0);
+  }
+
+  _buildBarricadePlanks() {
+    const station = this.collision.stations.find(s => s.id === 'repair');
+    // Headless map fixtures may supply placeholder stations.
+    if (!station) return;
+    this.barricadePlanks ||= new Map();
+    const mesh = new THREE.InstancedMesh(BOX, this.mat.wood, station.maxIntegrity);
+    mesh.name = 'Repairable west window planks'; mesh.castShadow = true; mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    for (let j = 0; j < station.maxIntegrity; j++) {
+      dummy.position.set(-17.35, 1.64 + j * 0.36, station.z);
+      dummy.rotation.set((j % 2 ? -1 : 1) * 0.035, 0, 0);
+      dummy.scale.set(0.16, 0.22, 3.65); dummy.updateMatrix();
+      mesh.setMatrixAt(j, dummy.matrix);
+      mesh.setColorAt(j, new THREE.Color().setScalar(0.72 + (j % 3) * 0.12));
+    }
+    mesh.instanceMatrix.needsUpdate = true; mesh.instanceColor.needsUpdate = true;
+    mesh.count = station.integrity; this.root.add(mesh);
+    this.barricadePlanks.set(station.id, { mesh, initial: station.integrity, max: station.maxIntegrity });
+  }
+
+  syncBarricades(barricades = []) {
+    for (const [id, view] of this.barricadePlanks || []) {
+      const state = barricades.find(b => b.id === id);
+      view.mesh.count = clamp(Math.trunc(state?.integrity ?? view.initial), 0, view.max);
+    }
   }
 
   _furnace() {

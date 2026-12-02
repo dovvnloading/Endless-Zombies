@@ -45,7 +45,7 @@ A cleared wave grants a points bonus, replenishes some grenades, and starts a tw
 
 Power restoration unlocks the upgrade station. Upgrading improves the active weapon once, increasing magazine size and damage. Ammunition can be replenished through stations and pickups. Health recovers after the player avoids damage for a period, with medical purchases and pickups providing additional recovery paths.
 
-Repair stations hold plank integrity independently from their visual representation. Repairs award a small amount of points, have a cooldown, and stop awarding points when the barricade is full. Nearby enemies spend time attacking intact planks before pursuing a more distant player.
+The west repair station renders one plank per integrity point, including destruction and restoration on restart. Repairs award a small amount of points, have a cooldown, and stop awarding points when the barricade is full. Nearby enemies with unobstructed access face the barricade and spend time attacking intact planks before pursuing a more distant player. The window is still a sealed wall: these planks are a repairable distraction mechanic, not a traversable doorway.
 
 ## Runtime architecture
 
@@ -64,7 +64,7 @@ The simulation has no dependency on the DOM, Three.js, or Web Audio. It accepts 
 
 `Simulation` accepts an injected random source and event callback. Its public commands include `start`, `pause`, `update`, `shoot`, `reload`, `switchWeapon`, `melee`, `grenade`, `interact`, and `snapshot`. World configuration is passed through `setWorld`. The HUD reads a snapshot containing health, stamina, ammunition, points, round state, reload progress, and the nearest station's prompt.
 
-Events such as `shoot`, `hit`, `kill`, `damage`, `explosion`, `reload`, `wave`, and `purchase` carry presentation data without requiring a specific renderer. Shoot events include trace endpoints; impact events include positions, target identity, damage context, and headshot status. This boundary makes it possible to change visual quality or sound design without changing combat results.
+Events such as `shoot`, `hit`, `kill`, `damage`, `explosion`, `reload`, `wave`, and `purchase` carry presentation data without requiring a specific renderer. Shoot events include trace endpoints and an explicit enemy/world/range impact classification; the renderer emits surface sparks only for actual world impacts. The browser fires from the displayed camera's origin and center direction. Enemy swipe animation follows simulation attack state, and distinct pickup silhouettes communicate reward type. Impact events include positions, target identity, damage context, and headshot status. This boundary makes it possible to change visual quality or sound design without changing combat results.
 
 ### Time and lifecycle
 
