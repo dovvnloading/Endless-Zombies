@@ -100,7 +100,9 @@ export class Simulation {
     this.world = {
       bounds,
       obstacles: (world.obstacles || []).map(o => ({ ...o })),
-      // Decorative perimeter surfaces stop rays without changing walking bounds.
+      // Physical projectile-only geometry replaces movement-only footprints.
+      projectileObstacles: (world.projectileObstacles || []).map(o => ({ ...o })),
+      // Legacy ray-only perimeter and barricade surfaces retain their behavior.
       shotObstacles: (world.shotObstacles || []).map(o => ({ ...o })),
       stations: (world.stations || []).map(s => ({ ...s })),
       spawnPoints: (world.spawnPoints?.length ? world.spawnPoints : DEFAULT_WORLD.spawnPoints).map(p => ({ ...p })),
@@ -345,6 +347,12 @@ export class Simulation {
     return true;
   }
 
+  // Shared physical geometry for hitscan, grenade sweeps and blast occlusion.
+  // Ordinary obstacles still serve both movement and projectiles.
+  _projectileSurfaces() {
+    return [...this.world.obstacles.filter(o => !o.movementOnly), ...this.world.projectileObstacles];
+  }
+
   shoot({ origin, direction, aiming = false } = {}) {
     if (!this.active || this.reloadTimer > 0 || this.shotCooldown > 0) return false;
     const weapon = this.weapon;
@@ -362,7 +370,7 @@ export class Simulation {
     // Resolve dynamic surfaces once per shot, not once per shotgun pellet.
     const shotObstacles = this.world.shotObstacles.filter(o => o.barrierId == null ||
       this.barricades.some(b => b.id === o.barrierId && o.plankIndex < b.integrity));
-    const obstacles = [...this.world.obstacles, ...shotObstacles];
+    const obstacles = [...this._projectileSurfaces(), ...shotObstacles];
     for (let pellet = 0; pellet < weapon.pellets; pellet++) {
       const ray = this._spread(direction, spread);
       let nearest = weapon.range, hitEnemy = null, headshot = false, worldHit = false;
@@ -464,6 +472,8 @@ export class Simulation {
   }
 
   _updateGrenades(dt) {
+    if (!this.projectiles.length) return;
+    const obstacles = this._projectileSurfaces();
     for (const grenade of this.projectiles) {
       const step = Math.min(dt, Math.max(0, grenade.life));
       grenade.life -= step; grenade.age += step;
@@ -482,7 +492,7 @@ export class Simulation {
           const t = (boundary - grenade[axis]) / delta[axis];
           if (t >= -1e-8 && t <= 1) consider({ t: Math.max(0, t), axis, sign });
         }
-        for (const obstacle of this.world.obstacles) consider(sweepBox(grenade, delta, obstacle, r));
+        for (const obstacle of obstacles) consider(sweepBox(grenade, delta, obstacle, r));
         const t = hit ? hit.t : 1;
         grenade.x += delta.x * t; grenade.y += delta.y * t; grenade.z += delta.z * t;
         if (!hit) break;
@@ -505,7 +515,7 @@ export class Simulation {
 
   _blastClear(origin, target) {
     const direction = { x: target.x - origin.x, y: target.y - origin.y, z: target.z - origin.z };
-    return !this.world.obstacles.some(o => rayBox(origin, direction, o, 1) < 1);
+    return !this._projectileSurfaces().some(o => rayBox(origin, direction, o, 1) < 1);
   }
 
   _explode(grenade) {

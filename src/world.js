@@ -75,6 +75,8 @@ export function createBunkerLayout() {
   return {
   bounds: { minX: -17.6, maxX: 17.6, minZ: -21.5, maxZ: 21.4 },
   obstacles: [],
+  // Height-accurate physical surfaces for assets with conservative movement footprints.
+  projectileObstacles: [],
   // Bullet surfaces correspond to the sealed perimeter and tiled floor.
   // They stay separate from movement/navigation bounds and leave roof openings clear.
   shotObstacles: [
@@ -228,8 +230,23 @@ export class BunkerWorld {
     this.batches.get(material).push({ x, y, z, sx, sy, sz, tint, rotation });
   }
 
-  _solid(x, z, sx, sz, height = 2, baseY = 0) {
-    this.collision.obstacles.push({ minX: x - sx / 2, maxX: x + sx / 2, minZ: z - sz / 2, maxZ: z + sz / 2, minY: baseY, maxY: baseY + height });
+  _solid(x, z, sx, sz, height = 2, baseY = 0, { movementOnly = false } = {}) {
+    const bounds = { minX: x - sx / 2, maxX: x + sx / 2, minZ: z - sz / 2, maxZ: z + sz / 2, minY: baseY, maxY: baseY + height };
+    if (movementOnly) bounds.movementOnly = true;
+    this.collision.obstacles.push(bounds);
+  }
+
+  _projectileBox(x, y, z, sx, sy, sz) {
+    (this.collision.projectileObstacles ||= []).push({
+      minX: x - sx / 2, maxX: x + sx / 2, minY: y - sy / 2, maxY: y + sy / 2,
+      minZ: z - sz / 2, maxZ: z + sz / 2,
+    });
+  }
+
+  // Draw and register a physical box from the same dimensions.
+  _physicalBox(x, y, z, sx, sy, sz, material, tint = 1) {
+    this._box(x, y, z, sx, sy, sz, material, tint);
+    this._projectileBox(x, y, z, sx, sy, sz);
   }
 
   _mesh(geometry, material, x, y, z) {
@@ -318,10 +335,11 @@ export class BunkerWorld {
     }
     // Massive load-bearing columns, with flanges and narrow broken voxel edges.
     for (const x of [-10.5, 10.5]) for (const z of [-12, 7]) {
-      this._box(x, 4.25, z, 1.05, 8.5, 1.05, m.concrete, 0.92);
-      this._box(x, 0.25, z, 1.65, 0.5, 1.65, m.concrete, 0.7);
-      this._box(x, 8.45, z, 1.7, 0.45, 1.7, m.concrete, 0.8);
-      this._solid(x, z, 1.65, 1.65, 9);
+      this._physicalBox(x, 4.25, z, 1.05, 8.5, 1.05, m.concrete, 0.92);
+      this._physicalBox(x, 0.25, z, 1.65, 0.5, 1.65, m.concrete, 0.7);
+      this._physicalBox(x, 8.45, z, 1.7, 0.45, 1.7, m.concrete, 0.8);
+      // Keep the wide plinth footprint for upright actors, not projectile cover.
+      this._solid(x, z, 1.65, 1.65, 9, 0, { movementOnly: true });
       for (let j = 0; j < 24; j++) {
         this._box(x + (r() - 0.5) * 1.05, r() * 8.2, z - 0.56, 0.07 + r() * 0.17, 0.08 + r() * 0.2, 0.07, m.masonry, 0.55 + r() * 0.65);
       }
@@ -475,12 +493,16 @@ export class BunkerWorld {
       this._solid(side * 13.45, 2.0, 3.9, 0.7, 1);
     }
     // Rusted gurney beside the medic station.
-    this._box(3.3, 0.85, 19.5, 0.85, 0.15, 2.3, m.sandbag, 0.6);
+    this._physicalBox(3.3, 0.85, 19.5, 0.85, 0.15, 2.3, m.sandbag, 0.6);
     for (const x of [2.9, 3.7]) for (const z of [18.65, 20.35]) {
-      this._box(x, 0.43, z, 0.065, 0.75, 0.065, m.steel);
-      this._mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.055, 8), m.grime, x, 0.1, z).rotation.z = Math.PI / 2;
+      this._physicalBox(x, 0.43, z, 0.065, 0.75, 0.065, m.steel);
+      const wheelRadius = 0.11, wheelWidth = 0.055;
+      this._mesh(new THREE.CylinderGeometry(wheelRadius, wheelRadius, wheelWidth, 8), m.grime, x, 0.1, z).rotation.z = Math.PI / 2;
+      // Tight AABB of the wheel after its quarter-turn about Z.
+      this._projectileBox(x, 0.1, z, wheelWidth, wheelRadius * 2, wheelRadius * 2);
     }
-    this._solid(3.3, 19.5, 1, 2.4, 1.1);
+    // Actors still cannot walk through the bed; its underside is open to projectiles.
+    this._solid(3.3, 19.5, 1, 2.4, 1.1, 0, { movementOnly: true });
     this._box(3.3, 0.95, 19.3, 0.54, 0.04, 1.3, m.blood);
     // A broken signal cabinet with physically modelled buttons and meters.
     this._box(-16.4, 1.4, -1.6, 0.8, 2.8, 1.7, m.darkSteel);
