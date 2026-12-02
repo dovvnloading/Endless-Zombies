@@ -1,3 +1,4 @@
+import { RadioChannel, radioCues } from './radio.js';
 const effects = ['duct-answer', 'shambler-breath', 'runner-inhale', 'brute-call', 'breach', 'wet-impact', 'contactor', 'carrier-bed'];
 
 function asset(name) {
@@ -20,7 +21,12 @@ export class EncounterAudio {
     this.musicGain = context.createGain();
     this.musicGain.gain.value = 0;
     this.musicSource = context.createMediaElementSource(this.music);
-    this.musicSource.connect(this.musicGain).connect(output);
+    const musicDuck = context.createGain();
+    this.musicSource.connect(this.musicGain).connect(musicDuck).connect(output);
+    const speech = context.createGain();
+    speech.gain.value = .80;
+    speech.connect(output);
+    this.radio = new RadioChannel(context, speech, musicDuck, this.buffers);
   }
   start() {
     this.stop();
@@ -29,15 +35,19 @@ export class EncounterAudio {
     this.answered = false;
     this.player = null;
     this.age = 0;
+    this.radio.request('opening');
     this.music.currentTime = 0;
     this.resume();
     if (!this.loading) {
-      this.loading = Promise.all(effects.map(async key => {
+      const load = async key => {
         try {
           const response = await fetch(asset(key + '.ogg'));
           if (response.ok) this.buffers.set(key, await this.context.decodeAudioData(await response.arrayBuffer()));
         } catch { /* The game's synthesized mix remains available offline. */ }
-      }));
+      };
+      this.loading = Promise.all(Object.keys(radioCues).map(key => load('radio-' + key)))
+        .then(() => { this.radioReady = true; });
+      void Promise.all(effects.map(load));
     }
   }
   resume() {
@@ -48,6 +58,7 @@ export class EncounterAudio {
   }
   pause() {
     this.paused = true;
+    this.radio.pause();
     this.music.pause();
     for (const voice of this.active) voice.stop();
     this.active.clear();
@@ -56,6 +67,7 @@ export class EncounterAudio {
   stop() {
     this.running = false;
     this.pause();
+    this.radio.reset();
     this.nextCue.clear();
     this.musicGain.gain.cancelScheduledValues(this.context.currentTime);
     this.musicGain.gain.setValueAtTime(0, this.context.currentTime);
@@ -85,6 +97,7 @@ export class EncounterAudio {
     if (!this.running || this.paused) return;
     this.player = player;
     this.age += dt;
+    if (this.radioReady && this.age > .45) this.radio.update();
     if (!this.bed) this.bed = this.play('carrier-bed', .08, null, 0, true);
     if (this.age > 1.2 && !this.answered) this.answered = !!this.play('duct-answer', .25, { x: -4, z: 6 });
     let closest, distance = Infinity, nearby = 0;
@@ -105,6 +118,9 @@ export class EncounterAudio {
     }
   }
   event(event) {
+    if (!this.running || this.paused) return;
+    if (event.type === 'power') this.radio.request('power');
+    if (event.type === 'spawn' && event.enemy?.type === 'brute') this.radio.request('brute');
     if (event.type === 'kill' && this.gore) this.play('wet-impact', .34, event, .28);
     if (event.type === 'barricadehit' && event.integrity === 0) this.play('breach', .54, event, 2);
     if (event.type === 'power') this.play('contactor', .38, { x: -14, z: -16 });

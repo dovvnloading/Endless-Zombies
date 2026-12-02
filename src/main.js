@@ -107,7 +107,10 @@ function startRun(){
   if(!ready)return;
   // These calls stay in the user activation so browsers can unlock sound/capture.
   void audio.unlock();audio.setPaused(false);audio.setMuted(false);
-  if(audio.encounter){audio.encounter.gore=settings.gore;audio.encounter.start();}
+  if(audio.encounter){
+    audio.encounter.radio.onCaption=text=>{byId('radio-caption').textContent=text;};
+    audio.encounter.gore=settings.gore;audio.encounter.start();
+  }
   actors.reset();weaponView.reset();audio.resetWeaponHandling();sim.start();setMode('playing');resetInput();
   world.syncBarricades(sim.barricades);world.syncStations(sim.stationStates());engine.camera.fov=76;
   yaw=sim.player.yaw;pitch=0;damage=shake=hitTime=scoreTime=0;stepPhase=0;flashlightOn=true;

@@ -127,6 +127,15 @@ These automated checks do not prove image quality, input feel, WebGL driver comp
 
 GitHub Actions runs validation for pull requests. A successful main-branch build stages the runtime into `_site`, uploads a Pages artifact, and deploys through the `github-pages` environment. The Pages source must be set to GitHub Actions. GitHub's [custom workflow documentation](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages) describes the hosting configuration; the workflow is included in the repository for reproducibility.
 
+## Radio casting and direction
+
+| Character | ElevenLabs v4 voice | Direction |
+| --- | --- | --- |
+| Lt Vale, station operator | Maven – True Crime & Mystery Narrator (`OtHu0lbpdNTqJVqaxDtR`) | A controlled, quiet count at first contact. After power returns, let the pause between receiver and transmitter carry her realization. |
+| Keller, sentry | Raspy – Convincing and Weary Narrator (`HL6h30e2Rd3SQjMZu1Wz`) | Exhaustion on the locked-door reply, then a short, urgent warning at the first brute. The rough voice distinguishes him over the same radio filter. |
+
+Keep the opening as a single two-speaker take. Keller waits for Vale to finish. The generator and brute lines enter a queue so each can finish if both events occur together. Each plays once per run. Captions follow the speaker change and pausing preserves the position in the take.
+
 ## Expansion plan
 
 ### 1. Tune the existing arena

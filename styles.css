@@ -12,3 +12,6 @@
 
 #touch-light{left:20px;top:78px}
 #lamp-status{flex-basis:100%;text-align:center;color:#a8b3a7;letter-spacing:1px;font-size:7px}
+
+#radio-caption{position:absolute;bottom:23%;left:50%;transform:translateX(-50%);padding:.5em .85em;max-width:85%;width:max-content;background:#071010db;color:#f2ead7;border-left:2px solid #b98057;font:clamp(12px,1.5vw,16px)/1.45 var(--mono);text-align:center;pointer-events:none}#radio-caption:empty{display:none}
+@media(pointer:coarse){#radio-caption{bottom:auto;top:16%;max-width:72%}}

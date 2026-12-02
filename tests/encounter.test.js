@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { RadioChannel } from '../src/radio.js';
 import { DragLook } from '../src/input-state.js';
 import { EncounterAudio } from '../src/encounter-audio.js';
 
@@ -30,4 +31,57 @@ test('one combat score rises with nearby enemies and falls at wave clear', () =>
   audio.update(.1, player, [contact], true);
   audio.update(.1, player, [contact], false);
   assert.deepEqual(gains, [.34, 0]);
+});
+
+test('pausing mid-exchange resumes the recording and caption at the same offset', () => {
+  const starts = [], duckLevels = [];
+  const context = {
+    currentTime: 0,
+    createBufferSource() {
+      return { connect() {}, stop() {}, disconnect() {}, start(_, offset) { starts.push(offset); } };
+    },
+  };
+  const duck = { gain: { setTargetAtTime(level) { duckLevels.push(level); } } };
+  const radio = new RadioChannel(context, {}, duck, new Map([['radio-opening', { duration: 5.72 }]]));
+  radio.request('opening');
+  radio.update();
+  assert.match(radio.text, /LT VALE/);
+  context.currentTime = 3.2;
+  radio.update();
+  assert.match(radio.text, /KELLER/);
+  radio.pause();
+  assert.equal(radio.text, '');
+  context.currentTime = 20;
+  radio.update();
+  assert.match(radio.text, /KELLER/);
+  assert.deepEqual(starts, [0, 3.2]);
+  context.currentTime = 23;
+  radio.update();
+  assert.equal(radio.text, '');
+  assert.equal(duckLevels.at(-1), 1);
+});
+
+test('power and first brute queue once, have caption fallback and reset on retry', () => {
+  const context = { currentTime: 0 };
+  const radio = new RadioChannel(context, {}, { gain: { setTargetAtTime() {} } }, new Map());
+  const audio = Object.assign(Object.create(EncounterAudio.prototype), { radio, running: true, play() {} });
+  const brute = { type: 'spawn', enemy: { type: 'brute' } };
+  audio.event({ type: 'power' });
+  audio.event(brute);
+  audio.event(brute);
+  radio.update();
+  assert.match(radio.text, /transmitter/);
+  context.currentTime = 4;
+  radio.update();
+  radio.update();
+  assert.match(radio.text, /grating/);
+  context.currentTime = 6;
+  radio.update();
+  audio.event(brute);
+  radio.update();
+  assert.equal(radio.text, '');
+  radio.reset();
+  audio.event(brute);
+  radio.update();
+  assert.match(radio.text, /grating/);
 });
