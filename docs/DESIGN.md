@@ -57,6 +57,7 @@ The application ships as native JavaScript ES modules. There is no bundler, npm 
 | Game state | `simulation.js` | Owns player, enemies, projectiles, pickups, waves, points, and interactions |
 | Environment | `world.js` | Builds the visible arena and supplies matching bounds, obstacles, spawn points, and stations |
 | Actors and effects | `actors.js` | Reflects simulation state through models, animation, weapon response, gore, and transient effects |
+| Weapon choreography | `weapon-motion.js` | Samples recoil and reload poses without changing gameplay state |
 | Rendering | `renderer.js` | Draws the scene and applies image treatment |
 | Sound | `audio.js` | Converts gameplay and movement events into locally synthesized audio |
 
@@ -92,6 +93,18 @@ Each zombie uses a skeleton-driven instanced mesh for its voxel pieces, with sep
 
 All geometry and textures are generated locally. The game does not rely on downloaded photographic texture sets, remote models, prerecorded music, or an external content service. Expanding the visual scope should preserve that deterministic loading behavior or explicitly revise the asset pipeline.
 
+### Weapon handling
+
+The first-person rig separates the firing hand, support hand, magazine, slide, bolt, pump, and reload shell. These parts share the existing cube geometry and materials, adding a bounded handful of instanced draws. Disposal releases instance buffers while preserving geometry shared with actors and effects.
+
+`weapon-motion.js` owns pure, eased pose curves. Pistol and SMG reloads have presentation, removal, seating, action, and recovery phases. The shotgun cycles its fore-end after firing and brings shells to the loading port during reload. Shell count is bounded by the upgraded shotgun's ten-round magazine. The application latches the presentation count at reload start so an ammunition pickup cannot change the hand loop halfway through or desynchronize it from the foley. Actual reserve transfer remains the simulation's responsibility at completion.
+
+Recoil impulses overlap under automatic fire with a bounded six-shot history. The first rendered shot retains its impulse and flash even on a slow frame, while the mechanical clock consumes the same capped 100 ms frame delta as the application. The pump finishes before the existing 820 ms firing interval. Viewmodel movement never changes camera orientation or the authoritative hit ray. Look lag and gait fade out at full aim; sprint and weapon-raise poses ease into place.
+
+Reload foley is emitted when authoritative progress crosses a phase, with no delayed reload queue. Pauses, switches, purchases that refill the weapon, upgrades, death, and restart clear or resynchronize the sound cursor. Canceled reloads immediately restore loading parts. Reduced motion removes animated handling and impulses; a static open pistol slide still communicates an empty magazine.
+
+For a manual visual pass, inspect each gun while idle, aiming, firing, empty, reloading, and sprinting. Check a partial shotgun load, an upgraded ten-round load, a switch during reload, pause/resume during pumping, and enabling reduced motion mid-action. Verify the support hand reaches its mechanism, the working parts stay within view, and the sights return to center. Automated pose and timing tests cannot establish image quality or device frame rate.
+
 ### Audio
 
 Web Audio generates and mixes the soundscape. Layered noise, oscillators, filters, envelopes, and generated reverberation create gunshots, impacts, mechanical details, footsteps, creature sounds, and ambience. A master gain, filtering, and compression control the mix. Transient voices are bounded and cleaned up, and the system can pause or mute independently from the simulation.
@@ -126,7 +139,7 @@ Introduce connected bunker sectors, unlockable routes, objective-driven power re
 
 ### 3. Deepen combat
 
-Add weapon-specific reload animation, richer enemy reactions, more distinct elite attacks, additional weapon choices, and clearer upgrade identities. Improve body-part damage only when the simulation and visual state agree. Continue to bound particles, decals, corpses, and audio voices during long runs.
+Extend the authored handling to future weapons, add richer enemy reactions and more distinct elite attacks, and clarify upgrade identities. Improve body-part damage only when the simulation and visual state agree. Continue to bound particles, decals, corpses, and audio voices during long runs.
 
 ### 4. Produce a larger release
 

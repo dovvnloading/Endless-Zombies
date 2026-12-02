@@ -20,7 +20,7 @@ if(!records||typeof records!=='object')records={round:0,kills:0,time:0};
 for(const k of ['round','kills','time'])records[k]=Number.isFinite(Number(records[k]))?Math.max(0,Number(records[k])):0;
 let engine,world,actors,weaponView,audio,sim,THREE,flashlight,flashTarget;
 let mode='menu',ready=false,yaw=0,pitch=0,frameTime=0,last=performance.now(),hudTimer=0;
-let damage=0,shake=0,hitTime=0,scoreTime=0,announcementTime=0,tutorialTime=0;
+let damage=0,shake=0,hitTime=0,scoreTime=0,announcementTime=0,tutorialTime=0,reloadRounds=0;
 let isTouch=matchMedia('(pointer:coarse)').matches,mouseFireHeld=false,aiming=false,dragging=false,lockPending=false;
 let flashlightOn=true,menuAudio=false,renderTime=0,stepPhase=0,lookLast=null;
 const keys=new Set(),touch={forward:0,strafe:0};
@@ -106,7 +106,7 @@ function startRun(){
   if(!ready)return;
   // These calls stay in the user activation so browsers can unlock sound/capture.
   void audio.unlock();audio.setPaused(false);audio.setMuted(false);
-  actors.reset();weaponView.reset();sim.start();setMode('playing');resetInput();
+  actors.reset();weaponView.reset();audio.resetWeaponHandling();sim.start();setMode('playing');resetInput();
   world.syncBarricades(sim.barricades);engine.camera.fov=76;
   yaw=sim.player.yaw;pitch=0;damage=shake=hitTime=scoreTime=0;stepPhase=0;flashlightOn=true;
   hide('menu');hide('menu-shade');hide('pause-screen');hide('death-screen');hide('error-screen');hide('hud',false);
@@ -131,7 +131,7 @@ function resumeRun(){
 }
 function returnToMenu(){
   if(!ready)return;
-  recordRun();setMode('menu');resetInput();releasePointer();sim.reset();actors.reset();weaponView.reset();world.syncBarricades(sim.barricades);
+  recordRun();setMode('menu');resetInput();releasePointer();sim.reset();actors.reset();weaponView.reset();audio.resetWeaponHandling();world.syncBarricades(sim.barricades);
   damage=shake=hitTime=scoreTime=announcementTime=0;el.announcement.classList.remove('visible');
   hide('hud');hide('pause-screen');hide('death-screen');hide('menu',false);hide('menu-shade',false);
   document.body.classList.remove('aiming','low-health');weaponView.setVisible(false);flashlight.visible=false;
@@ -159,6 +159,8 @@ function scorePopup(text,headshot=false){
 }
 function onGameEvent(event){
   if(!engine)return;
+  // Keep hand choreography and foley together if reserve changes during a reload.
+  if(event.type==='reload')reloadRounds=Math.min(sim.weapon.magSize-sim.weapon.ammo,sim.weapon.reserve);
   actors?.event(event,engine.camera);weaponView?.event(event);audio?.event(event);
   if(event.type==='shoot')shake=Math.max(shake,settings.reducedMotion?0:event.weaponId==='shotgun'?.48:.18);
   else if(event.type==='hit'){
@@ -367,7 +369,10 @@ function frame(now){
         updateCamera(dt);
         if((mouseFireHeld&&sim.weapon.automatic)||pointers.held('touch-fire'))shoot();
         document.body.classList.toggle('aiming',aiming&&!sim.reloadTimer);
-        weaponView.update(dt,{weaponId:sim.weapon.id,aiming,moving:sim.player.moving,sprinting:sim.player.sprinting,reloading:sim.reloadTimer>0,reloadProgress:sim.reloadTimer?1-sim.reloadTimer/sim.reloadDuration:0,time:renderTime});
+        const handling={weaponId:sim.weapon.id,ammo:sim.weapon.ammo,aiming,moving:sim.player.moving,sprinting:sim.player.sprinting,
+          reloading:sim.reloadTimer>0,reloadProgress:sim.reloadTimer?1-sim.reloadTimer/sim.reloadDuration:0,
+          reloadRounds,yaw,pitch,time:renderTime};
+        weaponView.update(dt,handling);audio.updateWeapon(handling);
         let nearest=40;for(const e of sim.enemies)if(!e.dead)nearest=Math.min(nearest,Math.hypot(e.x-sim.player.x,e.z-sim.player.z));
         audio.update(dt,{health:sim.player.health,round:sim.round,threat:clamp(1-nearest/14,0,1),moving:sim.player.moving,sprinting:sim.player.sprinting});
         hudTimer-=dt;if(hudTimer<=0){updateHud();hudTimer=.08;}
