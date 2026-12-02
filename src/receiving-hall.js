@@ -53,7 +53,7 @@ export function receivingMaterials() {
   };
 }
 
-function strut(w, a, b, width, depth, mat) {
+export function strut(w, a, b, width, depth, mat) {
   const direction = new THREE.Vector3(b[0]-a[0], b[1]-a[1], b[2]-a[2]);
   const mesh = w._mesh(new THREE.BoxGeometry(width,direction.length(),depth), mat,
     (a[0]+b[0])/2, (a[1]+b[1])/2, (a[2]+b[2])/2);
@@ -61,17 +61,17 @@ function strut(w, a, b, width, depth, mat) {
   return mesh;
 }
 
-function disc(w, x, y, z, radius, depth, mat, segments = 32) {
+export function disc(w, x, y, z, radius, depth, mat, segments = 32) {
   const mesh = w._mesh(new THREE.CylinderGeometry(radius,radius,depth,segments),mat,x,y,z);
   mesh.rotation.x = Math.PI/2;
   return mesh;
 }
 
-function rim(w, x, y, z, radius, thickness, mat, segments = 32) {
+export function rim(w, x, y, z, radius, thickness, mat, segments = 32) {
   return w._mesh(new THREE.TorusGeometry(radius, thickness, 6, segments), mat, x, y, z);
 }
 
-function plate(w, x, y, z, width, height, region, angle = 0) {
+export function plate(w, x, y, z, width, height, region, angle = 0) {
   const archive = { blueprint:[0,0,512,512], anatomy:[512,0,1024,512], schedule:[0,512,512,1024], photograph:[512,512,1024,1024] };
   const regions = {dispatch:[0,0,1024,180], crane:[0,180,1024,360], clinic:[0,360,1024,540],
     diagram:[0,540,640,1024], manifest:[640,540,1024,1024]};
@@ -85,7 +85,7 @@ function plate(w, x, y, z, width, height, region, angle = 0) {
   mesh.castShadow = false;
 }
 
-function sheet(w, x, y, z, width, height, mat, angle = 0, repeat = 1) {
+export function sheet(w, x, y, z, width, height, mat, angle = 0, repeat = 1) {
   const geometry = new THREE.PlaneGeometry(width,height);
   const uv = geometry.attributes.uv;
   for (let i=0;i<uv.count;i++) uv.setX(i,uv.getX(i)*repeat);
@@ -242,7 +242,7 @@ function overheadCrane(w) {
   for(const x of [-3.7,3.7])w._box(x,10.02,-2,.12,.14,16.3,a.iron);
 }
 
-function clockwork(w, x, y, z, r, isClock) {
+export function clockwork(w, x, y, z, r, isClock, reading = -.71) {
   const a=w.receiving;
   disc(w,x,y,z,r,r*.30,a.seal,40);
   disc(w,x,y,z+r*.15,r*.927,r*.045,a.dial,40);
@@ -258,7 +258,7 @@ function clockwork(w, x, y, z, r, isClock) {
     const dx=Math.sin(t),dy=Math.cos(t);
     strut(w,[x-.14*r*dx,y-.14*r*dy,face+layer*r],[x+length*r*dx,y+length*r*dy,face+layer*r],width*r,.026*r,mat);
   }
-  hand(isClock?1.19:-.71,isClock?.54:.77,isClock?.088:.051,a.seal,.034);
+  hand(isClock?1.19:reading,isClock?.54:.77,isClock?.088:.051,a.seal,.034);
   if(isClock)hand(3.55,.79,.053,a.seal,.075);
   disc(w,x,y,face+r*.11,r*.082,r*.05,a.brass,12);
 }

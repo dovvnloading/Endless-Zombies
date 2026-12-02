@@ -1,5 +1,7 @@
 import * as THREE from '../vendor/three.module.js';
 
+import { clockwork, disc, plate, rim, sheet, strut } from './receiving-hall.js';
+
 // North is -Z. All dimensions are metres and all positions are in world space.
 export const NORTH_PORTALS = [
   { x: -10.5, width: 3.6, height: 3.32 },
@@ -96,7 +98,7 @@ function transmitterCarriage(w) {
     }
   }
   w._coverBox(0, .82, -32.5, 5.46, .1, 5.52, m.ochre, .73);
-  solid(w, 0, 1.69, -32.5, 4.28, 1.64, 3.74, m.enamel);
+  solid(w, 0, 1.69, -32.5, 4.28, 1.64, 3.74, w.receiving.enamel);
   w._coverBox(0, 2.54, -32.5, 4.5, .1, 3.89, m.darkSteel);
   for (const z of [-34.39, -30.61]) {
     w._box(0, 1.02, z, 4.18, .14, .08, m.copper);
@@ -168,32 +170,12 @@ function drum(w, x, y, z, radius, height, material) {
 }
 
 function instrumentPlate(w, x, y, z) {
-  if (typeof document === 'undefined') return;
-  const canvas = document.createElement('canvas');
-  canvas.width = 768; canvas.height = 224;
-  const c = canvas.getContext('2d');
-  c.fillStyle = '#23332f'; c.fillRect(0, 0, 768, 224);
-  c.strokeStyle = '#91876a'; c.lineWidth = 4; c.strokeRect(6, 6, 756, 212);
-  c.textAlign = 'center'; c.fillStyle = '#d7c69e'; c.font = 'bold 26px monospace';
-  c.fillText('KALTVAR   •   KURZWELLENSENDER  IV', 384, 41);
-  for (const [cx, caption, reading] of [[143, 'ANODE', .61], [384, 'GITTER', .35], [625, 'ABSTIMMUNG', .78]]) {
-    c.fillStyle = '#111814'; c.fillRect(cx - 100, 56, 200, 118);
-    c.fillStyle = '#d1bc8f'; c.fillRect(cx - 94, 62, 188, 106);
-    const needle = t => Math.PI * (1.20 + .6 * t);
-    const cy = 173;
-    c.strokeStyle = '#39362b'; c.beginPath(); c.arc(cx, cy, 85, needle(0), needle(1)); c.stroke();
-    for (let i = 0; i <= 20; i++) {
-      const a = needle(i / 20), inner = i % 5 === 0 ? 68 : 77;
-      c.beginPath(); c.moveTo(cx + inner * Math.cos(a), cy + inner * Math.sin(a));
-      c.lineTo(cx + 88 * Math.cos(a), cy + 88 * Math.sin(a)); c.lineWidth = i % 5 === 0 ? 3 : 2; c.stroke();
-    }
-    c.strokeStyle = '#8b3c28'; c.lineWidth = 4; c.beginPath(); c.moveTo(cx, cy - 6);
-    c.lineTo(cx + 83 * Math.cos(needle(reading)), cy + 83 * Math.sin(needle(reading))); c.stroke();
-    c.fillStyle = '#e1cd9e'; c.font = 'bold 18px monospace'; c.fillText(caption, cx, 200);
+  const a = w.receiving;
+  w._coverBox(x, y, z, 2.29, .68, .055, a.enamel);
+  for (const [i, offset] of [-.73, 0, .73].entries()) {
+    clockwork(w, x + offset, y + .04, z + .075, .239, false, [-.72, .25, 1.23][i]);
+    w._box(x + offset, y - .248, z + .036, .38, .05, .018, a.brass);
   }
-  const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;
-  const mat = new THREE.MeshStandardMaterial({ map: texture, roughness: .6, emissiveMap: texture, emissive: 0x60563b });
-  w._mesh(new THREE.PlaneGeometry(2.29, .68), mat, x, y, z).castShadow = false;
 }
 
 function floorsAndFrames(w) {
@@ -201,7 +183,7 @@ function floorsAndFrames(w) {
   // Individual slab edges give the floor a real-world scale while the continuous slab catches impacts.
   for (let i = 0; i < 15; i++) for (let j = 0; j < 12; j++) {
     const x = WING.west + .75 + i * 1.5, z = WING.join - .75 - j * 1.5;
-    w._box(x, .022, z, 1.485, .042, 1.485, m.floor, .68 + ((i * 17 + j * 13) % 9) * .035);
+    w._box(x, .022, z, 1.485, .042, 1.485, w.receiving.pavement, .68 + ((i * 17 + j * 13) % 9) * .035);
   }
   // Walkway marks wear away independently between rail joints.
   for (const x of [-3.10, 3.10]) for (let j = 0; j < 18; j++) {
@@ -297,12 +279,169 @@ function serviceHatch(w) {
   w._sign('PRÜFSTAND IV', 'TRÄGERWELLE  /  4,8 MHz', 5.80, 3.62, -39.95, 3.62, .72);
 }
 
+// The ventilation plant fills the end elevation above the turnaround. Its two
+// impellers have separate cowls, pitched blades and guards that cast real silhouettes.
+function ventilationPlant(w) {
+  const a=w.receiving, m=w.mat;
+  sheet(w,.88,3.12,-39.974,9.95,6.16,a.plaster,0,2.7);
+  w._coverBox(.62,3.16,-39.78,6.82,3.66,.30,a.enamel);
+  for (const x of [-1.04,2.22]) {
+    const y=3.25;
+    disc(w,x,y,-39.56,1.43,.24,a.oxide,32);
+    disc(w,x,y,-39.40,1.29,.16,a.seal,32);
+    rim(w,x,y,-39.267,1.31,.085,a.worn,32);
+    for (let i=0;i<7;i++) {
+      const blade=new THREE.Shape();
+      blade.moveTo(.12,-.12);blade.lineTo(.76,-.32);
+      blade.quadraticCurveTo(1.16,-.38,1.18,-.04);
+      blade.lineTo(1.12,.24);blade.quadraticCurveTo(.62,.11,.16,.12);blade.closePath();
+      const mesh=w._mesh(new THREE.ExtrudeGeometry(blade,{depth:.056,bevelEnabled:false,curveSegments:4}),
+        a.iron,x,y,-39.305);
+      mesh.rotation.z=i*Math.PI*2/7+.22;
+    }
+    disc(w,x,y,-39.21,.27,.18,a.brass,16);
+    for(const r of [.47,.79,1.10]) rim(w,x,y,-39.10,r,.022,a.cast,32);
+    for(let i=0;i<6;i++) {
+      const t=i*Math.PI/3+.18;
+      w._pipe([x,y,-39.10],[x+Math.cos(t)*1.32,y+Math.sin(t)*1.32,-39.11],.021,a.cast);
+    }
+    w._boxSurface(x,y,-39.23,2.54,2.54,.31,0,'steel');
+    w._coverBox(x,5.26,-39.72,1.69,.62,.50,a.oxide);
+    for(let k=-2;k<=2;k++)w._box(x+k*.32,5.26,-39.44,.047,.60,.07,a.brass);
+  }
+  for(const y of [1.38,5.0]) w._coverBox(.62,y,-39.53,6.98,.12,.25,a.cast);
+  w._sign('ABLUFTWERK', 'MASCHINENSATZ  1  /  2',.64,1.02,-39.87,2.37,.46);
+  for(const x of [4.68,7.56]) {
+    w._coverBox(x,1.56,-39.62,.16,3.03,.37,a.oxide);
+    for(const y of [.34,2.67]) {
+      w._coverBox(x, y,-39.38,.30,.18,.14,a.cast);
+      disc(w,x,y,-39.29,.048,.037,a.brass,6);
+    }
+  }
+  for (const x of [5.22,7.05]) {
+    w._coverBox(x,1.31,-39.48,.13,.24,.15,a.brass);
+  }
+  rim(w,6.18,1.48,-39.39,.34,.048,a.oxide,24);
+  disc(w,6.18,1.48,-39.45,.092,.20,a.brass,12);
+  for(let i=0;i<3;i++){
+    const t=i*2*Math.PI/3;
+    w._pipe([6.18,1.48,-39.38],[6.18+.32*Math.cos(t),1.48+.32*Math.sin(t),-39.39],.03,a.iron);
+  }
+  // Cooler daylight high above the fans reads past the warm transmitter from the gate.
+  for (let j=0;j<8;j++) {
+    const x=-2.45+j*.86;
+    w._coverBox(x,5.91,-39.82,.81,.68,.15,a.cast);
+    w._box(x,5.91,-39.725,.69,.54,.043,m.coldGlass,.42);
+    w._box(x,5.91,-39.69,.69,.074,.06,a.iron);
+  }
+}
+
+function cableTestBench(w) {
+  const a=w.receiving, m=w.mat;
+  // The bench is against the divider. Its cable reels are seen end-on from the personnel door.
+  for(const z of [-28.56,-31.77])for(const x of [-7.49,-6.55]){
+    w._coverBox(x,.55,z,.14,1.03,.15,a.enamel);
+    w._solid(x,z,.15,.16,1.08,0,true);
+  }
+  w._coverBox(-7.02,1.12,-30.16,1.22,.17,3.50,a.timber);
+  w._solid(-7.02,-30.16,1.22,3.50,1.21,0,true);
+  w._coverBox(-7.02,.34,-30.16,1.02,.09,3.28,a.tread);
+  for(const [z,r] of [[-29.23,.39],[-30.75,.49]]) {
+    const x=-7.02,y=1.25+r;
+    for(const pz of [z-.36,z+.36]){
+      disc(w,x,y,pz,r,.077,a.timber,24);
+      disc(w,x,y,pz+.045,r*.28,.05,a.brass,12);
+      for(let k=0;k<3;k++){
+        const t=k*Math.PI/3;
+        const dx=r*.85*Math.cos(t),dy=r*.85*Math.sin(t);
+        strut(w,[x-dx,y-dy,pz+.04],[x+dx,y+dy,pz+.04],.053,.031,a.cast);
+      }
+    }
+    disc(w,x,y,z,r*.75,.66,a.oxide,20);
+    for(let k=0;k<8;k++) rim(w,x,y,z-.28+k*.080,r*.71,.039,a.cable,20);
+    w._boxSurface(x,y,z,1.7*r,1.7*r,.78,0,'wood');
+  }
+  // Glazed enamel running low along the west wall anchors the cabinets and catches the work lights.
+  for(const [start,end] of [[-22.5,-25.7],[-25.72,-29.95],[-29.97,-34.2],[-34.22,-39.91]]) {
+    sheet(w,-13.985,1.80,(start+end)/2,start-end,3.45,a.plaster,Math.PI/2,(start-end)/3.5);
+    w._box(-13.92,1.38,(start+end)/2,.13,.075,start-end,a.ochre);
+  }
+  w._coverBox(-6.30,2.19,-30.14,.13,1.50,1.94,a.timber);
+  plate(w,-6.375,2.19,-30.14,1.78,1.35,'blueprint',-Math.PI/2);
+  for(const z of [-24.6,-28.1,-31.6]) {
+    for(const dz of [-.63,.63]) w._box(-13.25,1.09,z+dz,.12,2.07,.072,a.oxide);
+    w._pipe([-13.62,2.17,z],[-13.62,2.43,z],.073,m.porcelain);
+    w._pipe([-13.29,1.16,z+.46],[-13.21,1.16,z+.46],.044,a.brass);
+    w._pipe([-13.21,1.16,z+.46],[-13.21,1.45,z+.46],.044,a.brass);
+  }
+  for(const x of [-12.17,-10.56,-8.95]){
+    w._coverBox(x,2.98,-39.30,.67,.13,.52,a.cast);
+    for(const dx of [-.19,.19]) {
+      w._pipe([x+dx,3.03,-39.3],[x+dx,3.43,-39.3],.032,a.cable);
+      w._pipe([x+dx,3.43,-39.3],[x+dx,3.43,-39.94],.032,a.cable);
+    }
+  }
+  w._coverBox(-4.57,2.0,-39.83,1.46,1.64,.20,a.enamel);
+  plate(w,-4.57,2.0,-39.718,1.31,1.45,'diagram');
+}
+
+function easternGantry(w) {
+  const a=w.receiving,m=w.mat;
+  // The narrow maintenance staging follows the east elevation over the aisle.
+  const inboard=6.63, outer=8.29;
+  for(const x of [inboard,outer]) {
+    w._coverBox(x,2.74,-31.18,.12,.25,10.62,a.oxide);
+    w._coverBox(x,2.61,-31.18,.21,.06,10.70,a.iron);
+  }
+  for(let i=0;i<7;i++) {
+    const z=-26.1-i*1.70;
+    w._coverBox(7.48,2.78,z,1.78,.14,.10,a.iron);
+    strut(w,[8.37,1.63,z],[inboard,2.69,z],.095,.10,a.oxide);
+    w._boxSurface(7.48,2.51,z,.44,.31,.10,0,'steel');
+    w._pipe([inboard,2.88,z],[inboard,3.71,z],.040,a.oxide);
+  }
+  for(let j=0;j<63;j++)w._box(7.46,2.91,-25.98-j*.167,1.77,.062,.085,a.tread);
+  w._boxSurface(7.46,2.91,-31.16,1.77,.062,10.48,0,'steel');
+  for(const y of [3.33,3.71])w._pipe([inboard,y,-25.99],[inboard,y,-36.37],.038,a.ochre);
+  for(const z of [-26.1,-36.30])for(const y of [3.33,3.71])
+    w._pipe([inboard,y,z],[outer,y,z],.041,a.ochre);
+  for(const z of [-37.11,-36.49]) w._coverBox(8.12,1.82,z,.09,3.53,.082,a.oxide);
+  for(let k=0;k<9;k++)w._pipe([8.12,.31+k*.34,-37.11],[8.12,.31+k*.34,-36.49],.036,a.worn);
+  // Guarded aisle lamps supply visible wayfinding between the external light banks.
+  for(const z of [-26.10,-31.20,-36.30]) {
+    w._coverBox(inboard,2.69,z,.30,.32,.30,a.enamel);
+    w._box(inboard-.16,2.69,z,.041,.17,.19,m.lamp,.68);
+    w._box(inboard-.19,2.69,z,.027,.20,.03,a.iron);
+  }
+}
+
+
+function carriageRear(w) {
+  const a=w.receiving;
+  // Twin heat exchangers and bent return pipes break up the blank back of the radio wagon.
+  for(const x of [-1.04,1.04]){
+    w._coverBox(x,1.72,-34.47,1.67,1.34,.18,a.cast);
+    for(let i=0;i<9;i++) w._box(x-.72+i*.18,1.74,-34.63,.067,1.13,.28,a.oxide);
+    for(const y of [1.18,2.28]) {
+      w._pipe([x-.76,y,-34.79],[x+.76,y,-34.79],.077,a.brass);
+      w._pipe([x-.76,y,-34.79],[x-.76,y,-34.52],.08,a.brass);
+    }
+  }
+  for(const x of [-1.61,1.61]){
+    w._pipe([x,2.27,-34.76],[x,2.83,-34.76],.075,a.oxide);
+    w._pipe([x,2.83,-34.76],[x,2.83,-33.76],.075,a.oxide);
+  }
+}
+
+
 // Each shade throws a pool onto equipment or the route around it.
 const FITTINGS = [
-  { x: -1.85, y: 4.89, z: -28.05, color: 0xe9aa70, intensity: 17, reach: 6.9, roof: 6.59, target: [-.8,1.5,-32] },
-  { x: 4.74, y: 4.32, z: -36.75, color: 0x91aebb, intensity: 7, reach: 5.6, roof: 6.59, target: [3.9,.5,-38] },
-  { x: -9.42, y: 3.16, z: -36.0, color: 0xe8ab73, intensity: 9, reach: 5.6, roof: 3.65, target: [-10.8,1.0,-39] },
-  { x: -12.42, y: 2.96, z: -25.48, color: 0xbfa785, intensity: 7, reach: 4.7, roof: 3.65, target: [-12.1,.2,-26.8] },
+  { x: -1.85, y: 4.89, z: -28.05, color: 0xe9aa70, intensity: 39, reach: 13.6, roof: 6.59, target: [-.8,1.5,-32] },
+  { x: 4.44, y: 4.62, z: -35.89, color: 0xb4d2dd, intensity: 100, reach: 13.6, roof: 6.59, target: [3.5,2.5,-39.85] },
+  { x: -3.95, y: 4.41, z: -35.34, color: 0xe4bd8d, intensity: 78, reach: 11.4, roof: 6.59, target: [-.94,2.73,-39.6] },
+  { x: -8.48, y: 3.01, z: -28.94, color: 0xc2ccbc, intensity: 29, reach: 7.2, roof: 3.65, target: [-6.72,1.51,-30.56] },
+  { x: -9.42, y: 3.16, z: -36.0, color: 0xe8ab73, intensity: 38, reach: 9.6, roof: 3.65, target: [-10.8,1.0,-39] },
+  { x: -12.42, y: 2.96, z: -25.48, color: 0xbfa785, intensity: 43, reach: 10.2, roof: 3.65, target: [-10.9,1.25,-29.4] },
 ];
 
 function pendant(w, f) {
@@ -310,14 +449,18 @@ function pendant(w, f) {
   w._box(x, roof - .04, z, .42, .09, .42, m.darkSteel);
   w._pipe([x, y + .14, z], [x, roof, z], .036, m.grime);
   w._mesh(new THREE.CylinderGeometry(.14, .35, .19, 12), m.enamel, x, y + .12, z);
-  w._mesh(new THREE.CylinderGeometry(.20, .12, .20, 12), f.color === 0x9ed8e7 ? m.coldGlass : m.lamp, x, y - .055, z);
+  w._mesh(new THREE.CylinderGeometry(.20, .12, .20, 12), f.color === 0xb4d2dd ? m.coldGlass : m.lamp, x, y - .055, z);
   for (const dx of [-.15, .15]) w._box(x + dx, y - .07, z, .035, .24, .036, m.darkSteel);
   w._box(x, y - .19, z, .32, .03, .04, m.darkSteel);
 }
 
 export function lightNorthWing(w) {
+  // Diffuse fill from the clerestory reaches the trolley flank and the catwalk grating.
+  const spill=new THREE.PointLight(0xa8c6da,34,14,2);
+  spill.position.set(5.82,4.48,-30.65);
+  w.scene.add(spill);
   for (const f of FITTINGS) {
-    const light = new THREE.SpotLight(f.color, f.intensity, f.reach, .55, .76, 2);
+    const light = new THREE.SpotLight(f.color, f.intensity, f.reach, .99, .71, 2);
     light.position.set(f.x, f.y - .19, f.z);
     light.target.position.set(...f.target);
     w.scene.add(light, light.target);
@@ -331,5 +474,9 @@ export function buildNorthWing(w) {
   transmitterCarriage(w);
   galleryEquipment(w);
   serviceHatch(w);
+  ventilationPlant(w);
+  cableTestBench(w);
+  carriageRear(w);
+  easternGantry(w);
   for (const f of FITTINGS) pendant(w, f);
 }
