@@ -5,6 +5,7 @@ import { ActorSystem } from '../src/actors.js';
 import { Simulation } from '../src/simulation.js';
 import { BunkerWorld, createBunkerLayout } from '../src/world.js';
 import { buildNorthWing } from '../src/north-wing.js';
+import { buildReceivingHall } from '../src/receiving-hall.js';
 
 function create(world = {}, random = () => 0.5) {
   const events = [];
@@ -30,6 +31,8 @@ function productionMap() {
   world._mesh = () => new THREE.Object3D();
   for (const build of ['_architecture', '_furnace', '_industrial', '_props', '_stations']) world[build]();
   buildNorthWing(world);
+  world.receiving = {};
+  buildReceivingHall(world);
   return world.collision;
 }
 
@@ -49,6 +52,24 @@ test('all authored bunker spawn anchors have brute clearance and a pursuit route
     });
     assert.ok(reachable, 'inaccessible station: ' + station.id);
   }
+});
+
+test('receiving hall keeps freight and flank lanes open and intercepts shots at visible cover', () => {
+  const { sim } = create(productionMap());
+  for (const x of [-9.08, 0]) {
+    assert.ok(sim._pathOpen({x,z:9}, {x,z:-.7}, .47), 'full-width approach at '+x);
+  }
+  const east = [{x:12,z:9},{x:12,z:5.7},{x:10.85,z:3.7},{x:10.85,z:-.7}];
+  for (let i=1;i<east.length;i++) assert.ok(sim._pathOpen(east[i-1],east[i],.47),'east route past pier and sandbags');
+  for (const [x,z] of [[-5.9,3.26],[7.64,3.26],[-7.15,14.8]]) {
+    assert.equal(sim._walkable(x,z,.34),false,'solid equipment at '+x);
+  }
+  const across = (x,y,z,dz) => sim.sweepEnvironment({x,y,z},{x:0,y:0,z:dz},.015);
+  assert.ok(across(-5.9,2.1,6,-4),'drum and axle stop a projectile');
+  assert.equal(across(-5.9,3.82,6,-2.5),null,'air above the wheel is clear');
+  assert.ok(across(7.65,2.17,5.8,-1.3),'dispatch glazing stops a projectile');
+  assert.equal(across(1.0,2.2,5.8,-7),null,'the rail approach has an open firing lane');
+  assert.ok(sim.sweepEnvironment({x:0,y:4.7,z:2.35},{x:0,y:2,z:0},.06),'bridge lower chord catches a rising grenade');
 });
 
 test('normal and brute flow fields distinguish a narrow doorway and choose legal detours', () => {

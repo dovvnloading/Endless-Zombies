@@ -95,7 +95,7 @@ The intended palette reserves warm light for heat, danger, and powered equipment
 
 Each zombie uses a skeleton-driven instanced mesh for its voxel pieces, with separate emissive eyes. Combat effects use bounded pools of blood and debris cubes, sparks, and soft smoke billboards. Blood puddles and retained corpses are also capped, and lower presets reduce the budgets. Hits produce spray and fragments; lethal hits create heavier effects and a falling corpse, with a distinct headshot death response. The blood and gore setting controls the relevant presentation without changing combat outcomes.
 
-All geometry and textures are generated locally. The game does not rely on downloaded photographic texture sets, remote models or an external content service. Expanding the visual scope should preserve that deterministic loading behavior or explicitly revise the asset pipeline.
+The starting rails run through the Kaltvar freight receiving hall. A braked cable winch and a glazed dispatch booth divide the near flanks. The crane frames the north gate, and the tiled treatment bay marks the return to the medic. The winch teeth and windings, clock hands, instruments, freight cart and hoist are modeled in three dimensions. Locally bundled surface textures, printed notices and night-sky artwork dress that geometry. Static batches share materials across the hall. All runtime assets load from the game's own directory.
 
 ### Weapon handling
 

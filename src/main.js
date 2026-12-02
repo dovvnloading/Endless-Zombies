@@ -434,10 +434,10 @@ function syncLamp(){
   const white=inRun&&flashlightOn&&!infrared;
   // The goggles and hand torch share one emitter. White light has a long,
   // narrow throw. The active infrared illuminator covers the optical field.
-  flashlight.visible=infrared||white;
+  // Keep the light list stable when the torch is switched off.
   flashlight.angle=infrared ? .97 : Math.PI/10;
   flashlight.penumbra=infrared ? .55 : .64;
-  flashlight.intensity=infrared?25:76;
+  flashlight.intensity=infrared?25:white?76:0;
   flashlight.decay=infrared?1.32:1.03;
   flashlight.distance=infrared?44:49;
   // Cloth and exposed skin reflect the active illuminator. World depth and
@@ -547,7 +547,7 @@ async function boot(){
     actors=new ActorSystem(engine.scene,{quality:settings.quality,gore:settings.gore,simulation:sim});weaponView=new WeaponView(engine.camera);weaponView.setVisible(false);
     shotDirection=new THREE.Vector3();shotOrigin=new THREE.Vector3();
     flashlight=new THREE.SpotLight(0xdce8db);flashlight.position.set(.09,-.06,.05);flashlight.castShadow=false;
-    flashTarget=new THREE.Object3D();flashTarget.position.set(0,-.75,-25);engine.camera.add(flashlight,flashTarget);flashlight.target=flashTarget;flashlight.visible=false;
+    flashTarget=new THREE.Object3D();flashTarget.position.set(0,-.75,-25);engine.camera.add(flashlight,flashTarget);flashlight.target=flashTarget;flashlight.intensity=0;
     applySettings();audio.setPaused(true);menuCamera();world.syncStations(sim.stationStates());world.update(0,0,false,settings.reducedMotion);
     actors.update(0,{enemies:menuEnemies,player:engine.camera.position,time:0},engine.camera);
     engine.render(0,0);
