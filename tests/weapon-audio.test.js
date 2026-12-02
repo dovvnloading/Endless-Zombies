@@ -1,0 +1,119 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { AudioEngine } from '../src/audio.js';
+
+function harness() {
+  const audio = new AudioEngine(), cues = [], sounds = [];
+  let ready = true;
+  audio._ready = () => ready && !audio.paused && !audio.disposed;
+  audio._limited = () => true;
+  audio._noise = options => sounds.push({ kind: 'noise', ...options });
+  audio._tone = (frequency, options) => sounds.push({ kind: 'tone', frequency, ...options });
+  const renderCue = audio._weaponCue.bind(audio);
+  audio._weaponCue = (type, weaponId) => { cues.push({ type, weaponId }); renderCue(type, weaponId); };
+  return { audio, cues, sounds, setReady(value) { ready = value; } };
+}
+
+function advance(audio, weaponId, from, to, reloadRounds = 6) {
+  for (let i = Math.round(from * 100); i <= Math.round(to * 100); i++) {
+    audio.updateWeapon({ weaponId, reloading: true, reloadProgress: i / 100, reloadRounds });
+  }
+}
+
+test('magazine foley follows authoritative phases once and never schedules future reload sounds', () => {
+  for (const weaponId of ['pistol', 'smg']) {
+    const { audio, cues, sounds } = harness();
+    audio.event({ type: 'reload', weapon: weaponId });
+    advance(audio, weaponId, 0, 0.23);
+    assert.equal(cues.length, 0);
+    advance(audio, weaponId, 0.24, 0.65);
+    assert.deepEqual(cues.map(cue => cue.type), ['remove']);
+    advance(audio, weaponId, 0.66, 0.82);
+    assert.deepEqual(cues.map(cue => cue.type), ['remove', 'seat']);
+    advance(audio, weaponId, 0.83, 1);
+    assert.deepEqual(cues.map(cue => cue.type), ['remove', 'seat', 'action']);
+    for (let i = 0; i < 5; i++) audio.updateWeapon({ weaponId, reloading: true, reloadProgress: 1 });
+    assert.equal(cues.length, 3, 'a held or completed pose cannot repeat its cue');
+    audio.event({ type: 'reloaded', weapon: weaponId });
+    assert.equal(audio.weaponHandling, null);
+    assert.ok(sounds.every(sound => !sound.delay), 'reload layers begin now, never after a future phase');
+    assert.ok(sounds.every(sound => sound.volume > 0 && sound.volume < 0.08 && sound.duration <= 0.1));
+  }
+});
+
+test('shotgun insertion foley reflects rounds loaded and then closes the action', () => {
+  for (const rounds of [1, 3, 6, 10]) {
+    const { audio, cues } = harness();
+    audio.event({ type: 'reload', weapon: 'shotgun' });
+    advance(audio, 'shotgun', 0, 1, rounds);
+    assert.equal(cues.filter(cue => cue.type === 'shell').length, Math.min(rounds, 10));
+    assert.equal(cues.at(-1).type, 'pump');
+    assert.equal(cues.filter(cue => cue.type === 'pump').length, 1);
+    assert.ok(cues.every(cue => cue.weaponId === 'shotgun'));
+  }
+});
+
+test('seeks, newly observed reloads and unavailable audio do not replay missed phases', () => {
+  const { audio, cues, setReady } = harness();
+  audio.updateWeapon({ weaponId: 'pistol', reloading: true, reloadProgress: 0.7 });
+  assert.equal(cues.length, 0, 'first late observation only establishes the cursor');
+  advance(audio, 'pistol', 0.71, 0.85);
+  assert.deepEqual(cues.map(cue => cue.type), ['action']);
+  cues.length = 0;
+  audio.event({ type: 'reload', weapon: 'pistol' });
+  audio.updateWeapon({ weaponId: 'pistol', reloading: true, reloadProgress: 0.9 });
+  assert.equal(cues.length, 0, 'large progress jump does not make a burst');
+  audio.event({ type: 'reload', weapon: 'shotgun' });
+  setReady(false);
+  advance(audio, 'shotgun', 0, 0.8);
+  setReady(true);
+  advance(audio, 'shotgun', 0.81, 0.9);
+  assert.deepEqual(cues.map(cue => cue.type), ['pump'], 'only a future crossing is audible after unlocking');
+});
+
+test('cancel, switch, supply, upgrade, pause and run reset clear the reload cursor', () => {
+  const operations = [
+    audio => audio.updateWeapon({ weaponId: 'pistol', reloading: false, reloadProgress: 0 }),
+    audio => audio.event({ type: 'switch', weapon: 'smg' }),
+    audio => audio.event({ type: 'purchase', stationType: 'ammo' }),
+    audio => audio.event({ type: 'purchase', stationType: 'upgrade' }),
+    audio => audio.event({ type: 'purchase', weapon: 'smg' }),
+    audio => audio.event({ type: 'gameover' }),
+    audio => audio.setPaused(true),
+    audio => audio.resetWeaponHandling(),
+  ];
+  for (const cancel of operations) {
+    const { audio, cues, setReady } = harness();
+    audio.event({ type: 'reload', weapon: 'pistol' });
+    advance(audio, 'pistol', 0, 0.4);
+    assert.equal(cues.length, 1);
+    setReady(false);
+    cancel(audio);
+    assert.equal(audio.weaponHandling, null, 'lifecycle updates still apply without an audio context');
+    audio.setPaused(false); setReady(true); cues.length = 0;
+    audio.updateWeapon({ weaponId: 'pistol', reloading: true, reloadProgress: 0.7 });
+    assert.equal(cues.length, 0, 'resuming at an existing pose must not replay old cues');
+    audio.event({ type: 'reload', weapon: 'pistol' });
+    advance(audio, 'pistol', 0, 0.3);
+    assert.deepEqual(cues.map(cue => cue.type), ['remove'], 'a fresh reload can play its phases normally');
+  }
+});
+
+test('malformed or regressing progress is bounded and cannot repeatedly trigger the same mechanism', () => {
+  const { audio, cues } = harness();
+  audio.event({ type: 'reload', weapon: 'pistol' });
+  advance(audio, 'pistol', 0, 0.3);
+  for (let i = 0; i < 5; i++) {
+    audio.updateWeapon({ weaponId: 'pistol', reloading: true, reloadProgress: 0.2 });
+    audio.updateWeapon({ weaponId: 'pistol', reloading: true, reloadProgress: 0.3 });
+  }
+  assert.equal(cues.length, 1);
+  for (const progress of [NaN, Infinity, -Infinity, '0.7']) {
+    assert.doesNotThrow(() => audio.updateWeapon({ reloading: true, reloadProgress: progress }));
+    assert.equal(audio.weaponHandling, null);
+  }
+  assert.doesNotThrow(() => audio.updateWeapon());
+  assert.doesNotThrow(() => audio.event(null));
+  audio.dispose();
+  assert.equal(audio.weaponHandling, null);
+});

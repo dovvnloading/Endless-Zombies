@@ -14,6 +14,14 @@ The game combines fine voxel character and weapon detail with physically lit mat
 
 The current release is a playable single-map vertical slice. Its art direction targets a detailed cinematic look, while its construction remains visibly voxel based. It is not a claim of photorealistic AAA production, and it does not implement hardware ray tracing.
 
+### First-person weapon handling
+
+Each weapon has authored recoil, recovery, and mechanical handling. The M1911 has a cycling slide, an empty-magazine slide lock, and a magazine change followed by a slide action. The MP40 has a moving bolt and charging handle, layered recoil during automatic fire, and a staged magazine reload. The M97's fore-end moves with the support hand during the pump stroke; its reload shows shells being brought to the loading port before the action closes.
+
+Subtle look inertia, eased sprint transitions, and a short weapon raise give the models weight. Aiming settles the sights at screen center. Reload clicks and shell sounds follow the same progress as the hands, including partial loads and the upgraded shotgun. These are presentation changes: ammunition, damage, fire intervals, reload duration, and hit detection still come from the existing simulation.
+
+Reduced motion suppresses the new recoil, sway, pump motion, and reload choreography while retaining the HUD's reload progress and the empty pistol's readable slide state.
+
 ### Survival systems
 
 - Escalating rounds with preparation time between waves.
@@ -103,7 +111,8 @@ The workflow uses `actions/configure-pages@v5`, `actions/upload-pages-artifact@v
 | `src/main.js` | Application lifecycle, controls, persistence, UI, and system integration |
 | `src/simulation.js` | Browser-independent movement, combat, enemies, rounds, purchases, and scoring |
 | `src/world.js` | Procedural bunker, lights, materials, collision bounds, and station placement |
-| `src/actors.js` | Voxel enemies, first-person weapons, animation, and combat effects |
+| `src/actors.js` | Voxel enemies, articulated first-person weapons, animation, and combat effects |
+| `src/weapon-motion.js` | Pure weapon pose curves and bounded recoil impulses, driven by simulation timing |
 | `src/renderer.js` | Three.js renderer, render targets, bloom, tone mapping, and image treatment |
 | `src/audio.js` | Procedural Web Audio sound generation and mixing |
 | `vendor/` | Locally served Three.js r160 and its MIT license |

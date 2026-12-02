@@ -6,6 +6,18 @@
 
 const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
 const randomBetween = (a, b) => a + Math.random() * (b - a);
+const MAGAZINE_CUES = Object.freeze([
+  { progress: 0.24, type: 'remove' },
+  { progress: 0.66, type: 'seat' },
+  { progress: 0.83, type: 'action' },
+]);
+
+function reloadCues(weaponId, rounds) {
+  if (weaponId !== 'shotgun') return MAGAZINE_CUES;
+  return Array.from({ length: rounds }, (_, i) => ({
+    progress: 0.24 + (i + 0.72) * 0.52 / rounds, type: 'shell',
+  })).concat({ progress: 0.86, type: 'pump' });
+}
 
 /**
  * A deliberately restrained horror mix. Call unlock() directly in the first
@@ -27,6 +39,7 @@ export class AudioEngine {
     this.lastEvents = new Map();
     this.unhealthy = 0;
     this._unlocking = null;
+    this.weaponHandling = null;
   }
 
   async unlock() {
@@ -231,6 +244,7 @@ export class AudioEngine {
 
   setPaused(paused) {
     this.paused = Boolean(paused);
+    if (this.paused) this.resetWeaponHandling();
     if (!this.context || !this.gameGate) return;
     const now = this.context.currentTime;
     this.gameGate.gain.cancelScheduledValues(now);
@@ -240,6 +254,59 @@ export class AudioEngine {
 
   _ready() {
     return this.context && this.context.state === 'running' && !this.paused && !this.disposed;
+  }
+
+  resetWeaponHandling() {
+    this.weaponHandling = null;
+  }
+
+  /**
+   * Foley follows the same authoritative progress as the visible mechanism.
+   * Nothing is scheduled ahead: cancellation and pause leave no future reload
+   * sounds behind, and a seek or resumed frame never replays missed phases.
+   */
+  updateWeapon({ weaponId = 'pistol', reloading = false, reloadProgress = 0, reloadRounds = 6 } = {}) {
+    if (!reloading || !Number.isFinite(reloadProgress)) {
+      this.resetWeaponHandling();
+      return;
+    }
+    const progress = clamp(reloadProgress, 0, 1);
+    const rounds = clamp(Number.isFinite(reloadRounds) ? Math.floor(reloadRounds) : 6, 1, 10);
+    let state = this.weaponHandling;
+    if (!state || state.weaponId !== weaponId) {
+      // A reload first observed partway through is a resynchronization, not a
+      // request to play everything that happened before this frame.
+      this.weaponHandling = { weaponId, progress, cues: reloadCues(weaponId, rounds) };
+      return;
+    }
+    if (!state.cues) state.cues = reloadCues(weaponId, rounds);
+    const previous = state.progress;
+    if (progress <= previous) return;
+    state.progress = progress;
+    if (!this._ready() || progress - previous > 0.12) return;
+    // Even an unusually long frame emits at most one mechanical gesture.
+    const cue = state.cues.findLast(item => item.progress > previous && item.progress <= progress);
+    if (cue) this._weaponCue(cue.type, weaponId);
+  }
+
+  _weaponCue(type, weaponId) {
+    const weight = weaponId === 'smg' ? 0.82 : 1;
+    if (type === 'remove') {
+      this._noise({ kind: 'pink', type: 'bandpass', frequency: 1150 * weight, endFrequency: 540, volume: 0.043, duration: 0.065, pan: -0.12, wet: 0.06 });
+      this._tone(270 * weight, { end: 115, type: 'triangle', volume: 0.025, duration: 0.045, wet: 0.06 });
+    } else if (type === 'seat') {
+      this._noise({ type: 'bandpass', frequency: 1950 * weight, volume: 0.065, duration: 0.045, wet: 0.08 });
+      this._tone(420 * weight, { end: 150, type: 'triangle', volume: 0.043, duration: 0.055, wet: 0.07 });
+    } else if (type === 'action') {
+      this._noise({ type: 'highpass', frequency: 2550 * weight, volume: 0.046, duration: 0.045, pan: 0.1, wet: 0.07 });
+      this._tone(680 * weight, { end: 210, type: 'triangle', volume: 0.028, duration: 0.04, wet: 0.06 });
+    } else if (type === 'shell') {
+      this._noise({ type: 'highpass', frequency: 2100, volume: 0.029, duration: 0.035, pan: -0.12, wet: 0.05 });
+      this._tone(980, { end: 380, type: 'triangle', volume: 0.018, duration: 0.045, pan: -0.12, wet: 0.06 });
+    } else if (type === 'pump') {
+      this._noise({ type: 'bandpass', frequency: 1450, endFrequency: 850, volume: 0.06, duration: 0.09, wet: 0.08 });
+      this._tone(285, { end: 125, type: 'triangle', volume: 0.045, duration: 0.055, wet: 0.08 });
+    }
   }
 
   _track(source, nodes) {
@@ -427,22 +494,28 @@ export class AudioEngine {
   }
 
   event(event = {}) {
-    if (!this._ready()) return;
     event = event || {};
     const type = typeof event === 'string' ? event : event.type;
+    // Keep the cursor correct even before audio unlocks or while it is paused.
+    if (type === 'reload') {
+      const weaponId = event.weaponId || event.weapon?.id || event.weapon || 'pistol';
+      this.weaponHandling = { weaponId, progress: 0, cues: null };
+    } else if (type === 'reloaded' || type === 'switch' || type === 'gameover'
+      || (type === 'purchase' && (event.weapon || event.stationType === 'ammo' || event.stationType === 'upgrade'))) {
+      this.resetWeaponHandling();
+    }
+    if (!this._ready()) return;
     switch (type) {
       case 'shoot':
         this._shot(event.weaponId || event.weapon?.id || event.weapon || 'pistol');
         break;
       case 'reload':
         if (!this._limited('reload', 0.3)) break;
-        this._noise({ type: 'bandpass', frequency: 1200, volume: 0.07, duration: 0.10, pan: 0.2, wet: 0.12 });
-        this._tone(275, { end: 130, type: 'triangle', volume: 0.05, duration: 0.06, delay: 0.17, wet: 0.12 });
-        this._noise({ frequency: 1600, volume: 0.034, duration: 0.22, delay: 0.34, pan: 0.15, wet: 0.08 });
+        this._noise({ kind: 'pink', type: 'bandpass', frequency: 950, endFrequency: 500, volume: 0.032, duration: 0.10, pan: -0.1, wet: 0.05 });
         break;
       case 'reloaded':
-        this._noise({ type: 'bandpass', frequency: 2200, volume: 0.10, duration: 0.075, wet: 0.16 });
-        this._tone(460, { end: 120, type: 'triangle', volume: 0.075, duration: 0.055, delay: 0.035, wet: 0.15 });
+        this._noise({ type: 'bandpass', frequency: 1800, volume: 0.025, duration: 0.04, wet: 0.06 });
+        this._tone(340, { end: 130, type: 'triangle', volume: 0.022, duration: 0.035, wet: 0.05 });
         break;
       case 'dryfire':
         if (this._limited('dryfire', 0.18)) {
@@ -516,6 +589,7 @@ export class AudioEngine {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.resetWeaponHandling();
     for (const voice of [...this.voices]) voice.finish();
     for (const node of this.ambientNodes) {
       try { if (typeof node.stop === 'function') node.stop(); } catch (_) { /* Already stopped. */ }
