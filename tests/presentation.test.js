@@ -5,6 +5,52 @@ import { Simulation } from '../src/simulation.js';
 import { BunkerWorld, createBunkerLayout } from '../src/world.js';
 import { ActorSystem, WeaponView } from '../src/actors.js';
 import { PointerOwners } from '../src/input-state.js';
+import { GoggleMount } from '../src/goggles.js';
+
+test('the goggle mount reverses in place and powers the tube only at the eye', () => {
+  const mount=new GoggleMount();
+  mount.setWorn(true);
+  assert.equal(mount.advance(.18),false);
+  assert.equal(mount.position,0);
+  assert.ok(mount.grip>.9,'the hand takes hold before the mount moves');
+  mount.advance(.29);
+  const halfway=mount.position;
+  assert.ok(Math.abs(halfway-.5)<1e-8 && mount.grip===1);
+  mount.setWorn(false);
+  assert.equal(mount.position,halfway);
+  mount.advance(.07);
+  assert.ok(mount.position<halfway && mount.grip===1);
+  mount.setWorn(true);
+  assert.equal(mount.advance(.38),true);
+  assert.equal(mount.infrared,true);
+  assert.equal(mount.advance(.2),false);
+  assert.equal(mount.position,1);
+  mount.setWorn(false);
+  assert.equal(mount.grip,0);
+  assert.equal(mount.advance(.16),false);
+  assert.ok(mount.grip>.9 && mount.position===1,'the palm braces the seated mount before pushing');
+  assert.equal(mount.advance(.14),true);
+  assert.equal(mount.infrared,false);
+  mount.advance(.65);
+  assert.equal(mount.position,0);
+  mount.reducedMotion=true;
+  mount.setWorn(true);
+  assert.equal(mount.position,1);
+  assert.equal(mount.grip,0);
+  mount.setWorn(false,true);
+  assert.equal(mount.position,0);
+});
+
+test('each weapon releases its support glove for the mount and takes it back afterward', () => {
+  const view=new WeaponView(new THREE.PerspectiveCamera());
+  for(const [weaponId,model] of view.models){
+    view.update(.02,{weaponId,goggleGrip:1,reloading:true,reloadProgress:.35});
+    assert.equal(model.userData.supportHand.visible,false);
+    assert.equal(model.userData.hands.visible,true);
+    view.update(.02,{weaponId,goggleGrip:0});
+    assert.equal(model.userData.supportHand.visible,true);
+  }
+});
 
 function create(world = {}) {
   const events = [];

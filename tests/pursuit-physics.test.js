@@ -4,6 +4,7 @@ import * as THREE from '../vendor/three.module.js';
 import { ActorSystem } from '../src/actors.js';
 import { Simulation } from '../src/simulation.js';
 import { BunkerWorld, createBunkerLayout } from '../src/world.js';
+import { buildNorthWing } from '../src/north-wing.js';
 
 function create(world = {}, random = () => 0.5) {
   const events = [];
@@ -26,8 +27,9 @@ function productionMap() {
   world.collision = createBunkerLayout();
   world.mat = {}; world.random = () => 0.5; world.root = { add() {} };
   world._box = world._pipe = world._sign = world._stationMarker = () => {};
-  world._mesh = () => ({ rotation: {} });
+  world._mesh = () => new THREE.Object3D();
   for (const build of ['_architecture', '_furnace', '_industrial', '_props', '_stations']) world[build]();
+  buildNorthWing(world);
   return world.collision;
 }
 
@@ -78,6 +80,47 @@ test('normal and brute flow fields distinguish a narrow doorway and choose legal
   }
   assert.ok(wentAround, 'brute should take the long route around the wall');
   assert.ok(Math.hypot(brute.x - sim.player.x, brute.z - sim.player.z) < 1.6, 'brute failed to reach player');
+});
+
+test('both transmitter flanks, the rear crossover and the gallery return form a swept loop', () => {
+  const {sim} = create(productionMap());
+  for (const radius of [.3,.32,.47]) for (const flank of [-4.1,4.1]) {
+    const route = [[0,-19],[0,-25.8],[flank,-28.1],[flank,-37.1],[-10.5,-37.1],[-10.5,-19],[0,-19]];
+    for (let i = 1; i < route.length; i++) {
+      const [x,z] = route[i-1], [nextX,nextZ] = route[i];
+      assert.ok(sim._pathOpen({x,z},{x:nextX,z:nextZ},radius), JSON.stringify({radius,from:route[i-1],to:route[i]}));
+    }
+  }
+  for (const [x,z] of [[-15.2,-28],[12,-23],[0,-32.5],[-6,-28],[-5.7,-21.9]]) {
+    assert.equal(sim._walkable(x,z,.3),false, JSON.stringify({x,z}));
+  }
+  const sweep = (x,y,z,dx,dy,dz) => sim.sweepEnvironment({x,y,z},{x:dx,y:dy,z:dz},.12);
+  for (const x of [0,-10.5]) assert.equal(sweep(x,1.7,-20,0,0,-5),null);
+  assert.ok(sweep(0,4.4,-20,0,0,-5));
+  assert.ok(sweep(-10.5,3.23,-20,0,0,-5));
+  assert.ok(sweep(-8,1.7,-20,0,0,-5));
+  assert.ok(sweep(0,1.7,-27,0,0,-8));
+  assert.equal(sweep(4.2,1.7,-27,0,0,-8),null);
+  assert.ok(sweep(-10.5,3.0,-30,0,2,0));
+  assert.equal(sweep(0,3.0,-27,0,2,0),null);
+});
+
+test('shamblers and brutes can pursue through either north doorway when the other is closed', () => {
+  for (const [open,closed] of [[0,-10.5],[-10.5,0]]) for (const round of [1,4]) {
+    const map=productionMap();
+    map.obstacles.push({minX:closed-3.6,maxX:closed+3.6,minZ:-22.6,maxZ:-21.5,maxY:5});
+    const {sim}=create({...map,spawnPoints:[{x:5,z:-38.1}]},()=>.01);
+    Object.assign(sim.player,{x:open,z:-16});
+    sim.round=round;
+    const enemy=sim._spawnEnemy();
+    assert.ok(enemy); assert.equal(enemy.type,round===4?'brute':'shambler');
+    let crossed=false;
+    for (let i=0;i<1300 && sim.player.health===100;i++) {
+      sim._updateEnemies(.04);
+      if (Math.abs(enemy.z+22)<.45 && Math.abs(enemy.x-open)<3.4) crossed=true;
+    }
+    assert.ok(crossed && sim.player.health<100, JSON.stringify({open,round,x:enemy.x,z:enemy.z}));
+  }
 });
 
 test('swept navigation rejects a thin solid between open grid centers', () => {
@@ -192,7 +235,7 @@ test('bunker projectiles follow the visible silhouettes of overhead, floor and w
   close(fire(2.4,1,0,0,-1,0).end.y,.165);
   close(fire(0,1,-1,0,-1,0).end.y,.0625);
   close(fire(1,1,-2,0,-1,0).end.y,.035);
-  close(fire(0,1.7,-18,0,0,-1).end.z,-20.97);
+  close(fire(0,1.7,-18,0,0,-1).end.z,-30.537);
   close(fire(-16.1,1.7,-20.2,0,0,1).end.z,-19.22);
   assert.equal(sim._walkable(-16.1,-19,.3),false);
   close(fire(14,3.4,-8.25,1,0,0).end.x,17.415);

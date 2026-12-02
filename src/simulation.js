@@ -6,6 +6,8 @@ export const WEAPONS = Object.freeze([
   Object.freeze({ id: 'shotgun', name: 'M97', subtitle: 'TRENCH SHOTGUN', magSize: 6, reserve: 42, maxReserve: 60, damage: 22, interval: 0.82, reload: 2.6, pellets: 9, spread: 0.1, aimSpread: 0.055, range: 35, cost: 1400, automatic: false }),
 ]);
 
+const NIGHT_VISION_KILLS = 6;
+const CELL_SECONDS = 60;
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const finite = (v, fallback = 0) => Number.isFinite(v) ? v : fallback;
@@ -150,6 +152,7 @@ export class Simulation {
       spawnPoints: (world.spawnPoints?.length ? world.spawnPoints : DEFAULT_WORLD.spawnPoints).map(p => ({ ...p })),
       playerStart: { x: (bounds.minX + bounds.maxX) / 2, z: bounds.maxZ - 4, yaw: 0, ...(world.playerStart || {}) },
     };
+    this.generators = this.world.stations.filter(s => s.type === 'generator' || s.type === 'power');
     // Local broad phase for short particle and grenade sweeps. Overlapping cells share surfaces.
     this.surfaceCells = new Map();
     for (const box of [...this.world.obstacles, ...this.world.shotObstacles]) {
@@ -207,6 +210,9 @@ export class Simulation {
     this.weapons = WEAPONS.map((w, i) => ({ ...w, owned: i === 0, ammo: w.magSize, reserve: w.reserve, upgraded: false }));
     this.enemies = []; this.projectiles = []; this.pickups = [];
     this.round = 0; this.kills = 0; this.headshots = 0; this.elapsed = 0;
+    this.nightVisionOn = false;
+    this.cellSeconds = CELL_SECONDS;
+    this.cellRecovering = false;
     this.phase = 'menu'; this.paused = false; this.intermission = 0;
     this.remaining = 0; this.unspawned = 0; this.power = false; this.grenades = 2;
     this.shotCooldown = 0; this.reloadTimer = 0; this.reloadDuration = 0; this.reloadWeaponIndex = -1;
@@ -218,6 +224,40 @@ export class Simulation {
   }
 
   get weapon() { return this.weapons[this.player.weaponIndex]; }
+  get nightVisionUnlocked() { return this.kills >= NIGHT_VISION_KILLS; }
+  get atCharger() {
+    return this.power && this.generators.some(s => distance(s, this.player) <= 2.5 && this._lineOpen(this.player, s));
+  }
+
+  _advanceCell(dt) {
+    if (!this.nightVisionUnlocked) return;
+    if (this.nightVisionOn) {
+      this.cellSeconds = Math.max(0, this.cellSeconds - dt);
+      if (this.cellSeconds < .000001) {
+        this.cellSeconds = 0;
+        this.nightVisionOn = false;
+        this.cellRecovering = true;
+        this._emit('nightvisionempty');
+      }
+    } else if (this.cellSeconds < CELL_SECONDS) {
+      const chargeTime = this.atCharger ? 15 : 90;
+      this.cellSeconds = Math.min(CELL_SECONDS, this.cellSeconds + dt * CELL_SECONDS / chargeTime);
+      if (this.cellSeconds >= CELL_SECONDS * .10) this.cellRecovering = false;
+    }
+  }
+  toggleNightVision() {
+    if (!this.active) return false;
+    if (!this.nightVisionUnlocked) {
+      this._notice(`NIGHT VISION · ${this.kills}/${NIGHT_VISION_KILLS} ELIMINATIONS`);
+      return false;
+    }
+    if (this.cellRecovering) {
+      this._notice('CELL RECOVERING · 10% TO RESTART');
+      return false;
+    }
+    this.nightVisionOn = !this.nightVisionOn;
+    return true;
+  }
   get active() { return !this.paused && (this.phase === 'wave' || this.phase === 'intermission'); }
 
   start() {
@@ -243,6 +283,7 @@ export class Simulation {
 
   _step(dt, input) {
     this.elapsed += dt;
+    this._advanceCell(dt);
     this.shotCooldown = Math.max(0, this.shotCooldown - dt);
     this.meleeCooldown = Math.max(0, this.meleeCooldown - dt);
     this.grenadeCooldown = Math.max(0, this.grenadeCooldown - dt);
@@ -497,6 +538,7 @@ export class Simulation {
     const reward = headshot ? 110 : enemy.type === 'brute' ? 130 : 70;
     this.player.points += reward;
     this._emit('kill', { id: enemy.id, enemyId: enemy.id, enemy, headshot, reward, position: hitPosition, x: enemy.x, y: hitPosition.y, z: enemy.z, direction, source });
+    if (this.kills === NIGHT_VISION_KILLS) this._emit('nightvisionearned');
     if (this.random() < 0.16) {
       const roll = this.random(), type = roll < 0.55 ? 'ammo' : roll < 0.8 ? 'health' : 'points';
       this.pickups.push({ id: ++this._serial, type, x: enemy.x, y: 0.35, z: enemy.z, age: 0, life: 22 });
@@ -731,6 +773,9 @@ export class Simulation {
       ammo: weapon.ammo, reserve: weapon.reserve, magSize: weapon.magSize, weaponId: weapon.id, weaponName: weapon.name, weaponIndex: this.player.weaponIndex,
       upgraded: weapon.upgraded, reloading: this.reloadTimer > 0, reloadProgress: this.reloadTimer > 0 ? 1 - this.reloadTimer / this.reloadDuration : 0,
       grenades: this.grenades, power: this.power, kills: this.kills, headshots: this.headshots, elapsed: this.elapsed,
+      nightVisionGoal: NIGHT_VISION_KILLS, nightVisionUnlocked: this.nightVisionUnlocked, nightVisionOn: this.nightVisionOn,
+      cellPercent: Math.floor(this.cellSeconds * 100 / CELL_SECONDS + .000001),
+      cellRecovering: this.cellRecovering, cellFastCharge: this.nightVisionUnlocked && !this.nightVisionOn && this.cellSeconds < CELL_SECONDS && this.atCharger,
       accuracy: this.shotsFired ? Math.round(100 * this.shotsHit / this.shotsFired) : 0,
       station, prompt: station?.prompt || '', notice: this.lastNotice, sprinting: this.player.sprinting,
       barricades: this.barricades.map(b => ({ ...b })),

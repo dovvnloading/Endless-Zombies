@@ -1,4 +1,6 @@
 import * as THREE from '../vendor/three.module.js';
+import { GoggleMount, goggleOptics } from './goggles.js';
+import { GoggleHand } from './goggle-hand.js';
 
 const vertex = `varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}`;
 const blur = `uniform sampler2D source;uniform vec2 stepSize;uniform float threshold;varying vec2 vUv;
@@ -7,11 +9,15 @@ void main(){vec3 c=tap(vUv)*.227027;c+=tap(vUv+stepSize*1.384615)*.316216;c+=tap
 const composite = `uniform sampler2D source;uniform sampler2D bloom;uniform float time;uniform float exposure;uniform float hurt;uniform float grain;uniform float bloomStrength;varying vec2 vUv;
 vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
 float noise(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233))+time*1.31)*43758.5453);}
+${goggleOptics}
 void main(){vec2 uv=vUv;vec2 d=uv-.5;float edge=dot(d,d);float shift=.00045+hurt*.0018;
 vec3 c=texture2D(source,uv).rgb;c.r=texture2D(source,uv+d*shift).r;c.b=texture2D(source,uv-d*shift).b;
-c+=texture2D(bloom,uv).rgb*bloomStrength;c=aces(c*exposure);c=pow(c,vec3(1./2.2));
+c+=texture2D(bloom,uv).rgb*bloomStrength;
+c=linearToOutputTexel(vec4(aces(c*exposure),1.)).rgb;
 c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.08);c*=vec3(.97,1.015,1.025);c*=1.-smoothstep(.06,.46,edge)*.48;
-c+=vec3(noise(gl_FragCoord.xy)-.5)*grain;c=mix(c,vec3(.32,.012,.008),hurt*smoothstep(.05,.35,edge)*.7);gl_FragColor=vec4(c,1.);}`;
+c+=vec3(noise(gl_FragCoord.xy)-.5)*grain;
+if(mountPosition>0.) c=throughEyepiece(uv,c);
+c=mix(c,vec3(.32,.012,.008),hurt*smoothstep(.05,.35,edge)*.7);gl_FragColor=vec4(c,1.);}`;
 
 export class RenderEngine {
   constructor(canvas,{quality='high',brightness=1}={}) {
@@ -33,6 +39,9 @@ export class RenderEngine {
     this.postScene=new THREE.Scene();this.postCamera=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
     this.blurMaterial=new THREE.ShaderMaterial({vertexShader:vertex,fragmentShader:blur,depthTest:false,depthWrite:false,uniforms:{source:{value:null},stepSize:{value:new THREE.Vector2()},threshold:{value:.9}}});
     this.finalMaterial=new THREE.ShaderMaterial({vertexShader:vertex,fragmentShader:composite,depthTest:false,depthWrite:false,uniforms:{source:{value:this.sceneTarget.texture},bloom:{value:this.bloomB.texture},time:{value:0},exposure:{value:brightness*1.1},hurt:{value:0},grain:{value:.022},bloomStrength:{value:.22}}});
+    this.goggles=new GoggleMount();
+    this.goggleHand=new GoggleHand();
+    Object.assign(this.finalMaterial.uniforms,{mountPosition:{value:0},viewAspect:{value:1},lensLayout:{value:new THREE.Vector2()},steadyOptics:{value:false}});
     this.quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),this.finalMaterial);this.quad.frustumCulled=false;this.postScene.add(this.quad);
     this.setQuality(quality);
   }
@@ -43,6 +52,8 @@ export class RenderEngine {
     this.sceneTarget.setSize(Math.max(1,Math.round(w*ratio)),Math.max(1,Math.round(h*ratio)));
     this.bloomA.setSize(Math.max(1,Math.round(w*ratio/3)),Math.max(1,Math.round(h*ratio/3)));this.bloomB.setSize(this.bloomA.width,this.bloomA.height);
     this.camera.aspect=w/h;this.camera.updateProjectionMatrix();
+    this.finalMaterial.uniforms.viewAspect.value=w/h;
+    this.goggleHand.resize(w/h,this.finalMaterial.uniforms.lensLayout.value);
   }
   setQuality(q){
     this.quality=q;this.renderer.shadowMap.enabled=q!=='low';
@@ -55,7 +66,12 @@ export class RenderEngine {
     this.finalMaterial.uniforms.bloomStrength.value=q==='low'?.09:.22;this.resize();
   }
   setBrightness(n){this.finalMaterial.uniforms.exposure.value=n*1.1;}
-  setReducedMotion(on){this.finalMaterial.uniforms.grain.value=on?.008:.022;}
+  setReducedMotion(on){
+    this.finalMaterial.uniforms.grain.value=on?.008:.022;
+    this.finalMaterial.uniforms.steadyOptics.value=on;
+    this.goggles.reducedMotion=on;
+    this.goggles.setWorn(this.goggles.worn);
+  }
   render(time,damage=0) {
     const r=this.renderer;
     const cameraMask=this.camera.layers.mask;
@@ -78,11 +94,13 @@ export class RenderEngine {
         }
       }
     }finally{this.camera.layers.mask=cameraMask;}
-    this.quad.material=this.blurMaterial;this.blurMaterial.uniforms.source.value=this.sceneTarget.texture;this.blurMaterial.uniforms.threshold.value=.8;this.blurMaterial.uniforms.stepSize.value.set(1.8/this.bloomA.width,0);
+    this.finalMaterial.uniforms.mountPosition.value=this.goggles.position;
+    this.quad.material=this.blurMaterial;this.blurMaterial.uniforms.source.value=this.sceneTarget.texture;this.blurMaterial.uniforms.threshold.value=this.goggles.infrared ? .19 : .8;this.blurMaterial.uniforms.stepSize.value.set(1.8/this.bloomA.width,0);
     r.setRenderTarget(this.bloomA);r.render(this.postScene,this.postCamera);
     this.blurMaterial.uniforms.source.value=this.bloomA.texture;this.blurMaterial.uniforms.threshold.value=0;this.blurMaterial.uniforms.stepSize.value.set(0,1.8/this.bloomA.height);
     r.setRenderTarget(this.bloomB);r.render(this.postScene,this.postCamera);
     this.quad.material=this.finalMaterial;this.finalMaterial.uniforms.time.value=time;this.finalMaterial.uniforms.hurt.value=damage;
     r.setRenderTarget(null);r.render(this.postScene,this.postCamera);
+    this.goggleHand.draw(r,this.goggles);
   }
 }

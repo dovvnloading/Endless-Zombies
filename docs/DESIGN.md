@@ -39,6 +39,8 @@ Melee is always available and has a short cooldown, a limited reach, and a facin
 
 ### Progression
 
+Six eliminations earn a fully charged pair of infrared goggles for the current run. Press N or tap NV to grasp the left eyecup and lower or raise the mount. Its wide illuminator helps pick out bodies beyond the white beam, including in the freight hall. The cell lasts one minute. Stowing the goggles recharges them in 90 seconds, or 15 seconds within reach of the restored generator. A flat cell raises the goggles, switches to the torch, and needs 10% charge to restart. Manual stowing restores the previous flashlight setting. F switches directly to the white beam.
+
 The first wave contains six enemies. Later waves add three per round up to sixty total, with no more than thirty living enemies simultaneously. Enemies are spawned over time rather than all at once. Runners enter the composition after the first round, and brutes become possible from round four. Enemy health and movement speed scale within explicit limits.
 
 A cleared wave grants a points bonus, replenishes some grenades, and starts a twelve-second intermission. The initial preparation period is shorter. Stations define their prices and positions in the world module, so map layout and economy can be adjusted without moving rendering logic into the simulation.
@@ -74,6 +76,8 @@ The game has four simulation phases: menu, intermission, wave, and game over. Pa
 The application controls pointer capture, browser focus, input cleanup, and pause/resume. Audio activation is requested from a user gesture. A failure to start audio must not prevent gameplay. Resetting a run reconstructs gameplay state while preserving the map configuration.
 
 ### Collision and navigation
+
+The north freight gate opens into the transmitter hall. The cable gallery returns to the generator side of the original chamber. The placement plan records the portal dimensions, carriage footprint, route checks and lighting reviews. [North wing plan and QA](NORTH-WING.md)
 
 Movement uses a circular footprint against horizontal box bounds. Axis-separated motion allows sliding along a wall. Additional small movement steps reduce the chance of crossing a thin obstacle during a slower frame.
 

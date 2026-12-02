@@ -20,6 +20,7 @@ if(!records||typeof records!=='object')records={round:0,kills:0,time:0};
 for(const k of ['round','kills','time'])records[k]=Number.isFinite(Number(records[k]))?Math.max(0,Number(records[k])):0;
 let engine,world,actors,weaponView,audio,sim,THREE,flashlight,flashTarget;
 let mode='menu',ready=false,yaw=0,pitch=0,frameTime=0,last=performance.now(),hudTimer=0;
+let frameRequest=0;
 let damage=0,shake=0,hitTime=0,scoreTime=0,announcementTime=0,tutorialTime=0,reloadRounds=0;
 let isTouch=matchMedia('(pointer:coarse)').matches,mouseFireHeld=false,aiming=false,lockPending=false;
 let flashlightOn=true,menuAudio=false,renderTime=0,stepPhase=0,lookLast=null;
@@ -58,7 +59,10 @@ const menuEnemies=[
 ];
 document.body.dataset.ready='false';document.body.dataset.mode=mode;
 
-function setMode(value){mode=value;document.body.dataset.mode=value;canvas.dataset.mode=value;}
+function queueFrame(){
+  if(ready&&!document.hidden&&!frameRequest&&mode!=='error')frameRequest=requestAnimationFrame(frame);
+}
+function setMode(value){mode=value;document.body.dataset.mode=value;canvas.dataset.mode=value;queueFrame();}
 function releasePointer(){captureEpoch++;lockPending=false;if(document.pointerLockElement===canvas)document.exitPointerLock?.();}
 function useDragFallback(){
   lockPending=false;dragFallback=true;
@@ -118,7 +122,7 @@ function startRun(){
   hide('touch-controls',!isTouch);hide('tutorial',isTouch);
   byId('tutorial').innerHTML=tutorialMarkup;byId('tutorial').classList.remove('faded');tutorialTime=18;
   document.body.classList.remove('low-health','aiming');weaponView.setVisible(true);
-  flashlight.visible=true;updateLampStatus();updateCamera(0);updateHud();last=performance.now();
+  updateLampStatus(true);updateCamera(0);updateHud();last=performance.now();
   announce('KALTVAR / CONTAINMENT LOST','STAY ALIVE.','Find supplies. Restore the generator. Outlast the signal.',3);
   requestCapture();
 }
@@ -140,14 +144,14 @@ function returnToMenu(){
   recordRun();setMode('menu');resetInput();releasePointer();sim.reset();actors.reset();weaponView.reset();audio.resetWeaponHandling();world.syncBarricades(sim.barricades);world.syncStations(sim.stationStates());
   damage=shake=hitTime=scoreTime=announcementTime=0;el.announcement.classList.remove('visible');
   hide('hud');hide('pause-screen');hide('death-screen');hide('menu',false);hide('menu-shade',false);
-  document.body.classList.remove('aiming','low-health');weaponView.setVisible(false);flashlight.visible=false;
+  document.body.classList.remove('aiming','low-health');weaponView.setVisible(false);updateLampStatus();
   audio.setPaused(!menuAudio);showRecords();last=performance.now();
 }
 function gameOver(){
   if(mode==='dead')return;
   audio.encounter?.stop();
   audio.encounter?.voice('signal-loss', .38);
-  setMode('dead');resetInput();releasePointer();weaponView.setVisible(false);
+  setMode('dead');resetInput();releasePointer();weaponView.setVisible(false);updateLampStatus();
   hide('hud');hide('touch-controls');hide('pause-screen');hide('death-screen',false);el.announcement.classList.remove('visible');
   byId('death-round').textContent=String(Math.max(1,sim.round)).padStart(2,'0');
   byId('death-kills').textContent=sim.kills.toLocaleString('en-US');byId('death-time').textContent=formatTime(sim.elapsed);
@@ -175,6 +179,13 @@ function onGameEvent(event){
     hitTime=.15;el.hitmarker.classList.toggle('headshot',!!event.headshot);
   }else if(event.type==='kill'){
     hitTime=.2;el.hitmarker.classList.toggle('headshot',!!event.headshot);scorePopup(`${event.headshot?'HEADSHOT ':''}+${event.reward}`,event.headshot);
+  }else if(event.type==='nightvisionearned'){
+    announce('FIELD EQUIPMENT','NIGHT VISION EARNED',isTouch?'Tap NV to equip the goggles.':'Press N to equip the goggles.',3.7);
+    updateHud();
+  }else if(event.type==='nightvisionempty'){
+    flashlightOn=true;
+    audio.event({type:'goggleMount',lowering:false});
+    updateLampStatus();updateHud();notice('NV CELL EMPTY · SWITCHING TO TORCH');
   }else if(event.type==='damage'){
     damage=Math.min(1,damage+.7);shake=settings.reducedMotion?0:1.1;
   }else if(event.type==='explosion'){
@@ -182,7 +193,9 @@ function onGameEvent(event){
   }else if(event.type==='wave'){
     announce('THE SIGNAL IS GETTING STRONGER',`ROUND ${String(event.round).padStart(2,'0')}`,`${event.count} CONTACTS INBOUND`,3.5);
   }else if(event.type==='roundclear'){
-    announce('A MOMENT TO BREATHE','ROUND CLEARED',`+${event.reward} SALVAGE · REARM. REPAIR. GET READY.`,3.7);
+    const reward=event.round===1&&sim.nightVisionUnlocked
+      ? `NIGHT VISION EARNED · ${isTouch?'TAP NV':'PRESS N'} TO EQUIP` : 'REARM. REPAIR. GET READY.';
+    announce('A MOMENT TO BREATHE','ROUND CLEARED',`+${event.reward} SALVAGE · ${reward}`,3.7);
   }else if(event.type==='purchase'){
     if(event.stationType==='repair'||event.stationType==='barricade')scorePopup('+25 REPAIR');
     else if(event.stationType==='power'||event.stationType==='generator'){
@@ -198,6 +211,23 @@ function onGameEvent(event){
 function updateHud(){
   if(!sim)return;
   const s=sim.snapshot();
+  let opticsStatus=`NIGHT VISION · ${s.kills}/${s.nightVisionGoal} ELIMINATIONS`;
+  if(s.nightVisionUnlocked){
+    if(s.nightVisionOn)opticsStatus=engine.goggles.infrared?(s.cellPercent<=20?'LOW CELL · STOW TO RECHARGE':'NIGHT VISION ACTIVE'):'LOWERING GOGGLES';
+    else if(engine.goggles.progress>0)opticsStatus='RAISING GOGGLES';
+    else if(s.cellFastCharge)opticsStatus='GENERATOR · FAST CHARGE';
+    else if(s.cellRecovering)opticsStatus='RECHARGING · 10% TO START';
+    else opticsStatus=(isTouch?'NV':'[N]')+(s.cellPercent<100?' READY · RECHARGING':' NIGHT VISION READY');
+  }
+  byId('nv-status').textContent=opticsStatus;
+  const meter=byId('nv-cell'),touchNV=byId('touch-nv');
+  meter.hidden=!s.nightVisionUnlocked;
+  meter.classList.toggle('low',s.cellPercent<=20);
+  meter.style.setProperty('--charge',s.cellPercent+'%');
+  byId('nv-percent').textContent=s.cellPercent+'%';
+  touchNV.classList.toggle('earned',s.nightVisionUnlocked);
+  touchNV.dataset.cell=s.nightVisionUnlocked?s.cellPercent+'%':'';
+  touchNV.setAttribute('aria-label',s.nightVisionUnlocked?'Toggle night vision, battery '+s.cellPercent+' percent':'Toggle night vision');
   el['round-value'].textContent=String(Math.max(1,s.round)).padStart(2,'0');
   el['wave-status'].textContent=s.phase==='intermission'?`${s.round?'NEXT WAVE':'FIRST CONTACT'} IN ${Math.ceil(s.intermission)}s`:`${s.remaining} STILL MOVING`;
   el['health-value'].textContent=Math.ceil(s.health);el['health-bar'].style.width=`${clamp(s.health/s.maxHealth*100,0,100)}%`;
@@ -238,6 +268,7 @@ function menuCamera(){
 }
 
 function applySettings(recreateActors=false){
+  queueFrame();
   document.body.classList.toggle('reduced-motion',!!settings.reducedMotion);
   engine?.setQuality(settings.quality);engine?.setBrightness(settings.brightness);engine?.setReducedMotion(settings.reducedMotion);
   world?.setQuality(settings.quality);world?.setGore?.(settings.gore);
@@ -256,6 +287,7 @@ function applySettings(recreateActors=false){
   audio?.setVolume(settings.volume);
   if(audio?.encounter)audio.encounter.gore=settings.gore;
   if(actors&&recreateActors){const Type=actors.constructor;actors.dispose();actors=new Type(engine.scene,{quality:settings.quality,gore:settings.gore,simulation:sim});}
+  if(flashlight)syncLamp();
   actors?.setGore(settings.gore);actors?.setReducedMotion?.(settings.reducedMotion);weaponView?.setReducedMotion(settings.reducedMotion);
   if(settings.reducedMotion)shake=0;
   writeSaved('dead-signal-settings',settings);
@@ -301,7 +333,7 @@ function bindUi(){
 }
 
 function bindDesktop(){
-  const gameplayKeys=new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','KeyR','KeyE','KeyG','KeyV','KeyQ','KeyF','Space','Digit1','Digit2','Digit3']);
+  const gameplayKeys=new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','KeyR','KeyE','KeyG','KeyV','KeyQ','KeyF','KeyN','Space','Digit1','Digit2','Digit3']);
   window.addEventListener('keydown',event=>{
     if(document.querySelector('dialog[open]')||/^(INPUT|SELECT|TEXTAREA)$/.test(event.target.tagName))return;
     if(event.code==='Escape'){
@@ -321,6 +353,7 @@ function bindDesktop(){
       const index=Number(event.code.slice(-1))-1;
       if(!sim.weapons[index].owned){audio.event({type:'notice'});notice('FIND THIS WEAPON AT THE ARMORY');}else sim.switchWeapon(index);
     }else if(event.code==='KeyF')toggleFlashlight();
+    else if(event.code==='KeyN')toggleNightVision();
   });
   window.addEventListener('keyup',event=>keys.delete(event.code));
   document.addEventListener('pointerlockchange',()=>{
@@ -365,21 +398,55 @@ function bindDesktop(){
   window.addEventListener('blur',()=>{if(mode==='playing')pauseRun();else resetInput();});
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden){if(mode==='playing')pauseRun();audio?.setPaused(true);}
-    else if(mode==='menu')audio?.setPaused(!menuAudio);
+    else {if(mode==='menu')audio?.setPaused(!menuAudio);last=performance.now();queueFrame();}
   });
-  window.addEventListener('resize',()=>engine?.resize());
+  window.addEventListener('resize',()=>{engine?.resize();queueFrame();});
   canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();showError(new Error('The graphics device lost its WebGL context. Close other GPU-heavy tabs and reload the game.'));});
 }
 
 function toggleFlashlight(){
   audio?.event({type:'flashlight'});
-  flashlightOn=!flashlightOn;flashlight.visible=flashlightOn;updateLampStatus();
+  if(sim.nightVisionOn){
+    if(!sim.toggleNightVision())return;
+    audio.event({type:'goggleMount',lowering:false});
+    flashlightOn=true;
+  }else flashlightOn=!flashlightOn;
+  updateLampStatus();updateHud();queueFrame();
 }
-function updateLampStatus(){
-  weaponView.fill.intensity=flashlightOn?.56:.22;
-  weaponView.key.intensity=flashlightOn?1.48:.55;
-  byId('lamp-status').textContent=flashlightOn?'TORCH ON':'TORCH OFF';
-  byId('touch-light').setAttribute('aria-pressed',String(flashlightOn));
+function toggleNightVision(){
+  if(sim.toggleNightVision()){
+    audio.event({type:'goggleMount',lowering:sim.nightVisionOn});
+    updateLampStatus();updateHud();
+  }
+  queueFrame();
+}
+function updateLampStatus(snap=false){
+  const inRun=mode==='playing'||mode==='paused';
+  const powered=engine.goggles.infrared;
+  engine.goggles.setWorn(inRun&&sim.nightVisionOn,snap||!inRun);
+  if(!snap&&inRun&&powered!==engine.goggles.infrared)audio.event({type:'goggleContact',powered:engine.goggles.infrared});
+  syncLamp();
+  byId('touch-nv').setAttribute('aria-pressed',String(inRun&&sim.nightVisionOn));
+}
+function syncLamp(){
+  const inRun=mode==='playing'||mode==='paused';
+  const infrared=inRun&&engine.goggles.infrared;
+  const white=inRun&&flashlightOn&&!infrared;
+  // The goggles and hand torch share one emitter. White light has a long,
+  // narrow throw. The active infrared illuminator covers the optical field.
+  flashlight.visible=infrared||white;
+  flashlight.angle=infrared ? .97 : Math.PI/10;
+  flashlight.penumbra=infrared ? .55 : .64;
+  flashlight.intensity=infrared?25:76;
+  flashlight.decay=infrared?1.32:1.03;
+  flashlight.distance=infrared?44:49;
+  // Cloth and exposed skin reflect the active illuminator. World depth and
+  // occlusion still determine which parts of a contact reach the tubes.
+  actors?.materials.body.color.setScalar(infrared?2.2:1);
+  weaponView.fill.intensity=white?.56:.22;
+  weaponView.key.intensity=white?1.48:.55;
+  byId('lamp-status').textContent=infrared?'IR ILLUMINATOR':white?'TORCH ON':'TORCH OFF';
+  byId('touch-light').setAttribute('aria-pressed',String(white));
 }
 
 function bindTouch(){
@@ -402,7 +469,7 @@ function bindTouch(){
     applyLook((event.clientX-lookLast.x)*1.45,(event.clientY-lookLast.y)*1.45);lookLast={x:event.clientX,y:event.clientY};
   });
   for(const type of ['pointerup','pointercancel','lostpointercapture'])look.addEventListener(type,event=>{if(pointers.release('look-pad',event.pointerId))lookLast=null;});
-  const actions={'touch-reload':()=>sim.reload(),'touch-interact':()=>sim.interact(),'touch-grenade':throwGrenade,'touch-melee':()=>sim.melee(),'touch-switch':()=>sim.switchWeapon(),'touch-light':toggleFlashlight};
+  const actions={'touch-reload':()=>sim.reload(),'touch-interact':()=>sim.interact(),'touch-grenade':throwGrenade,'touch-melee':()=>sim.melee(),'touch-switch':()=>sim.switchWeapon(),'touch-light':toggleFlashlight,'touch-nv':toggleNightVision};
   for(const [id,action] of Object.entries(actions))byId(id).addEventListener('pointerdown',event=>{if(mode!=='playing')return;event.preventDefault();event.stopPropagation();action();});
   const fire=byId('touch-fire');
   fire.addEventListener('pointerdown',event=>{if(mode!=='playing'||!pointers.capture('touch-fire',event.pointerId,fire))return;event.preventDefault();event.stopPropagation();void audio.unlock();shoot();});
@@ -410,7 +477,8 @@ function bindTouch(){
 }
 
 function frame(now){
-  if(mode==='error')return;
+  frameRequest=0;
+  if(mode==='error'||document.hidden)return;
   const realDt=Math.max(0,(now-last)/1000),dt=Math.min(.1,realDt);last=now;frameTime=frameTime?frameTime+(realDt-frameTime)*.05:realDt;
   const advanceVisuals=mode==='playing'||mode==='menu';if(advanceVisuals)renderTime+=dt;
   try{
@@ -421,10 +489,14 @@ function frame(now){
       const previousX=sim.player.x,previousZ=sim.player.z;
       sim.update(dt,{forward,strafe,sprint,yaw,pitch,aim:aiming});
       if(mode==='playing'){
+        if(engine.goggles.advance(dt)){
+          syncLamp();
+          audio.event({type:'goggleContact',powered:engine.goggles.infrared});
+        }
         updateCamera(dt);
         if(((mouseFireHeld||keys.has('Space'))&&sim.weapon.automatic)||pointers.held('touch-fire'))shoot();
         document.body.classList.toggle('aiming',aiming&&!sim.reloadTimer);
-        const handling={weaponId:sim.weapon.id,ammo:sim.weapon.ammo,aiming,moving:sim.player.moving,sprinting:sim.player.sprinting,
+        const handling={weaponId:sim.weapon.id,ammo:sim.weapon.ammo,aiming,moving:sim.player.moving,sprinting:sim.player.sprinting,gogglePosition:engine.goggles.position,goggleGrip:engine.goggles.grip,
           reloading:sim.reloadTimer>0,reloadProgress:sim.reloadTimer?1-sim.reloadTimer/sim.reloadDuration:0,
           reloadRounds,yaw,pitch,time:renderTime};
         weaponView.update(dt,handling);audio.updateWeapon(handling);
@@ -447,7 +519,6 @@ function frame(now){
     world.syncStations(sim.stationStates());
     world.update(visualDt,renderTime,mode!=='menu'&&sim.power,settings.reducedMotion);
     actors.update(visualDt,{enemies:mode==='menu'?menuEnemies:sim.enemies,projectiles:mode==='menu'?[]:sim.projectiles,pickups:mode==='menu'?[]:sim.pickups,player:mode==='menu'?engine.camera.position:sim.player,time:renderTime},engine.camera);
-    flashlight.visible=flashlightOn&&mode!=='menu';
     el.hitmarker.style.opacity=String(clamp(hitTime/.12,0,1));el['score-pop'].style.opacity=String(clamp(scoreTime/.25,0,1));
     el['damage-flash'].style.opacity=String(damage*(settings.reducedMotion?.06:.18));
     engine.renderer.info.reset();engine.render(renderTime,damage*(settings.reducedMotion?.3:1));
@@ -456,7 +527,7 @@ function frame(now){
       debugReadout.textContent=`${Math.round(1/Math.max(.001,frameTime))} FPS · ${info.calls} draws · ${info.triangles.toLocaleString('en-US')} tris · ${alive} active enemies · ${mode.toUpperCase()}`;
       lastDebug=now;
     }
-    requestAnimationFrame(frame);
+    if(mode==='playing'||mode==='menu'||(mode==='dead'&&damage>.22))queueFrame();
   }catch(error){showError(error);}
 }
 
@@ -475,14 +546,14 @@ async function boot(){
     audio=new AudioEngine();sim=new Simulation({onEvent:onGameEvent});sim.setWorld(world.collision);
     actors=new ActorSystem(engine.scene,{quality:settings.quality,gore:settings.gore,simulation:sim});weaponView=new WeaponView(engine.camera);weaponView.setVisible(false);
     shotDirection=new THREE.Vector3();shotOrigin=new THREE.Vector3();
-    flashlight=new THREE.SpotLight(0xdce8db,65,34,Math.PI/7,.6,1.7);flashlight.position.set(.09,-.06,.05);flashlight.castShadow=false;
-    flashTarget=new THREE.Object3D();flashTarget.position.set(0,0,-25);engine.camera.add(flashlight,flashTarget);flashlight.target=flashTarget;flashlight.visible=false;
+    flashlight=new THREE.SpotLight(0xdce8db);flashlight.position.set(.09,-.06,.05);flashlight.castShadow=false;
+    flashTarget=new THREE.Object3D();flashTarget.position.set(0,-.75,-25);engine.camera.add(flashlight,flashTarget);flashlight.target=flashTarget;flashlight.visible=false;
     applySettings();audio.setPaused(true);menuCamera();world.syncStations(sim.stationStates());world.update(0,0,false,settings.reducedMotion);
     actors.update(0,{enemies:menuEnemies,player:engine.camera.position,time:0},engine.camera);
     engine.render(0,0);
     ready=true;document.body.dataset.ready='true';canvas.dataset.ready='true';
     byId('start').disabled=false;byId('start-label').textContent='ENTER THE BUNKER';byId('load-status').textContent=isTouch?'TOUCH CONTROLS READY':'HEADPHONES ON. LIGHTS OFF.';
-    last=performance.now();requestAnimationFrame(frame);
+    last=performance.now();queueFrame();
   }catch(error){showError(error);}
 }
 
