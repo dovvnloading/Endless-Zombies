@@ -1,6 +1,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { buildNorthWing, lightNorthWing, northBrickPieces, northWallSpans, WING } from './north-wing.js';
 import { buildAftermath } from './bunker-aftermath.js';
+import { buildReceivingHall, lightReceivingHall, receivingMaterials } from './receiving-hall.js';
 
 // Original procedural environment. No asset downloads or runtime dependencies.
 const BOX = new THREE.BoxGeometry(1, 1, 1);
@@ -129,11 +130,13 @@ export class BunkerWorld {
     this.animated = [];
     this.collision = createBunkerLayout();
     this._materials();
+    this.receiving = receivingMaterials();
     this._architecture();
     this._furnace();
     this._industrial();
     this._props();
     this._stations();
+    buildReceivingHall(this);
     this._debris();
     const decalReceivers = [];
     this._flushBatches(decalReceivers);
@@ -257,8 +260,9 @@ export class BunkerWorld {
   _coverBox(x, y, z, sx, sy, sz, material, tint = 1, rotation = 0) {
     this._box(x, y, z, sx, sy, sz, material, tint, rotation);
     const m = this.mat;
-    const soundMaterial = material === m.wood ? 'wood' : material === m.sandbag ? 'canvas'
-      : [m.steel, m.darkSteel, m.rust].includes(material) ? 'steel' : 'masonry';
+    const a = this.receiving || {};
+    const soundMaterial = material === m.wood || material === a.timber ? 'wood' : material === m.sandbag || material === a.cloth ? 'canvas'
+      : [m.steel, m.darkSteel, m.rust, a.enamel, a.oxide, a.cast, a.iron, a.brass, a.tread, a.worn].includes(material) ? 'steel' : 'masonry';
     this._boxSurface(x, y, z, sx, sy, sz, rotation, soundMaterial);
   }
 
@@ -319,9 +323,16 @@ export class BunkerWorld {
   _architecture() {
     const r = this.random, m = this.mat;
     this._box(0, -0.27, 0, 38, 0.5, 46, m.grime);
-    for (let x = -17.6; x < 18; x += 0.8) {
-      for (let z = -21.6; z < 22; z += 0.8) {
-        this._box(x, -0.015 + r() * 0.009, z, 0.789, 0.10, 0.789, m.floor, 0.65 + r() * 0.42);
+    // Stagger the expansion joints in the poured floor. Transfers follow
+    // these same slab tops, including the slight differences in elevation.
+    for (let row = 0; row < 16; row++) {
+      const z = -22 + (row + .5) * 2.75;
+      for (let col = -1; col < 12; col++) {
+        const left = Math.max(-18, -18 + col * 3 + (row % 2) * 1.5);
+        const right = Math.min(18, -15 + col * 3 + (row % 2) * 1.5);
+        if (right <= left) continue;
+        this._box((left + right)/2, -.013 + r()*.006, z, right-left-.015, .10, 2.736,
+          this.receiving?.pavement || m.floor, .79 + r()*.14);
       }
     }
     // Small staggered masonry, deeply inset mortar, and individually chipped faces.
@@ -434,9 +445,6 @@ export class BunkerWorld {
       const x = 5.1 + coal() * 3.8, y = .83 + coal() * .45;
       this._box(x, y, -15.25, width, height, .08, i % 6 === 0 ? m.fire : m.orange, .38 + coal() * .48);
     }
-    for (const x of [4.65, 9.35]) this._box(x, 1.5, -15.22, 0.4, 2.0, 0.4, m.rust);
-    for (const y of [0.6, 2.32]) this._box(7, y, -15.22, 5, 0.27, 0.4, m.steel);
-    for (let x = 5.05; x < 9; x += 0.27) this._box(x, 1.45, -15.07, 0.09, 1.64, 0.2, m.darkSteel);
     for (let y = 3; y < 5.4; y += 0.36) this._box(7, y, -15.39, 4.7, 0.12, 0.18, m.steel, 0.75);
     for (let i = 0; i < 46; i++) {
       this._box(4.45 + r() * 5.1, r() * 5.5 + 0.25, -15.34, 0.1 + r() * 0.33, 0.1 + r() * 0.35, 0.07, m.rust, 0.4 + r() * 0.7);
@@ -444,10 +452,20 @@ export class BunkerWorld {
     this._pipe([7, 5.6, -17], [7, 10.9, -17], 0.72, m.rust);
     for (const y of [5.8, 7.6, 9.1, 10.5]) this._mesh(new THREE.CylinderGeometry(0.8, 0.8, 0.17, 12), m.darkSteel, 7, y, -17);
     this._sign('VERBRENNUNG', 'KAMMER III  /  NICHT ÖFFNEN', 7, 4.2, -15.2, 3.4, 0.85);
-    // Jagged voxel fire licks animate behind the iron grate.
-    this.flames = new THREE.InstancedMesh(BOX, m.fire, 36);
+    // Broad low coals, tapered tips and a bent silhouette behind the fire grate.
+    const flame = new THREE.ConeGeometry(.5,1,5,3);
+    const vertices = flame.attributes.position, hues = [];
+    const ember = new THREE.Color(0xcb320a), core = new THREE.Color(0xffc46d), tip = new THREE.Color(0xcd450d);
+    for (let i=0;i<vertices.count;i++) {
+      const t=vertices.getY(i)+.5;
+      vertices.setX(i,vertices.getX(i)+t*t*.32);
+      color.copy(ember).lerp(core,Math.min(1,t*4)).lerp(tip,Math.max(0,(t-.27)/.73));
+      hues.push(color.r,color.g,color.b);
+    }
+    flame.setAttribute('color',new THREE.Float32BufferAttribute(hues,3));
+    this.flames = new THREE.InstancedMesh(flame,new THREE.MeshBasicMaterial({vertexColors:true}),36);
     this.flameSeed = [];
-    for (let i = 0; i < 36; i++) this.flameSeed.push({ x: 5.05 + r() * 3.9, z: -15.21 + r() * 0.18, size: 0.06 + r() * 0.12, phase: r() * 8 });
+    for (let i=0;i<36;i++) this.flameSeed.push({x:5.18+r()*3.64,z:-15.29+r()*.11,size:.14+r()*.31,phase:r()*8});
     this.flames.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.flames.frustumCulled = false;
     this.root.add(this.flames);
@@ -474,7 +492,7 @@ export class BunkerWorld {
       this._coverBox(x, 0.055, -2, 0.29, 0.05, 39, m.darkSteel);
     }
     for (let z = -21; z < 18; z += 1.25) {
-      this._coverBox(0, 0.02, z, 5.8, 0.085, 0.22, m.wood, 0.53);
+      this._coverBox(0, 0.02, z, 5.8, 0.085, 0.22, this.receiving?.timber || m.wood, .88);
       for (const x of [-2.4, 2.4]) this._coverBox(x + 0.21, 0.08, z, 0.1, 0.05, 0.13, m.rust);
     }
     // Cable looms sag from the broken roof, with small block-shaped insulators.
@@ -706,7 +724,12 @@ export class BunkerWorld {
       if (i === 0) shape.moveTo(px, py); else shape.lineTo(px, py);
     }
     shape.closePath();
-    const mesh = this._mesh(new THREE.ShapeGeometry(shape), material, x, 0.052 + this.random() * 0.003, z);
+    const geometry = new THREE.ShapeGeometry(shape);
+    if (material.alphaMap) {
+      const uv=geometry.attributes.uv, pos=geometry.attributes.position;
+      for(let i=0;i<uv.count;i++) uv.setXY(i,.5+pos.getX(i)/(2*radius),.5+pos.getY(i)/(2*radius*stretch));
+    }
+    const mesh = this._mesh(geometry, material, x, 0.052 + this.random() * 0.003, z);
     mesh.rotation.x = -Math.PI / 2; mesh.castShadow = false;
   }
 
@@ -724,22 +747,29 @@ export class BunkerWorld {
       }
       this._box(x, support+sy/2, z, sx, sy, sz, material, tint, rotation);
     };
-    for (let i = 0; i < 1750; i++) {
+    for (let i = 0; i < 940; i++) {
       let x = (r() - 0.5) * 34, z = (r() - 0.5) * 42;
       if (i % 3 === 0) x = (r() > 0.5 ? 1 : -1) * (15.9 + r() * 1.4);
       else if (i % 4 === 0) x = (r() > 0.5 ? 1 : -1) * (6.7 + r() * 1.5);
-      const size = 0.04 + r() * (i % 5 === 0 ? 0.28 : 0.12);
+      if (Math.abs(x) < 3.3 && z > -9 && i % 8 !== 0) continue;
+      const size = 0.025 + r() * (i % 5 === 0 ? 0.21 : 0.095);
       groundFragment(x, z, size * (0.7 + r()), size * 0.6, size * (0.7 + r()), i % 5 === 0 ? m.rust : m.concrete, 0.4 + r() * 0.8, r() * Math.PI);
     }
     for (let i = 0; i < 34; i++) {
       const x = (r() - 0.5) * 31, z = (r() - 0.5) * 39;
       groundFragment(x, z, 0.07, 0.08, 0.6 + r() * 1.5, m.wood, 0.5 + r() * 0.5, r() * Math.PI);
     }
-    const water = new THREE.MeshPhysicalMaterial({ color: 0x213a3a, roughness: 0.14, metalness: 0.42, transparent: true, opacity: 0.71, clearcoat: 1, clearcoatRoughness: 0.08, depthWrite: false });
-    for (let i = 0; i < 32; i++) {
-      const x = (r() - .5) * 31, z = (r() - .5) * 39, radius = .45 + r() * 2, stretch = .35 + r() * .6;
-      this._decal(x, z, radius, water, stretch);
-      this.puddles.push({ x, z, width: radius * .84, length: radius * .84 * stretch });
+    const film=document.createElement('canvas');film.width=film.height=128;
+    const ctx=film.getContext('2d'), gradient=ctx.createRadialGradient(65,62,9,63,65,61);
+    gradient.addColorStop(0,'#fff');gradient.addColorStop(.55,'#c8c8c8');gradient.addColorStop(1,'#000');
+    ctx.fillStyle=gradient;ctx.fillRect(0,0,128,128);
+    const water = new THREE.MeshPhysicalMaterial({ color:0x344743, envMap:this.receiving.skyMap,
+      envMapIntensity:.68, roughness:.19, metalness:.17, transparent:true, opacity:.57,
+      alphaMap:new THREE.CanvasTexture(film), clearcoat:.8, clearcoatRoughness:.12,depthWrite:false });
+    for (let i=0;i<22;i++) {
+      const x=(r()-.5)*28, z=(r()-.5)*31, radius=.55+r()*1.8, stretch=.33+r()*.49;
+      this._decal(x,z,radius,water,stretch);
+      this.puddles.push({x,z,width:radius*.84,length:radius*.84*stretch});
     }
     // A dragged casualty left twin streaks and two bloody palm impressions
     // beside the field cot. All marks share the gore-controlled material.
@@ -769,9 +799,9 @@ export class BunkerWorld {
 
   _lighting() {
     const scene = this.scene;
-    scene.background = new THREE.Color(0x04070a);
-    scene.fog = new THREE.FogExp2(0x060a0d, 0.039);
-    this.hemi = new THREE.HemisphereLight(0x889cb1, 0x201b19, 0.055);
+    scene.background = new THREE.Color(0x293b48);
+    scene.fog = new THREE.FogExp2(0x141e23, 0.029);
+    this.hemi = new THREE.HemisphereLight(0xb3c2ce, 0x756255, 0.34);
     scene.add(this.hemi);
     // Moonlight enters through the broken roof and lands on the north track.
     this.moon = new THREE.SpotLight(0x93aeca, 16, 13, .29, .8, 2);
@@ -784,6 +814,7 @@ export class BunkerWorld {
     this.moon.shadow.normalBias = 0.06;
     scene.add(this.moon, this.moon.target);
     lightNorthWing(this);
+    lightReceivingHall(this);
     this.fireLight = new THREE.PointLight(0xff7e30, 22, 6.4, 2);
     this.fireLight.position.set(7, 2.2, -13.9);
     scene.add(this.fireLight);
@@ -962,7 +993,7 @@ export class BunkerWorld {
     this.flameSeed.forEach((seed, i) => {
       const height = 0.15 + (0.5 + 0.5 * Math.sin(time * 8 * motion + seed.phase)) * 0.65;
       dummy.position.set(seed.x, 0.88 + height * 0.5, seed.z);
-      dummy.rotation.set(0, 0, 0);
+      dummy.rotation.set(0,seed.phase,Math.sin(time*5*motion+seed.phase)*.16);
       dummy.scale.set(seed.size, height, seed.size);
       dummy.updateMatrix(); this.flames.setMatrixAt(i, dummy.matrix);
     });
@@ -997,6 +1028,7 @@ export class BunkerWorld {
       light.shadow.needsUpdate = !low && !light.shadow.map;
     }
     if (this.moon) this.moon.castShadow = !low;
+    if (this.receivingSkylight) this.receivingSkylight.castShadow = !low;
     if (this.shafts) this.shafts.forEach((s, i) => { s.visible = !low || i === 0; });
   }
 }
