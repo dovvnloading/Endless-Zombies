@@ -150,6 +150,7 @@ export class Simulation {
     const bounds = { ...DEFAULT_WORLD.bounds, ...(world.bounds || {}) };
     this.world = {
       bounds,
+      floorRecesses: (world.floorRecesses || []).map(r => ({ ...r })),
       obstacles: (world.obstacles || []).map(o => ({ ...o })),
       // Decorative perimeter surfaces stop rays without changing walking bounds.
       shotObstacles: (world.shotObstacles || []).map(o => ({ ...o })),
@@ -701,7 +702,12 @@ export class Simulation {
           ['z', b.minZ + r, 1], ['z', b.maxZ - r, -1], ['y', r, 1]]) {
           if (delta[axis] * sign >= -1e-9) continue;
           const t = (boundary - grenade[axis]) / delta[axis];
-          if (t >= -1e-8 && t <= 1) consider({ t: Math.max(0, t), axis, sign });
+          if (t < -1e-8 || t > 1) continue;
+          if (axis === 'y' && this.world.floorRecesses.some(well => {
+            const x = grenade.x + delta.x*t, z = grenade.z + delta.z*t;
+            return x > well.minX && x < well.maxX && z > well.minZ && z < well.maxZ;
+          })) continue;
+          consider({ t: Math.max(0, t), axis, sign });
         }
         consider(this.sweepEnvironment(grenade, delta, r));
         const t = hit ? hit.t : 1;

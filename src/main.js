@@ -25,7 +25,7 @@ let damage=0,shake=0,hitTime=0,scoreTime=0,announcementTime=0,tutorialTime=0,rel
 let isTouch=matchMedia('(pointer:coarse)').matches,mouseFireHeld=false,aiming=false,lockPending=false;
 let flashlightOn=true,menuAudio=false,renderTime=0,stepPhase=0,lookLast=null;
 const keys=new Set(),touch={forward:0,strafe:0};
-const el=Object.fromEntries(['round-value','wave-status','health-value','health-bar','stamina-bar','points-value','kill-value','ammo-value','reserve-value','weapon-name','weapon-tier','grenade-value','power-status','interaction','interaction-title','interaction-cost','reload-indicator','announcement','hitmarker','score-pop','damage-flash'].map(id=>[id,byId(id)]));
+const el=Object.fromEntries(['round-value','sector-name','wave-status','health-value','health-bar','stamina-bar','points-value','kill-value','ammo-value','reserve-value','weapon-name','weapon-tier','grenade-value','power-status','interaction','interaction-title','interaction-cost','reload-indicator','announcement','hitmarker','score-pop','damage-flash'].map(id=>[id,byId(id)]));
 function showRecords(){byId('best-round').textContent=records.round?String(records.round).padStart(2,'0'):'—';byId('best-kills').textContent=records.round?`${records.kills} ELIMINATED · ${formatTime(records.time)}`:'NO SIGNAL RECORDED';}
 function formatTime(n){n=Math.max(0,Math.floor(n||0));return `${Math.floor(n/60)}:${String(n%60).padStart(2,'0')}`;}
 function announce(kicker,title,sub='',duration=3.5){byId('announcement-kicker').textContent=kicker;byId('announcement-title').textContent=title;byId('announcement-sub').textContent=sub;announcementTime=duration;el.announcement.classList.add('visible');}
@@ -211,6 +211,8 @@ function onGameEvent(event){
 function updateHud(){
   if(!sim)return;
   const s=sim.snapshot();
+  const sector=world.locationLabel(sim.player.z);
+  if(el['sector-name'].textContent!==sector)el['sector-name'].textContent=sector;
   let opticsStatus=`NIGHT VISION · ${s.kills}/${s.nightVisionGoal} ELIMINATIONS`;
   if(s.nightVisionUnlocked){
     if(s.nightVisionOn)opticsStatus=engine.goggles.infrared?(s.cellPercent<=20?'LOW CELL · STOW TO RECHARGE':'NIGHT VISION ACTIVE'):'LOWERING GOGGLES';
@@ -517,7 +519,7 @@ function frame(now){
     const visualDt=advanceVisuals?dt:0;
     world.syncBarricades(sim.barricades);
     world.syncStations(sim.stationStates());
-    world.update(visualDt,renderTime,mode!=='menu'&&sim.power,settings.reducedMotion);
+    world.update(visualDt,renderTime,mode!=='menu'&&sim.power,settings.reducedMotion,engine.camera.position.z);
     actors.update(visualDt,{enemies:mode==='menu'?menuEnemies:sim.enemies,projectiles:mode==='menu'?[]:sim.projectiles,pickups:mode==='menu'?[]:sim.pickups,player:mode==='menu'?engine.camera.position:sim.player,time:renderTime},engine.camera);
     el.hitmarker.style.opacity=String(clamp(hitTime/.12,0,1));el['score-pop'].style.opacity=String(clamp(scoreTime/.25,0,1));
     el['damage-flash'].style.opacity=String(damage*(settings.reducedMotion?.06:.18));
