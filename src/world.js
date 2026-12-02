@@ -681,7 +681,7 @@ export class BunkerWorld {
       [15.3, 4.7, -5.1, 0xffa466, 50, 15],
       [-16, 4.6, 12.5, 0x6ac8b1, 45, 14],
       [12, 4.3, 16.6, 0xffb879, 43, 14],
-      [-14.7, 2.6, 2.8, 0x4ee6a8, 19, 11],
+      [-16.4, 4.4, 3.9, 0x4ee6a8, 19, 11],
     ];
     this.practicals = [];
     practicals.forEach(([x, y, z, c, intensity, distance], i) => {
