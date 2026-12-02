@@ -21,7 +21,7 @@ for(const k of ['round','kills','time'])records[k]=Number.isFinite(Number(record
 let engine,world,actors,weaponView,audio,sim,THREE,flashlight,flashTarget;
 let mode='menu',ready=false,yaw=0,pitch=0,frameTime=0,last=performance.now(),hudTimer=0;
 let damage=0,shake=0,hitTime=0,scoreTime=0,announcementTime=0,tutorialTime=0;
-let isTouch=matchMedia('(pointer:coarse)').matches,fireHeld=false,aiming=false,dragging=false,lockPending=false;
+let isTouch=matchMedia('(pointer:coarse)').matches,mouseFireHeld=false,aiming=false,dragging=false,lockPending=false;
 let flashlightOn=true,menuAudio=false,renderTime=0,stepPhase=0,lookLast=null;
 const keys=new Set(),touch={forward:0,strafe:0};
 const el=Object.fromEntries(['round-value','wave-status','health-value','health-bar','stamina-bar','points-value','kill-value','ammo-value','reserve-value','weapon-name','weapon-tier','grenade-value','power-status','interaction','interaction-title','interaction-cost','reload-indicator','announcement','hitmarker','score-pop','damage-flash'].map(id=>[id,byId(id)]));
@@ -30,10 +30,11 @@ function formatTime(n){n=Math.max(0,Math.floor(n||0));return `${Math.floor(n/60)
 function announce(kicker,title,sub='',duration=3.5){byId('announcement-kicker').textContent=kicker;byId('announcement-title').textContent=title;byId('announcement-sub').textContent=sub;announcementTime=duration;el.announcement.classList.add('visible');}
 function notice(message){announce('FIELD TRANSMISSION',message,'',2.2);}
 function resetInput(){
-  keys.clear();fireHeld=false;aiming=false;dragging=false;touch.forward=touch.strafe=0;lookLast=null;
+  keys.clear();mouseFireHeld=false;aiming=false;dragging=false;touch.forward=touch.strafe=0;lookLast=null;
   for(const [control,id] of pointers.reset()){
     const target=byId(control);
-    if(target.hasPointerCapture?.(id))target.releasePointerCapture(id);
+    // A canceled pointer may disappear between the check and release.
+    try{if(target.hasPointerCapture?.(id))target.releasePointerCapture(id);}catch{/* Ownership is already cleared. */}
   }
   byId('move-thumb').style.transform='';
 }
@@ -307,14 +308,14 @@ function bindDesktop(){
     if(mode!=='playing'||event.pointerType==='touch')return;
     event.preventDefault();void audio.unlock();
     if(document.pointerLockElement!==canvas){dragging=true;requestCapture();}
-    if(event.button===0){fireHeld=true;shoot();}else if(event.button===2)aiming=true;
+    if(event.button===0){mouseFireHeld=true;shoot();}else if(event.button===2)aiming=true;
   });
   window.addEventListener('pointerup',event=>{
     if(event.pointerType==='touch')return;
-    if(event.button===0)fireHeld=false;if(event.button===2)aiming=false;
+    if(event.button===0)mouseFireHeld=false;if(event.button===2)aiming=false;
     if(!event.buttons)dragging=false;
   });
-  window.addEventListener('pointercancel',event=>{if(event.pointerType!=='touch'){fireHeld=false;aiming=false;dragging=false;}});
+  window.addEventListener('pointercancel',event=>{if(event.pointerType!=='touch'){mouseFireHeld=false;aiming=false;dragging=false;}});
   document.addEventListener('contextmenu',event=>{if(mode==='playing')event.preventDefault();});
   window.addEventListener('blur',()=>{if(mode==='playing')pauseRun();else resetInput();});
   document.addEventListener('visibilitychange',()=>{
@@ -334,12 +335,12 @@ function bindTouch(){
     touch.strafe=dx*scale/42;touch.forward=-dy*scale/42;
     byId('move-thumb').style.transform=`translate(${dx*scale}px,${dy*scale}px)`;
   }
-  pad.addEventListener('pointerdown',event=>{if(mode!=='playing'||!pointers.claim('move-pad',event.pointerId))return;event.preventDefault();pad.setPointerCapture(event.pointerId);move(event);});
+  pad.addEventListener('pointerdown',event=>{if(mode!=='playing'||!pointers.capture('move-pad',event.pointerId,pad))return;event.preventDefault();move(event);});
   pad.addEventListener('pointermove',move);
   for(const type of ['pointerup','pointercancel','lostpointercapture'])pad.addEventListener(type,event=>{
     if(pointers.release('move-pad',event.pointerId)){touch.forward=touch.strafe=0;byId('move-thumb').style.transform='';}
   });
-  look.addEventListener('pointerdown',event=>{if(mode!=='playing'||!pointers.claim('look-pad',event.pointerId))return;event.preventDefault();lookLast={x:event.clientX,y:event.clientY};look.setPointerCapture(event.pointerId);});
+  look.addEventListener('pointerdown',event=>{if(mode!=='playing'||!pointers.capture('look-pad',event.pointerId,look))return;event.preventDefault();lookLast={x:event.clientX,y:event.clientY};});
   look.addEventListener('pointermove',event=>{
     if(!pointers.owns('look-pad',event.pointerId)||!lookLast||mode!=='playing')return;
     applyLook((event.clientX-lookLast.x)*1.45,(event.clientY-lookLast.y)*1.45);lookLast={x:event.clientX,y:event.clientY};
@@ -348,8 +349,8 @@ function bindTouch(){
   const actions={'touch-reload':()=>sim.reload(),'touch-interact':()=>sim.interact(),'touch-grenade':throwGrenade,'touch-melee':()=>sim.melee(),'touch-switch':()=>sim.switchWeapon()};
   for(const [id,action] of Object.entries(actions))byId(id).addEventListener('pointerdown',event=>{if(mode!=='playing')return;event.preventDefault();event.stopPropagation();action();});
   const fire=byId('touch-fire');
-  fire.addEventListener('pointerdown',event=>{if(mode!=='playing'||!pointers.claim('touch-fire',event.pointerId))return;event.preventDefault();event.stopPropagation();fire.setPointerCapture(event.pointerId);fireHeld=true;void audio.unlock();shoot();});
-  for(const type of ['pointerup','pointercancel','lostpointercapture'])fire.addEventListener(type,event=>{if(pointers.release('touch-fire',event.pointerId))fireHeld=false;});
+  fire.addEventListener('pointerdown',event=>{if(mode!=='playing'||!pointers.capture('touch-fire',event.pointerId,fire))return;event.preventDefault();event.stopPropagation();void audio.unlock();shoot();});
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])fire.addEventListener(type,event=>pointers.release('touch-fire',event.pointerId));
 }
 
 function frame(now){
@@ -364,7 +365,7 @@ function frame(now){
       sim.update(dt,{forward,strafe,sprint,yaw,pitch,aim:aiming});
       if(mode==='playing'){
         updateCamera(dt);
-        if(fireHeld&&(sim.weapon.automatic||isTouch))shoot();
+        if((mouseFireHeld&&sim.weapon.automatic)||pointers.held('touch-fire'))shoot();
         document.body.classList.toggle('aiming',aiming&&!sim.reloadTimer);
         weaponView.update(dt,{weaponId:sim.weapon.id,aiming,moving:sim.player.moving,sprinting:sim.player.sprinting,reloading:sim.reloadTimer>0,reloadProgress:sim.reloadTimer?1-sim.reloadTimer/sim.reloadDuration:0,time:renderTime});
         let nearest=40;for(const e of sim.enemies)if(!e.dead)nearest=Math.min(nearest,Math.hypot(e.x-sim.player.x,e.z-sim.player.z));

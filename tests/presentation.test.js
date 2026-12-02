@@ -109,14 +109,17 @@ test('reconstructed dead actor retains death location, facing and headshot state
   actors.dispose();
 });
 
-test('enemy arm pose responds to attack state instead of proximity alone', () => {
+test('enemy arm pose is strongest at damage time and recovers instead of peaking after the hit', () => {
   const actors = new ActorSystem(new THREE.Scene(), { quality: 'low' });
   const enemy = { id: 1, x: 0, z: 0, yaw: 0, type: 'shambler', health: 100, attackPose: 0 };
   const player = { x: 0, z: 1 };
   actors.update(0, { enemies: [enemy], player, time: 1 });
   const actor = actors.actors.get(1), idle = actor.bones.leftArm.rotation.x;
+  enemy.attackPose = .38; actors.update(0, { enemies: [enemy], player, time: 1 });
+  const impact = actor.bones.leftArm.rotation.x;
+  assert.ok(impact < idle - .8, 'full extension must coincide with damage');
   enemy.attackPose = .19; actors.update(0, { enemies: [enemy], player, time: 1 });
-  assert.ok(actor.bones.leftArm.rotation.x < idle - .8);
+  assert.ok(actor.bones.leftArm.rotation.x > impact && actor.bones.leftArm.rotation.x < idle);
   enemy.attackPose = 0; actors.update(0, { enemies: [enemy], player, time: 1 });
   assert.equal(actor.bones.leftArm.rotation.x, idle); actors.dispose();
 });
@@ -174,4 +177,84 @@ test('touch controls retain independent pointer ownership and ignore unrelated r
   assert.deepEqual(pointers.reset(), [['move-pad', 1], ['look-pad', 2]]);
   assert.equal(pointers.owns('look-pad', 2), false);
   assert.equal(pointers.claim('touch-fire', 4), true);
+});
+
+test('repair plank ray bounds match rendered instances and disappear with integrity', () => {
+  const world = Object.create(BunkerWorld.prototype);
+  world.collision = createBunkerLayout();
+  world.mat = { wood: new THREE.MeshBasicMaterial() }; world.root = new THREE.Group();
+  world._buildBarricadePlanks();
+  const mesh = world.barricadePlanks.get('repair').mesh;
+  const planks = world.collision.shotObstacles.filter(o => o.barrierId === 'repair');
+  assert.equal(planks.length, 6);
+  const matrix = new THREE.Matrix4();
+  // InstancedMesh#getMatrixAt can read all capacity slots, including hidden ones.
+  for (const plank of planks) {
+    mesh.getMatrixAt(plank.plankIndex, matrix);
+    const box = new THREE.Box3(new THREE.Vector3(-.5,-.5,-.5), new THREE.Vector3(.5,.5,.5)).applyMatrix4(matrix);
+    for (const axis of ['x','y','z']) {
+      const cap = axis.toUpperCase();
+      assert.ok(Math.abs(box.min[axis] - plank['min' + cap]) < 1e-5);
+      assert.ok(Math.abs(box.max[axis] - plank['max' + cap]) < 1e-5);
+    }
+  }
+  const { sim, events } = create(world.collision);
+  const aimAt = plank => {
+    sim.shotCooldown = 0;
+    assert.ok(sim.shoot({ origin: { x: -14, y: (plank.minY + plank.maxY) / 2, z: 7 },
+      direction: { x: -1, y: 0, z: 0 }, aiming: true }));
+    return events.filter(e => e.type === 'shoot').at(-1).traces[0];
+  };
+  assert.ok(Math.abs(aimAt(planks[0]).end.x - planks[0].maxX) < 1e-8);
+  assert.ok(Math.abs(aimAt(planks[3]).end.x - (-17.69)) < 1e-8, 'absent plank cannot block ray');
+  sim.barricades[0].integrity = 0; world.syncBarricades(sim.barricades);
+  assert.equal(mesh.count, 0);
+  assert.ok(Math.abs(aimAt(planks[0]).end.x - (-17.69)) < 1e-8);
+  sim.reset(); sim.start(); world.syncBarricades(sim.barricades);
+  assert.equal(mesh.count, 3);
+  assert.ok(Math.abs(aimAt(planks[0]).end.x - planks[0].maxX) < 1e-8);
+  mesh.dispose(); world.mat.wood.dispose();
+});
+
+test('near-wall tracers remain on the forward hit segment instead of starting behind cover', () => {
+  const actors = new ActorSystem(new THREE.Scene(), { quality: 'low' });
+  const camera = new THREE.PerspectiveCamera();
+  const origin = { x: 0, y: 0, z: 0 }, end = { x: 0, y: 0, z: -.2 };
+  actors.event({ type: 'shoot', traces: [{ origin, end, impact: 'world', hit: false }] }, camera);
+  const tracer = actors.tracers.at(-1);
+  assert.ok(tracer.direction.z < 0);
+  assert.ok(tracer.position.z < 0 && tracer.position.z > end.z);
+  assert.ok(Math.abs(tracer.position.x) < 1e-8 && Math.abs(tracer.position.y) < 1e-8);
+  const endpoint = tracer.position.clone().addScaledVector(tracer.direction, tracer.length);
+  assert.ok(endpoint.distanceTo(new THREE.Vector3(end.x, end.y, end.z)) < 1e-8);
+  actors.dispose();
+});
+
+test('same-frame weapon switch and shot retain the new weapon recoil and clear stale flash', () => {
+  const view = new WeaponView(new THREE.PerspectiveCamera());
+  view.event({ type: 'shoot', weaponId: 'shotgun' });
+  assert.equal(view.current, 'shotgun'); assert.equal(view.recoil, 1.5);
+  view.update(0, { weaponId: 'shotgun' });
+  assert.equal(view.recoil, 1.5); assert.ok(view.flash.visible);
+  view.event({ type: 'switch', weapon: 'pistol' });
+  assert.equal(view.current, 'pistol'); assert.equal(view.muzzleTime, 0); assert.equal(view.flash.visible, false);
+  view.event({ type: 'shoot', weaponId: 'pistol' });
+  view.update(0, { weaponId: 'pistol' });
+  assert.equal(view.recoil, 1);
+  view.dispose();
+});
+
+test('capture failure rolls back ownership, preserving other held touch controls', () => {
+  const pointers = new PointerOwners();
+  const good = { setPointerCapture() {} };
+  const bad = { setPointerCapture() { throw new Error('pointer disappeared'); } };
+  assert.ok(pointers.capture('move-pad', 1, good));
+  assert.equal(pointers.capture('touch-fire', 2, bad), false);
+  assert.equal(pointers.held('touch-fire'), false);
+  assert.ok(pointers.held('move-pad'));
+  assert.ok(pointers.capture('touch-fire', 3, good));
+  assert.equal(pointers.release('touch-fire', 2), false);
+  assert.ok(pointers.held('touch-fire'));
+  assert.ok(pointers.release('touch-fire', 3));
+  assert.equal(pointers.held('touch-fire'), false);
 });

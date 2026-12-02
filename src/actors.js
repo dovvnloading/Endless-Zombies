@@ -176,10 +176,19 @@ export class ActorSystem {
       pos.addScaledVector(direction, .5).addScaledVector(right, .2); pos.y -= .18;
       this._particle(pos, right.clone().multiplyScalar(1.5).add(new THREE.Vector3(0, 1, 0)), 0xb5a16d, .026, 1.1, { gravity: 8, stretch: 2 });
       for (const trace of (event.traces || [{ end: event.endPoint }]).slice(0, 5)) {
-        if (this.tracers.length >= 16) this.tracers.shift();
-        const end = trace.end ? new THREE.Vector3(trace.end.x, trace.end.y, trace.end.z) : pos.clone().addScaledVector(direction, 14);
-        const vector = end.clone().sub(pos), length = Math.min(vector.length(), 22);
-        this.tracers.push({ position: pos.clone(), direction: vector.normalize(), length, life: .048 });
+        const origin = trace.origin || event.origin;
+        const start = origin ? new THREE.Vector3(origin.x, origin.y, origin.z) : camera.getWorldPosition(new THREE.Vector3());
+        const end = trace.end ? new THREE.Vector3(trace.end.x, trace.end.y, trace.end.z) : start.clone().addScaledVector(direction, 14);
+        const vector = end.clone().sub(start), distance = vector.length();
+        if (distance > 1e-6) {
+          // A cosmetic muzzle offset may lie beyond a very close wall. Keep
+          // the visible tracer strictly on the authoritative hit segment.
+          vector.multiplyScalar(1 / distance);
+          const offset = Math.min(.5, distance * .5);
+          if (this.tracers.length >= 16) this.tracers.shift();
+          this.tracers.push({ position: start.addScaledVector(vector, offset), direction: vector,
+            length: Math.min(distance - offset, 22), life: .048 });
+        }
         if (trace.impact === 'world' && trace.end) { this._sparks(end, 4, 1.7); this._smoke(end, 1, .35); }
       }
       if (Math.random() > .45) this._smoke(pos.clone().addScaledVector(direction, .4), 1, .35);
@@ -205,8 +214,10 @@ export class ActorSystem {
       group.rotation.y += Math.atan2(Math.sin(yaw - group.rotation.y), Math.cos(yaw - group.rotation.y)) * Math.min(1, dt * 7);
       const running = actor.type === 'runner'; actor.gait += dt * (running ? 9 : 5.1) * Math.max(.22, Math.min(1.7, speed));
       const gait = actor.gait + actor.phase, motion = Math.min(1, speed * 2), limp = Math.sin(gait), breathe = Math.sin(time * 2.2 + actor.phase);
-      // Drive swipes from actual attack events, not proximity alone.
-      const swing = Math.sin(Math.PI * clamp((enemy.attackPose || 0) / .38, 0, 1));
+      // The simulation sets attackPose at damage time, not at wind-up.
+      // Start at full extension on impact and recover monotonically.
+      const recovery = clamp((enemy.attackPose || 0) / .38, 0, 1);
+      const swing = recovery * (2 - recovery);
       const reach = (running ? -.62 : -.78) - .92 * swing;
       bones.torso.rotation.set(.10 + breathe * .018 + (running ? .15 : 0), Math.sin(gait) * .045 * motion, Math.sin(gait * .5) * .035);
       bones.head.rotation.set(-.07 + breathe * .018, Math.sin(time * .8 + actor.phase) * .12, actor.fallSign * .08);
@@ -417,15 +428,28 @@ export class WeaponView {
     this.current = 'pistol'; this.light.intensity = 0; this.flash.visible = false;
     this.flashMaterial.uniforms.uAlpha.value = 0; this.update(0, { weaponId: 'pistol' });
   }
+  _selectWeapon(id) {
+    if (!this.models.has(id) || id === this.current) return;
+    const previous = this.models.get(this.current);
+    previous.visible = false; previous.userData.slide.position.z = 0; previous.userData.magazine.position.y = 0;
+    this.current = id; this.models.get(id).visible = true;
+    this.reloadTime = this.aim = this.muzzleTime = 0; this.recoil = this.reducedMotion ? 0 : .35;
+    this.flash.visible = false; this.light.intensity = 0;
+  }
   event(event) {
-    if (event.type === 'shoot') { this.recoil = this.reducedMotion ? 0 : event.weaponId === 'shotgun' || this.current === 'shotgun' ? 1.5 : 1; this.muzzleTime = this.reducedMotion ? 0 : .062; this.flashMaterial.uniforms.uSeed.value = Math.random() * 20; this.flash.rotation.z = Math.random() * 6.28; }
-    else if (event.type === 'reload') { this.reloadDuration = event.duration ?? 1.8; this.reloadTime = this.reloadDuration; }
+    if (event.type === 'switch' || event.type === 'purchase') this._selectWeapon(event.weapon);
+    else if (event.type === 'shoot') {
+      this._selectWeapon(event.weaponId || event.weapon);
+      this.recoil = this.reducedMotion ? 0 : this.current === 'shotgun' ? 1.5 : 1;
+      this.muzzleTime = this.reducedMotion ? 0 : .062; this.flashMaterial.uniforms.uSeed.value = Math.random() * 20; this.flash.rotation.z = Math.random() * 6.28;
+    }
+    else if (event.type === 'reload') { this._selectWeapon(event.weapon); this.reloadDuration = event.duration ?? 1.8; this.reloadTime = this.reloadDuration; }
     else if (event.type === 'reloaded') this.reloadTime = 0;
     else if (event.type === 'melee') this.meleeTime = this.reducedMotion ? 0 : .33;
   }
   update(dt, { weaponId = 'pistol', aiming = false, moving = false, sprinting = false, reloading = false, reloadProgress, time = 0 } = {}) {
     dt = clamp(dt, 0, .05); if (!this.models.has(weaponId)) weaponId = 'pistol';
-    if (weaponId !== this.current) { this.models.get(this.current).visible = false; this.current = weaponId; this.models.get(weaponId).visible = true; this.reloadTime = 0; this.aim = 0; this.recoil = this.reducedMotion ? 0 : .35; }
+    this._selectWeapon(weaponId);
     const model = this.models.get(this.current);
     this.aim = damp(this.aim, aiming && !reloading && !sprinting ? 1 : 0, 13, dt); this.recoil = damp(this.recoil, 0, 13, dt);
     this.muzzleTime = Math.max(0, this.muzzleTime - dt); this.reloadTime = Math.max(0, this.reloadTime - dt); this.meleeTime = Math.max(0, this.meleeTime - dt); this.movePhase += dt * (sprinting ? 12 : 8);

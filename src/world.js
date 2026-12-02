@@ -55,6 +55,20 @@ function surfaceTexture(kind, rng) {
 }
 
 /** A detailed instanced voxel bunker and its authoritative collision layout. */
+// One authored definition for the repairable plank meshes and their ray bounds.
+const REPAIR_WINDOW = Object.freeze({ id: 'repair', x: -17.35, z: 7, maxIntegrity: 6 });
+function repairPlank(index) {
+  return { x: REPAIR_WINDOW.x, y: 1.64 + index * 0.36, z: REPAIR_WINDOW.z,
+    sx: 0.16, sy: 0.22, sz: 3.65, tilt: (index % 2 ? -1 : 1) * 0.035 };
+}
+function repairPlankBounds(index) {
+  const p = repairPlank(index), c = Math.abs(Math.cos(p.tilt)), s = Math.abs(Math.sin(p.tilt));
+  const hy = (p.sy * c + p.sz * s) / 2, hz = (p.sz * c + p.sy * s) / 2;
+  return { barrierId: REPAIR_WINDOW.id, plankIndex: index,
+    minX: p.x - p.sx / 2, maxX: p.x + p.sx / 2, minY: p.y - hy, maxY: p.y + hy,
+    minZ: p.z - hz, maxZ: p.z + hz };
+}
+
 // Pure authored layout metadata shared by runtime and headless map QA.
 export function createBunkerLayout() {
   return {
@@ -68,6 +82,7 @@ export function createBunkerLayout() {
     { minX: -18.7, maxX: 18.7, minY: 0, maxY: 9, minZ: -22.5, maxZ: -21.65 },
     { minX: -18.7, maxX: 18.7, minY: 0, maxY: 9, minZ: 21.65, maxZ: 22.5 },
     { minX: -19, maxX: 19, minY: -0.52, maxY: 0.035, minZ: -23, maxZ: 23 },
+    ...Array.from({ length: REPAIR_WINDOW.maxIntegrity }, (_, i) => repairPlankBounds(i)),
   ],
   stations: [
     { id: 'power', type: 'power', x: -14, z: -16, cost: 1000, label: 'RESTORE POWER' },
@@ -76,7 +91,8 @@ export function createBunkerLayout() {
     { id: 'ammo', type: 'ammo', x: 14, z: 17, cost: 300, label: 'AMMUNITION' },
     { id: 'upgrade', type: 'upgrade', x: -15, z: 2.8, cost: 2500, label: 'OVERCLOCK WEAPON' },
     { id: 'health', type: 'health', x: 0, z: 19.3, cost: 200, label: 'FIELD MEDIC' },
-    { id: 'repair', type: 'repair', x: -16, z: 7, cost: 0, integrity: 3, maxIntegrity: 6, label: 'REPAIR BARRICADE' },
+    { id: REPAIR_WINDOW.id, type: 'repair', x: -16, z: REPAIR_WINDOW.z, cost: 0,
+      integrity: 3, maxIntegrity: REPAIR_WINDOW.maxIntegrity, label: 'REPAIR BARRICADE' },
   ],
   spawnPoints: [
     { x: -16.7, z: -20.1 }, { x: 16.7, z: -19.4 }, { x: -16.3, z: -7.4 },
@@ -279,8 +295,14 @@ export class BunkerWorld {
         this._box(side * 17.62, 1.38, z, 0.8, 0.23, 3.9, m.concrete);
         this._box(side * 17.62, 3.79, z, 0.8, 0.25, 3.9, m.concrete);
         for (let j = -1; j <= 1; j++) this._box(side * 17.5, 2.6, z + j * 0.9, 0.17, 2.45, 0.10, m.steel);
-        if (side === -1 && z === 7) this._buildBarricadePlanks();
-        else for (let j = 0; j < 4; j++) this._box(side * 17.35, 1.85 + j * 0.42, z, 0.16, 0.21, 3.65, m.wood, 0.6 + r() * 0.6, (r() - 0.5) * 0.05);
+        for (let j = 0; j < 4; j++) {
+          // Keep the original seeded random sequence for the rest of the map,
+          // even though the west repair window now has its own plank meshes.
+          const tint = 0.6 + r() * 0.6, tilt = (r() - 0.5) * 0.05;
+          if (side !== -1 || z !== REPAIR_WINDOW.z)
+            this._box(side * 17.35, 1.85 + j * 0.42, z, 0.16, 0.21, 3.65, m.wood, tint, tilt);
+        }
+        if (side === -1 && z === REPAIR_WINDOW.z) this._buildBarricadePlanks();
       }
     }
     for (let side of [-1, 1]) {
@@ -332,9 +354,10 @@ export class BunkerWorld {
     mesh.name = 'Repairable west window planks'; mesh.castShadow = true; mesh.receiveShadow = true;
     mesh.frustumCulled = false;
     for (let j = 0; j < station.maxIntegrity; j++) {
-      dummy.position.set(-17.35, 1.64 + j * 0.36, station.z);
-      dummy.rotation.set((j % 2 ? -1 : 1) * 0.035, 0, 0);
-      dummy.scale.set(0.16, 0.22, 3.65); dummy.updateMatrix();
+      const plank = repairPlank(j);
+      dummy.position.set(plank.x, plank.y, plank.z);
+      dummy.rotation.set(plank.tilt, 0, 0);
+      dummy.scale.set(plank.sx, plank.sy, plank.sz); dummy.updateMatrix();
       mesh.setMatrixAt(j, dummy.matrix);
       mesh.setColorAt(j, new THREE.Color().setScalar(0.72 + (j % 3) * 0.12));
     }

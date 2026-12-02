@@ -133,7 +133,7 @@ export class Simulation {
     this.remaining = 0; this.unspawned = 0; this.power = false; this.grenades = 2;
     this.shotCooldown = 0; this.reloadTimer = 0; this.reloadDuration = 0; this.reloadWeaponIndex = -1;
     this.meleeCooldown = 0; this.grenadeCooldown = 0; this.hurtTimer = 0; this.regenDelay = 0;
-    this.spawnTimer = 0; this._flowTimer = 0; this._flowCell = -1;
+    this.spawnTimer = 0; this._flowTimer = 0; this._flowCell = -1; this._flowPosition = null;
     this.lastNotice = ''; this.noticeTimer = 0; this._dryTimer = 0;
     this.shotsFired = 0; this.shotsHit = 0; this._resetBarricades();
     return this;
@@ -248,8 +248,9 @@ export class Simulation {
     // Resolve collision clearance before measuring spawn distance, using the actual enemy radius.
     const anchors = this.world.spawnPoints.map(p => this._closestOpen(p.x, p.z, radius)).filter(Boolean);
     if (!anchors.length) return null;
-    const playerCell = this._cell(this.player.x, this.player.z);
-    if (this._flowCell !== playerCell) this._updateFlow(playerCell);
+    // Spawn connectivity must use the current player position, even if they
+    // moved within one grid cell since the last throttled pursuit refresh.
+    this._ensureFlow(true);
     const available = p => distance(p, this.player) >= radius + 0.3 + 0.13 &&
       !this.enemies.some(e => !e.dead && distance(e, p) < e.radius + radius + 0.13) &&
       (this._pathOpen(p, this.player, radius) || this._flowTarget({ ...p, radius }) !== null);
@@ -277,11 +278,8 @@ export class Simulation {
   }
 
   _updateEnemies(dt) {
-    this._flowTimer -= dt;
-    const playerCell = this._cell(this.player.x, this.player.z);
-    if (this._flowTimer <= 0 || this._flowCell < 0) {
-      this._updateFlow(playerCell); this._flowTimer = 0.3;
-    }
+    this._flowTimer = Math.max(0, this._flowTimer - dt);
+    if (this.enemies.some(enemy => !enemy.dead)) this._ensureFlow();
     for (const enemy of this.enemies) {
       enemy.hitFlash = Math.max(0, enemy.hitFlash - dt);
       if (enemy.dead) { enemy.deathAge += dt; continue; }
@@ -360,10 +358,15 @@ export class Simulation {
     weapon.ammo--; this.shotCooldown = weapon.interval; this.shotsFired++;
     const spread = aiming ? weapon.aimSpread : weapon.spread;
     const traces = []; let shotConnected = false;
+    // The same integrity count controls visible planks and their ray blockers.
+    // Resolve dynamic surfaces once per shot, not once per shotgun pellet.
+    const shotObstacles = this.world.shotObstacles.filter(o => o.barrierId == null ||
+      this.barricades.some(b => b.id === o.barrierId && o.plankIndex < b.integrity));
+    const obstacles = [...this.world.obstacles, ...shotObstacles];
     for (let pellet = 0; pellet < weapon.pellets; pellet++) {
       const ray = this._spread(direction, spread);
       let nearest = weapon.range, hitEnemy = null, headshot = false, worldHit = false;
-      for (const obstacle of [...this.world.obstacles, ...this.world.shotObstacles]) {
+      for (const obstacle of obstacles) {
         const hit = rayBox(origin, ray, obstacle, nearest);
         if (hit < nearest) { nearest = hit; worldHit = true; }
       }
@@ -681,7 +684,7 @@ export class Simulation {
     });
     // Preserve the normal-enemy grid view used by the regression suite.
     this._grid = this._navigation[0].grid; this._flow = this._navigation[0].flow;
-    this._flowCell = -1; this._flowTimer = 0;
+    this._flowCell = -1; this._flowTimer = 0; this._flowPosition = null;
   }
 
   _cell(x, z) {
@@ -709,8 +712,18 @@ export class Simulation {
     return cell < 0 ? null : this._cellCenter(cell);
   }
 
+  _ensureFlow(force = false) {
+    const moved = !this._flowPosition || this.player.x !== this._flowPosition.x ||
+      this.player.z !== this._flowPosition.z;
+    if (this._flowCell < 0 || (moved && (force || this._flowTimer <= 0))) {
+      this._updateFlow(this._cell(this.player.x, this.player.z));
+    }
+  }
+
   _updateFlow(cell) {
     this._flowCell = cell;
+    this._flowPosition = { x: this.player.x, z: this.player.z };
+    this._flowTimer = 0.3;
     for (const nav of this._navigation) {
       const { grid, links, flow, radius } = nav;
       flow.fill(-1);
@@ -744,7 +757,11 @@ export class Simulation {
   _flowTarget(enemy) {
     const nav = this._navigation[enemy.radius > 0.32 ? 1 : 0];
     const cell = this._cell(enemy.x, enemy.z), x = cell % this._gridWidth, z = Math.floor(cell / this._gridWidth);
-    const current = nav.flow[cell];
+    // A finite field value at the cell center is only a valid constraint if
+    // the body can actually reach that center. Near rounded corners a body
+    // can occupy a cell while being separated from its center by cover.
+    const current = nav.flow[cell] >= 0 && this._pathOpen(enemy, this._cellCenter(cell), enemy.radius)
+      ? nav.flow[cell] : -1;
     let target = null, best = Infinity;
     // A body can be in a cell whose center is blocked. Reconnect to a nearby
     // reachable center using swept clearance rather than aiming into the solid.
