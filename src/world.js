@@ -136,6 +136,8 @@ export class BunkerWorld {
     this.setGore(gore);
     this._mergeStaticMeshes();
     assembleVault(this);
+    this.distantSurfaces = [...new Set(Object.values(this.vault).map(value => value.isTexture ? value : value.map))];
+    this.nextDistantSurface = 0;
     this._separateMaterialVariants();
     const goreMaterials = new Set([this.mat.blood, this.mat.goreBone,
       this.instancedMaterials.get(this.mat.blood), this.instancedMaterials.get(this.mat.goreBone)].filter(Boolean));
@@ -148,6 +150,17 @@ export class BunkerWorld {
     // Layer 2 contains the stationary geometry used to bake local-light shadows.
     this.root.traverse(object => { if (!object.userData.dynamic && !object.userData.dynamicShadow) object.layers.enable(2); });
     this.setQuality(quality);
+  }
+
+  prepareNextDistantSurface(renderer, playerZ) {
+    // The north wing is one sector before the Vault first comes into view.
+    if (playerZ >= WING.join || this.nextDistantSurface >= this.distantSurfaces.length) return;
+    const texture = this.distantSurfaces[this.nextDistantSurface++];
+    if (texture.image) renderer.initTexture(texture);
+  }
+
+  resetDistantSurfacePreparation() {
+    this.nextDistantSurface = 0;
   }
 
   _separateMaterialVariants() {

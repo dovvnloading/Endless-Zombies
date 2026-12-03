@@ -9,6 +9,28 @@ import { GoggleMount } from '../src/goggles.js';
 import { VaultParticles } from '../src/vault-particles.js';
 import { RenderEngine } from '../src/renderer.js';
 
+test('distant surfaces initialize one at a time on approach and can replay after context loss', () => {
+  const world = Object.assign(Object.create(BunkerWorld.prototype), {
+    distantSurfaces: [{ image: 'wax' }, { image: 'traces' }],
+    nextDistantSurface: 0,
+  });
+  const uploads = [];
+  const renderer = { initTexture(texture) { uploads.push(texture.image); } };
+  world.prepareNextDistantSurface(renderer, 12);
+  assert.deepEqual(uploads, []);
+  world.prepareNextDistantSurface(renderer, -25);
+  assert.deepEqual(uploads, ['wax']);
+  world.prepareNextDistantSurface(renderer, -25);
+  world.prepareNextDistantSurface(renderer, -25);
+  assert.deepEqual(uploads, ['wax', 'traces']);
+  world.prepareNextDistantSurface(renderer, -45);
+  world.prepareNextDistantSurface(renderer, -45);
+  assert.deepEqual(uploads, ['wax', 'traces']);
+  world.resetDistantSurfacePreparation();
+  world.prepareNextDistantSurface(renderer, -45);
+  assert.deepEqual(uploads, ['wax', 'traces', 'wax']);
+});
+
 test('smoke outside the camera is still aged and can reappear after turning', () => {
   const actors = new ActorSystem(new THREE.Scene());
   const camera = new THREE.PerspectiveCamera(60, 1, .05, 30);

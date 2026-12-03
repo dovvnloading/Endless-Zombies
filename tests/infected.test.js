@@ -112,6 +112,14 @@ test('rigid bone textures update only for changed poses and stay shared across r
   skeleton.update();
   assert.equal(texture.version,first+1);
   assert.equal(actor.eyes.instanceMatrix.version,initialEyes+1);
+  assert.ok(actor.eyes.frustumCulled);
+  const transform=new THREE.Matrix4();
+  for(let i=0;i<actor.eyes.count;i++){
+    actor.eyes.getMatrixAt(i,transform);
+    const localEye=actor.eyes.geometry.boundingSphere.clone().applyMatrix4(transform);
+    const bound=actor.eyes.boundingSphere;
+    assert.ok(localEye.center.distanceTo(bound.center)+localEye.radius<=bound.radius+1e-7);
+  }
   actors.dispose();
 });
 

@@ -580,6 +580,7 @@ function bindDesktop(){
         byId('error-message').textContent='Restoring bunker graphics…';
         engine.readLimits();engine.resize();updateTargetStatus();
         world?.releaseShadowMaps();world?.setQuality(settings.quality);
+        world?.resetDistantSurfacePreparation();
         if(ready&&!engine.contextLost){
           bakeStaticShadows();engine.render(renderTime,damage*(settings.reducedMotion?.3:1));
           await prepareCombatEffects();
@@ -702,6 +703,7 @@ function frame(now){
         }
         updateCamera(dt);
         if(((mouseFireHeld||keys.has('Space'))&&sim.weapon.automatic)||pointers.held('touch-fire'))shoot();
+        world.prepareNextDistantSurface(engine.renderer,sim.player.z);
         document.body.classList.toggle('aiming',aiming&&!sim.reloadTimer);
         const handling={weaponId:sim.weapon.id,ammo:sim.weapon.ammo,aiming,moving:sim.player.moving,sprinting:sim.player.sprinting,gogglePosition:engine.goggles.position,goggleGrip:engine.goggles.grip,
           reloading:sim.reloadTimer>0,reloadProgress:sim.reloadTimer?1-sim.reloadTimer/sim.reloadDuration:0,
