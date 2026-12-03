@@ -20,6 +20,40 @@ function advance(audio, weaponId, from, to, reloadRounds = 6) {
   }
 }
 
+test('the reverb interpolation preserves the original decay to a 24-bit sample step', t => {
+  function random() {
+    let seed = 1945;
+    return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  }
+  const source = t.mock.method(Math, 'random', random());
+  for (const sampleRate of [48000, 96000]) {
+    source.mock.mockImplementation(random());
+    const audio = new AudioEngine(), channels = [];
+    audio.context = {
+      sampleRate,
+      createBuffer(count, length) {
+        for (let i = 0; i < count; i++) channels.push(new Float32Array(length));
+        return { getChannelData: channel => channels[channel] };
+      },
+    };
+    audio._impulse(2.15);
+    const next = random();
+    let maxDifference = 0;
+    for (const [channel, samples] of channels.entries()) {
+      const reflections = new Map([[.037, .34], [.079, .19], [.143, .1]]
+        .map(([delay, gain]) => [Math.floor(sampleRate * (delay + channel * .0023)), gain]));
+      let smooth = 0;
+      for (let i = 0; i < samples.length; i++) {
+        smooth = smooth * .72 + (next() * 2 - 1) * .28;
+        const expected = i < sampleRate * .012 ? 0 : smooth * Math.pow(1 - i / samples.length, 3.7);
+        const value = Math.fround(Math.fround(expected) + (reflections.get(i) ?? 0));
+        maxDifference = Math.max(maxDifference, Math.abs(value - samples[i]));
+      }
+    }
+    assert.ok(maxDifference <= 2 ** -23, `sample rate ${sampleRate}, max error ${maxDifference}`);
+  }
+});
+
 test('transient routes reuse routing nodes and give each cue a fresh envelope', () => {
   function node() {
     return {
