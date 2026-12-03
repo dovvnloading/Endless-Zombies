@@ -714,7 +714,7 @@ export class BunkerWorld {
     const title = station.type === 'power' ? 'GENERATOR' : station.type === 'upgrade' ? 'WEAPON OVERCLOCK' : station.label;
     const mesh = this._sign(title, '', x, y, z, 2.55, 0.75, angle, false, true);
     this.stationSigns.set(station.id, { mesh, title });
-    const ring = this._mesh(new THREE.RingGeometry(0.42, 0.47, 24), new THREE.MeshBasicMaterial({ color: station.type === 'power' ? 0xdfa65b : 0x63d5b1, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false }), station.x, 0.07, station.z);
+    const ring = this._mesh(new THREE.RingGeometry(0.42, 0.47, 24), new THREE.MeshBasicMaterial({ color: station.type === 'power' ? 0xdfa65b : 0x63d5b1, transparent: true, opacity: 0.45, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false }), station.x, 0.07, station.z);
     ring.rotation.x = -Math.PI / 2; ring.castShadow = false;
   }
 
