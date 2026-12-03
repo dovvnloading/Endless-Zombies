@@ -4,6 +4,55 @@ import { GoggleHand } from './goggle-hand.js';
 
 const vertex = `varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}`;
 const deferResolve = {deferTargetResolve:true};
+const presetScale = { ultra: 1.75, high: 1.25, low: .8 };
+const positive = (value, fallback = 1) => Number.isFinite(value) && value > 0 ? value : fallback;
+
+function targetLayout(width, height, scale, hdr, samples) {
+  const w = Math.max(1, Math.floor(width * scale));
+  const h = Math.max(1, Math.floor(height * scale));
+  const bloomWidth = Math.max(1, Math.round(w / 3));
+  const bloomHeight = Math.max(1, Math.round(h / 3));
+  const color = hdr ? 8 : 4;
+  // Allow for RGBA8 + depth in the default buffer, color and depth in the
+  // scene target, explicit multisample attachments, and both bloom textures.
+  const bytes = w * h * (8 + (color + 4) * (1 + samples)) + 2 * bloomWidth * bloomHeight * color;
+  return { width: w, height: h, bloomWidth, bloomHeight, scale, hdr, samples, bytes };
+}
+
+// Bound the main targets to the estimated footprint of a 4K HDR frame.
+// This is a configurable allocation budget, independent of available VRAM.
+const defaultTargetBudget = targetLayout(3840, 2160, 1, true, 0).bytes;
+
+export function targetSampleCounts(color, depth) {
+  return [...new Set(color)].filter(n => n >= 2 && n <= 4 && depth.includes(n)).sort((a, b) => b - a);
+}
+
+export function planRenderTargets(width, height, dpr, quality, limits, budget = defaultTargetBudget) {
+  width = positive(width);
+  height = positive(height);
+  budget = Math.max(24, positive(budget, defaultTargetBudget));
+  const requestedScale = Math.min(positive(dpr), presetScale[quality] ?? presetScale.high);
+  const deviceScale = Math.min(requestedScale, limits.width / width, limits.height / height);
+  const samples = quality === 'ultra' ? limits.samples : [];
+  const candidates = [];
+  function add(scale, hdr, count) {
+    const target = targetLayout(width, height, scale, hdr, count);
+    if (target.bytes > budget) return;
+    if (!candidates.some(c => c.width === target.width && c.height === target.height && c.hdr === hdr && c.samples === count)) {
+      candidates.push(target);
+    }
+  }
+  for (const count of [...samples, 0]) add(deviceScale, limits.hdr, count);
+  // Bound retry work and release the failed candidate before trying the next.
+  // A budget-constrained LDR pass keeps the viewport aspect at small scales.
+  const ldrPixels = Math.floor(budget / 24);
+  const fallbackScale = Math.min(deviceScale, presetScale.low, Math.sqrt(ldrPixels / width / height),
+    ldrPixels / width, ldrPixels / height);
+  add(fallbackScale, false, 0);
+  add(fallbackScale * .5, false, 0);
+  return { requestedScale, candidates };
+}
+
 const blur = `uniform sampler2D source;uniform vec2 stepSize;uniform float threshold;varying vec2 vUv;
 vec3 tap(vec2 uv){vec3 c=texture2D(source,uv).rgb;return c*max(0.,max(max(c.r,c.g),c.b)-threshold)/max(.0001,max(max(c.r,c.g),c.b));}
 void main(){vec3 c=tap(vUv)*.227027;c+=tap(vUv+stepSize*1.384615)*.316216;c+=tap(vUv-stepSize*1.384615)*.316216;c+=tap(vUv+stepSize*3.230769)*.070270;c+=tap(vUv-stepSize*3.230769)*.070270;gl_FragColor=vec4(c,1.);}`;
@@ -22,7 +71,7 @@ vec3 c=mountPosition>0. ? throughEyepiece(vUv) : unaidedView(vUv);
 c=mix(c,vec3(.32,.012,.008),hurt*smoothstep(.05,.35,dot(d,d))*.7);gl_FragColor=vec4(c,1.);}`;
 
 export class RenderEngine {
-  constructor(canvas,{quality='high',brightness=1}={}) {
+  constructor(canvas,{quality='high',brightness=1,targetBudget=defaultTargetBudget}={}) {
     this.canvas=canvas;
     const options={antialias:false,alpha:false,stencil:false,powerPreference:'high-performance'};
     const context=canvas.getContext('webgl2',options);
@@ -30,15 +79,14 @@ export class RenderEngine {
     this.renderer=new THREE.WebGLRenderer({canvas,context,...options});
     this.renderer.outputColorSpace=THREE.SRGBColorSpace;this.renderer.toneMapping=THREE.NoToneMapping;
     this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFSoftShadowMap;
-    this.hdrSupported=this.renderer.extensions.has('EXT_color_buffer_float');
-    const targetType=this.hdrSupported?THREE.HalfFloatType:THREE.UnsignedByteType;
+    this.targetBudget=targetBudget;
     this.scene=new THREE.Scene();this.scene.matrixAutoUpdate=false;
     this.camera=new THREE.PerspectiveCamera(76,1,.065,180);this.camera.rotation.order='YXZ';this.scene.add(this.camera);
     this.viewScene=new THREE.Scene();
     this.viewCamera=new THREE.PerspectiveCamera();this.viewCamera.layers.set(1);
     this.camera.userData.viewScene=this.viewScene;
-    this.sceneTarget=new THREE.WebGLRenderTarget(1,1,{type:targetType,depthBuffer:true});
-    this.bloomA=new THREE.WebGLRenderTarget(1,1,{type:targetType,depthBuffer:false});
+    this.sceneTarget=new THREE.WebGLRenderTarget(1,1,{depthBuffer:true});
+    this.bloomA=new THREE.WebGLRenderTarget(1,1,{depthBuffer:false});
     this.bloomB=this.bloomA.clone();
     this.postScene=new THREE.Scene();this.postCamera=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
     this.blurMaterial=new THREE.ShaderMaterial({vertexShader:vertex,fragmentShader:blur,depthTest:false,depthWrite:false,uniforms:{source:{value:null},stepSize:{value:new THREE.Vector2()},threshold:{value:.9}}});
@@ -53,29 +101,23 @@ export class RenderEngine {
   readLimits() {
     const gl=this.renderer.getContext(), viewport=gl.getParameter(gl.MAX_VIEWPORT_DIMS);
     const attachment=Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE),gl.getParameter(gl.MAX_RENDERBUFFER_SIZE));
-    this.maxWidth=Math.min(attachment,viewport[0]);
-    this.maxHeight=Math.min(attachment,viewport[1]);
-    const color=gl.getInternalformatParameter(gl.RENDERBUFFER,this.hdrSupported?gl.RGBA16F:gl.RGBA8,gl.SAMPLES);
+    const hdr=this.renderer.extensions.has('EXT_color_buffer_float');
+    const color=gl.getInternalformatParameter(gl.RENDERBUFFER,hdr?gl.RGBA16F:gl.RGBA8,gl.SAMPLES);
     const depth=gl.getInternalformatParameter(gl.RENDERBUFFER,gl.DEPTH_COMPONENT24,gl.SAMPLES);
-    this.ultraSamples=color.find(n=>n<=4&&depth.includes(n))||0;
+    this.targetLimits={width:Math.min(attachment,viewport[0]),height:Math.min(attachment,viewport[1]),hdr,
+      samples:targetSampleCounts(color ?? [],depth ?? [])};
     this.sizeKey='';
   }
   resize() {
-    const w=Math.max(1,window.innerWidth),h=Math.max(1,window.innerHeight);
-    const ratio=Math.min(window.devicePixelRatio||1,this.quality==='ultra'?1.75:this.quality==='high'?1.25:.8,this.maxWidth/w,this.maxHeight/h);
-    const key=`${w}:${h}:${ratio}:${this.quality}`;
+    const w=positive(window.innerWidth),h=positive(window.innerHeight),dpr=positive(window.devicePixelRatio);
+    const key=`${w}:${h}:${dpr}:${this.quality}`;
     if(this.sizeKey===key)return false;
-    const samples=this.quality==='ultra'?this.ultraSamples:0;
-    const type=this.hdrSupported?THREE.HalfFloatType:THREE.UnsignedByteType;
-    const fallback=Math.min(ratio,.8);
-    const sizes=[[ratio,type,samples]];
-    if(samples)sizes.push([ratio,type,0]);
-    sizes.push([fallback,THREE.UnsignedByteType,0]);
-    let allocated=false;
-    for(const [scale,color,sampleCount] of sizes){
-      if(this.allocateTargets(w,h,scale,color,sampleCount)){allocated=true;break;}
-    }
+    const {requestedScale,candidates}=planRenderTargets(w,h,dpr,this.quality,this.targetLimits,this.targetBudget);
+    const allocated=candidates.find(candidate=>this.allocateTargets(candidate));
     if(!allocated)throw new Error('The graphics device could not allocate a render target. Try a smaller window or reload the game.');
+    this.effectiveTargets={...allocated,requestedScale,
+      limited:allocated.scale<requestedScale||allocated.hdr!==this.targetLimits.hdr||
+        (this.quality==='ultra'&&allocated.samples<4)};
     this.sizeKey=key;
     this.camera.aspect=w/h;this.camera.updateProjectionMatrix();
     this.finalMaterial.uniforms.viewAspect.value=w/h;
@@ -83,13 +125,13 @@ export class RenderEngine {
     this.frameReady=false;
     return true;
   }
-  allocateTargets(w,h,ratio,type,samples) {
+  allocateTargets({width,height,bloomWidth,bloomHeight,hdr,samples}) {
     const r=this.renderer,gl=r.getContext();
-    const width=Math.max(1,Math.floor(w*ratio)),height=Math.max(1,Math.floor(h*ratio));
+    const type=hdr?THREE.HalfFloatType:THREE.UnsignedByteType;
     // Use physical pixels at every attachment, including the drawing buffer.
     r.setSize(width,height,false);
     this.sceneTarget.setSize(width,height);
-    this.bloomA.setSize(Math.max(1,Math.round(w*ratio/3)),Math.max(1,Math.round(h*ratio/3)));this.bloomB.setSize(this.bloomA.width,this.bloomA.height);
+    this.bloomA.setSize(bloomWidth,bloomHeight);this.bloomB.setSize(bloomWidth,bloomHeight);
     const targets=[this.sceneTarget,this.bloomA,this.bloomB];
     for(const target of targets){
       const count=target===this.sceneTarget?samples:0;
@@ -97,13 +139,25 @@ export class RenderEngine {
         target.dispose();target.texture.type=type;target.samples=count;
       }
     }
+    let complete=false;
     try{
+      if(gl.drawingBufferWidth!==width||gl.drawingBufferHeight!==height)return false;
       for(const target of targets){
         r.setRenderTarget(target);
         if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)return false;
       }
-      return true;
-    }finally{r.setRenderTarget(null);}
+      complete=gl.getError()===gl.NO_ERROR;
+      return complete;
+    }finally{
+      r.setRenderTarget(null);
+      if(!complete){
+        for(const target of targets)target.dispose();
+        // Do not let an error from this attempt reject the next candidate.
+        for(let i=0;i<8;i++){
+          if(gl.getError()===gl.NO_ERROR)break;
+        }
+      }
+    }
   }
   setQuality(q){
     if(this.quality===q)return false;

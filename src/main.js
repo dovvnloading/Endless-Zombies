@@ -325,10 +325,17 @@ function preparePerformance(){
   return job;
 }
 let appliedSettings={};
+function updateTargetStatus(){
+  const target=engine.effectiveTargets;
+  byId('quality-status').textContent=target.limited
+    ? `GPU limits applied · ${target.width} × ${target.height} · ${target.hdr?'HDR':'SDR'} · ${target.samples?`${target.samples}× MSAA`:'MSAA off'}`
+    : '';
+}
 function applySettings(){
   const changed=key=>settings[key]!==appliedSettings[key];
   if(changed('quality')&&engine){
-    engine.setQuality(settings.quality);world?.setQuality(settings.quality);actors?.setQuality(settings.quality);
+    engine.setQuality(settings.quality);updateTargetStatus();
+    world?.setQuality(settings.quality);actors?.setQuality(settings.quality);
   }
   if(changed('brightness'))engine?.setBrightness(settings.brightness);
   if(changed('reducedMotion')){
@@ -503,7 +510,7 @@ function bindDesktop(){
   });
   window.addEventListener('resize',()=>{
     if(graphicsLost)return;
-    try{engine?.resize();queueFrame();}catch(error){showError(error);}
+    try{if(engine?.resize())updateTargetStatus();queueFrame();}catch(error){showError(error);}
   });
   canvas.addEventListener('webglcontextlost',event=>{
     event.preventDefault();
@@ -522,7 +529,8 @@ function bindDesktop(){
     requestAnimationFrame(()=>{
       if(!engine||mode==='error')return;
       try{
-        engine.readLimits();engine.resize();world?.releaseShadowMaps();world?.setQuality(settings.quality);
+        engine.readLimits();engine.resize();updateTargetStatus();
+        world?.releaseShadowMaps();world?.setQuality(settings.quality);
         graphicsLost=false;last=performance.now();
         if(ready&&mode!=='menu'){
           bakeStaticShadows();engine.render(renderTime,damage*(settings.reducedMotion?.3:1));
