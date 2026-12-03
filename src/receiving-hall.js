@@ -3,6 +3,28 @@ import * as THREE from '../vendor/three.module.js';
 const tau = 2 * Math.PI;
 const vertical = new THREE.Vector3(0, 1, 0);
 
+function inspectionPane(skyMap) {
+  const pane = new THREE.MeshBasicMaterial({ color: 0x91a79d, transparent: true, opacity: .048,
+    depthWrite: false, side: THREE.DoubleSide });
+  pane.onBeforeCompile = shader => {
+    shader.uniforms.glassSky = { value: skyMap };
+    // Keep the basic-material reflection direction and color blend. The
+    // glass can sample the panorama directly, while water retains its PMREM.
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>
+      #define USE_ENVMAP
+      #define ENVMAP_MODE_REFLECTION`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <envmap_pars_fragment>', `varying vec3 vReflect;
+        uniform sampler2D glassSky;`)
+      .replace('#include <envmap_fragment>', `vec2 skyUV = equirectUv(normalize(vReflect));
+        vec2 skyDx = dFdx(skyUV), skyDy = dFdy(skyUV);
+        skyDx.x -= round(skyDx.x); skyDy.x -= round(skyDy.x);
+        vec3 reflection = textureGrad(glassSky, skyUV, skyDx, skyDy).rgb;
+        outgoingLight = mix(outgoingLight, outgoingLight * reflection, .20 * specularStrength);`);
+  };
+  return pane;
+}
+
 // Plates carry printed information only. Glazing, instruments, cables, hoists
 // and structural members have thickness and can be seen from both approaches.
 export function receivingMaterials() {
@@ -48,8 +70,7 @@ export function receivingMaterials() {
     dial: paint(0xddd0a6,.74,.025), ochre: paint(0xbf9153,.7,.18),
     // Thin inspection glass carries a subdued sky reflection. A point-light
     // highlight a metre from the camera otherwise hides the instruments.
-    pane: new THREE.MeshBasicMaterial({color:0x91a79d,transparent:true,opacity:.048,
-      envMap:skyMap,reflectivity:.20,depthWrite:false,side:THREE.DoubleSide}),
+    pane: inspectionPane(skyMap),
   };
 }
 
