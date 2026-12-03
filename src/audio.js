@@ -32,6 +32,7 @@ export class AudioEngine {
     this.paused = false;
     this.disposed = false;
     this.voices = new Set();
+    this.transientRoutes = [];
     this.ambientNodes = [];
     this.maxVoices = 72;
     this.stepClock = 0.15;
@@ -333,21 +334,21 @@ export class AudioEngine {
     }
   }
 
-  _track(source, nodes) {
-    while (this.voices.size >= this.maxVoices) {
-      const oldest = this.voices.values().next().value;
-      oldest.finish();
-    }
+  _track(source, middle, gain, route) {
     const voice = { finish: null };
     let finished = false;
     voice.finish = () => {
       if (finished) return;
       finished = true;
+      source.onended = null;
       try { source.stop(); } catch (_) { /* Already ended. */ }
-      for (const node of [source, ...nodes]) {
-        try { node.disconnect(); } catch (_) { /* Already disconnected. */ }
-      }
+      source.disconnect();
+      for (const node of middle) node.disconnect();
+      gain.disconnect();
+      route.panner.disconnect();
+      route.send?.disconnect();
       this.voices.delete(voice);
+      if (!this.disposed && this.transientRoutes.length < this.maxVoices) this.transientRoutes.push(route);
     };
     source.onended = voice.finish;
     this.voices.add(voice);
@@ -355,9 +356,12 @@ export class AudioEngine {
 
   _route(source, { volume, duration, attack = 0.002, delay = 0, pan = 0, wet = 0.2, bus = this.effectsBus }, middle = []) {
     const c = this.context;
-    const start = c.currentTime + Math.max(0, delay);
+    while (this.voices.size >= this.maxVoices) this.voices.values().next().value.finish();
+    const route = this.transientRoutes.pop() ?? { panner: this._panner(), send: null };
+    const { panner } = route;
     const gain = c.createGain();
-    const panner = this._panner(pan);
+    const now = c.currentTime, start = now + Math.max(0, delay);
+    if (panner.pan) panner.pan.value = clamp(pan, -1, 1);
     const sustain = Math.max(start + attack + 0.001, start + duration);
     gain.gain.setValueAtTime(0, start);
     gain.gain.linearRampToValueAtTime(Math.max(0.0001, volume), start + attack);
@@ -370,15 +374,13 @@ export class AudioEngine {
     previous.connect(gain);
     gain.connect(panner);
     panner.connect(bus);
-    const nodes = [...middle, gain, panner];
     if (wet > 0) {
-      const send = c.createGain();
+      const send = route.send ??= c.createGain();
       send.gain.value = wet;
       panner.connect(send);
       send.connect(this.reverb);
-      nodes.push(send);
     }
-    this._track(source, nodes);
+    this._track(source, middle, gain, route);
     source.start(start);
     source.stop(sustain + 0.025);
     return source;
@@ -655,6 +657,7 @@ export class AudioEngine {
     this.encounter?.stop();
     this.resetWeaponHandling();
     for (const voice of [...this.voices]) voice.finish();
+    this.transientRoutes.length = 0;
     for (const node of this.ambientNodes) {
       try { if (typeof node.stop === 'function') node.stop(); } catch (_) { /* Already stopped. */ }
       try { node.disconnect(); } catch (_) { /* Already disconnected. */ }
