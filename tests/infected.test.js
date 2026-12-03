@@ -36,6 +36,23 @@ test('waves introduce all new threats and cycle distinct first-wave walker occup
   }
 });
 
+test('changing the effects budget keeps live infected meshes and trims only excess particles',()=>{
+  const {sim}=arena(), actors=new ActorSystem(new THREE.Scene(),{quality:'low'});
+  const infected=creature(sim,'mutant');
+  actors.update(.02,{enemies:[infected]});
+  const model=actors.actors.get(infected.id), texture=actors.infectedSurfaces;
+  actors.setQuality('ultra');
+  assert.ok(actors.debrisMesh.instanceMatrix.count>=actors.maxParticles);
+  assert.ok(actors.smokeMesh.geometry.attributes.center.count>=actors.maxSmoke);
+  actors.particles=Array.from({length:actors.maxParticles},(_,i)=>i);
+  actors.setQuality('low');
+  assert.equal(actors.particles.length,180);
+  assert.equal(actors.particles.at(-1),339);
+  assert.equal(actors.actors.get(infected.id),model);
+  assert.equal(actors.infectedSurfaces,texture);
+  actors.dispose();
+});
+
 test('rendered silhouettes and analytic rays agree for moving, turning and airborne threats',()=>{
   const {sim}=arena(), actors=new ActorSystem(new THREE.Scene());
   const raycaster=new THREE.Raycaster();

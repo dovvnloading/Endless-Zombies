@@ -27,7 +27,8 @@ export class EncounterAudio {
     this.musicGain.gain.value = 0;
     this.musicSource = context.createMediaElementSource(this.music);
     const musicDuck = context.createGain();
-    this.musicSource.connect(this.musicGain).connect(musicDuck).connect(output);
+    this.playbackDuck = context.createGain();
+    this.musicSource.connect(this.musicGain).connect(musicDuck).connect(this.playbackDuck).connect(output);
     const speech = context.createGain();
     speech.gain.value = .80;
     speech.connect(output);
@@ -84,6 +85,8 @@ export class EncounterAudio {
     this.paused = true;
     this.radio.pause();
     this.music.pause();
+    this.playbackDuck.gain.cancelScheduledValues(this.context.currentTime);
+    this.playbackDuck.gain.setValueAtTime(1,this.context.currentTime);
     this.ambience.stop();
     this.walker = null;
     for (const voice of this.active) voice.stop();
@@ -104,7 +107,9 @@ export class EncounterAudio {
   }
   voice(key, level, position, cooldown = 0, loop = false, rate = 1) {
     const buffer = this.buffers.get(key), now = this.context.currentTime;
-    if (!buffer || this.active.size >= 20 || now < (this.nextCue.get(key) || 0)) return;
+    // Reserve one voice for the once-per-wave archive release.
+    const limit = key === 'vault-playback' ? 20 : 19;
+    if (!buffer || this.active.size >= limit || now < (this.nextCue.get(key) || 0)) return;
     const source = this.context.createBufferSource(), gain = this.context.createGain();
     source.buffer = buffer;
     source.loop = loop;
@@ -122,6 +127,12 @@ export class EncounterAudio {
     this.nextCue.set(key, now + cooldown);
     source.onended = () => { this.active.delete(source); source.disconnect(); gain.disconnect(); pan?.disconnect(); };
     source.start();
+    if (key === 'vault-playback') {
+      const duck = this.playbackDuck.gain;
+      duck.cancelScheduledValues(now);
+      duck.setTargetAtTime(.32, now, .065);
+      duck.setTargetAtTime(1, now + Math.min(5, buffer.duration), .42);
+    }
     return source;
   }
   update(dt, player, enemies, wave) {

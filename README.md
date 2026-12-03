@@ -10,7 +10,7 @@ The Pages link becomes available after the repository's first successful Pages d
 
 ## The experience
 
-The game combines fine voxel character and weapon detail with physically lit materials, a ruined bunker, fog, shadows, glowing practical lights, bloom, cinematic color treatment, and reactive combat effects. Footsteps follow the floor surface, each enemy has a distinct gait and voice, and three spatial ambience tracks carry the bunker, furnace and generator. [The sound inventory](docs/SOUND-INVENTORY.md) lists the recordings, synthesis and gameplay triggers. A single instrumental death metal track fades in as the horde closes.
+The game combines fine voxel character and weapon detail with physically lit materials, a ruined bunker, fog, shadows, glowing practical lights, bloom, cinematic color treatment, and reactive combat effects. Footsteps follow the floor surface, each enemy has a distinct gait and voice, and spatial ambience carries the bunker, furnace, generator and wax archive. [The sound inventory](docs/SOUND-INVENTORY.md) lists the recordings, synthesis and gameplay triggers. A single instrumental death metal track fades in as the horde closes.
 
 The current release is a playable single-map vertical slice. Its art direction targets a detailed cinematic look, while its construction remains visibly voxel based. It is not a claim of photorealistic AAA production, and it does not implement hardware ray tracing.
 
@@ -25,6 +25,7 @@ Reduced motion suppresses the new recoil, sway, pump motion, and reload choreogr
 ### Survival systems
 
 - Escalating rounds with preparation time between waves.
+- Two doors beyond the pump wells lead to the Listening Vault. Wind both lathes and release the master needle to hold the infected in the chamber for five seconds. [Area 4 plan and playtest](docs/LISTENING-VAULT.md)
 - Six enemy types. Crawlers drag themselves under standing aim in round one. K9 demons crouch before a committed pounce from round two. Mutants build up to an overhead strike from round three. Shamblers, runners and armored brutes round out the horde.
 - Six walker uniforms, four stages of decay and paired old injuries. Bullets leave wounds on the part they hit. Repeated hits can open a wound, break equipment, cripple a leg or tear away a hand.
 - Service pistol, submachine gun, and trench shotgun, with distinct damage, spread, magazines, reloads, and handling.

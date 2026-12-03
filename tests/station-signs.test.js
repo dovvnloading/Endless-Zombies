@@ -56,9 +56,9 @@ function fixture() {
   return { sim, world, sync, sign, subtitle, indicator, visit };
 }
 
-test('all eight production station sign fronts face their interaction anchors', () => {
+test('all production station sign fronts face their interaction anchors', () => {
   const { world, sign } = fixture();
-  assert.equal(world.stationSigns.size, 8);
+  assert.equal(world.stationSigns.size, 11);
   for (const station of world.collision.stations) {
     const mesh = sign(station.id);
     const normal = new THREE.Vector3(0, 0, 1).applyQuaternion(mesh.quaternion);

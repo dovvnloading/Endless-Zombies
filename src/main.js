@@ -196,7 +196,11 @@ function onGameEvent(event){
     const reward=event.round===1&&sim.nightVisionUnlocked
       ? `NIGHT VISION EARNED · ${isTouch?'TAP NV':'PRESS N'} TO EQUIP` : 'REARM. REPAIR. GET READY.';
     announce('A MOMENT TO BREATHE','ROUND CLEARED',`+${event.reward} SALVAGE · ${reward}`,3.7);
-  }else if(event.type==='purchase'){
+  }else if(event.type==='vaultact'){
+    if(event.stationType==='playback')scorePopup('PLAYBACK · 5 SECONDS');
+    else notice(event.message);
+  }
+  else if(event.type==='purchase'){
     if(event.stationType==='repair'||event.stationType==='barricade')scorePopup('+25 REPAIR');
     else if(event.stationType==='power'||event.stationType==='generator'){
       audio.event({type:'power'});announce('GENERATOR ONLINE','POWER RESTORED','The weapon overclock is now operational.',4);
@@ -269,7 +273,7 @@ function menuCamera(){
   engine.camera.lookAt(.7,2.65,-9.5);engine.camera.fov=70;engine.camera.updateProjectionMatrix();
 }
 
-function applySettings(recreateActors=false){
+function applySettings(){
   queueFrame();
   document.body.classList.toggle('reduced-motion',!!settings.reducedMotion);
   engine?.setQuality(settings.quality);engine?.setBrightness(settings.brightness);engine?.setReducedMotion(settings.reducedMotion);
@@ -288,7 +292,7 @@ function applySettings(recreateActors=false){
   }
   audio?.setVolume(settings.volume);
   if(audio?.encounter)audio.encounter.gore=settings.gore;
-  if(actors&&recreateActors){const Type=actors.constructor;actors.dispose();actors=new Type(engine.scene,{quality:settings.quality,gore:settings.gore,simulation:sim});}
+  if(actors && actors.quality!==settings.quality)actors.setQuality(settings.quality);
   if(flashlight)syncLamp();
   actors?.setGore(settings.gore);actors?.setReducedMotion?.(settings.reducedMotion);weaponView?.setReducedMotion(settings.reducedMotion);
   if(settings.reducedMotion)shake=0;
@@ -301,7 +305,7 @@ function bindSettings(){
     if(checkbox)input.checked=!!settings[key];else input.value=settings[key];
     input.addEventListener(checkbox||id==='quality'?'change':'input',()=>{
       settings[key]=checkbox?input.checked:id==='quality'?input.value:Number(input.value);
-      applySettings(id==='quality');
+      applySettings();
       if(mode==='menu' && menuAudio)audio?.event({type:'ui'});
     });
   }
@@ -519,7 +523,7 @@ function frame(now){
     const visualDt=advanceVisuals?dt:0;
     world.syncBarricades(sim.barricades);
     world.syncStations(sim.stationStates());
-    world.update(visualDt,renderTime,mode!=='menu'&&sim.power,settings.reducedMotion,engine.camera.position.z);
+    world.update(visualDt,renderTime,mode!=='menu'&&sim.power,settings.reducedMotion,engine.camera.position.z,sim.vault);
     actors.update(visualDt,{enemies:mode==='menu'?menuEnemies:sim.enemies,projectiles:mode==='menu'?[]:sim.projectiles,pickups:mode==='menu'?[]:sim.pickups,player:mode==='menu'?engine.camera.position:sim.player,time:renderTime},engine.camera);
     el.hitmarker.style.opacity=String(clamp(hitTime/.12,0,1));el['score-pop'].style.opacity=String(clamp(scoreTime/.25,0,1));
     el['damage-flash'].style.opacity=String(damage*(settings.reducedMotion?.06:.18));

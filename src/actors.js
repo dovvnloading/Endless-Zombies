@@ -80,19 +80,21 @@ function makeSmoke(capacity) {
   return mesh;
 }
 
+const MAX_DEBRIS = 340, MAX_SPARKS = 110, MAX_SMOKE = 60;
+
 export class ActorSystem {
   constructor(scene, { quality = 'high', gore = true, simulation = null } = {}) {
     this.simulation = simulation;
     this.infectedSurfaces = loadInfectedSurfaces();
     this.scene = scene; this.gore = gore; this.quality = quality; this.reducedMotion = false; this.actors = new Map(); this.retired = new Set();
     this.materials = { eyes: new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }) };
-    this.maxParticles = quality === 'low' ? 180 : 340; this.maxSparks = quality === 'low' ? 55 : 110; this.maxSmoke = quality === 'low' ? 24 : 60;
     this.particles = []; this.sparks = []; this.smoke = []; this.puddles = []; this.tracers = []; this.shockwaves = []; this.grenades = new Map(); this.pickups = new Map(); this.time = 0;
     this.debrisMaterial = new THREE.MeshStandardMaterial({ roughness: .54, metalness: .06 });
     this.sparkMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
-    this.debrisMesh = new THREE.InstancedMesh(CUBE, this.debrisMaterial, this.maxParticles); this.sparkMesh = new THREE.InstancedMesh(CUBE, this.sparkMaterial, this.maxSparks);
+    this.debrisMesh = new THREE.InstancedMesh(CUBE, this.debrisMaterial, MAX_DEBRIS); this.sparkMesh = new THREE.InstancedMesh(CUBE, this.sparkMaterial, MAX_SPARKS);
     for (const mesh of [this.debrisMesh, this.sparkMesh]) { mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.frustumCulled = false; mesh.count = 0; scene.add(mesh); }
-    this.smokeMesh = makeSmoke(this.maxSmoke); scene.add(this.smokeMesh);
+    this.smokeMesh = makeSmoke(MAX_SMOKE); scene.add(this.smokeMesh);
+    this.setQuality(quality);
     const stains = [], stainRand = seeded('contact-spatter');
     for (let i = 0; i < 8; i++) {
       const shape = new THREE.Shape(), x = i ? (stainRand() - .5) * 2.8 : 0;
@@ -119,6 +121,15 @@ export class ActorSystem {
     for (const [type, color] of Object.entries({ ammo: 0xc7bc78, health: 0x71d8b0, points: 0xe6a754 })) {
       this.pickupMaterials[type] = new THREE.MeshStandardMaterial({ color, roughness: .65, metalness: .25, emissive: color, emissiveIntensity: .25 });
       this.pickupHaloMaterials[type] = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .5, depthWrite: false, side: THREE.DoubleSide });
+    }
+  }
+  setQuality(quality) {
+    this.quality = quality;
+    this.maxParticles = quality === 'low' ? 180 : MAX_DEBRIS;
+    this.maxSparks = quality === 'low' ? 55 : MAX_SPARKS;
+    this.maxSmoke = quality === 'low' ? 24 : MAX_SMOKE;
+    for (const [list, limit] of [[this.particles, this.maxParticles], [this.sparks, this.maxSparks], [this.smoke, this.maxSmoke]]) {
+      if (list.length > limit) list.splice(0, list.length - limit);
     }
   }
   setReducedMotion(value) { this.reducedMotion = !!value; if (value) this.explosionLight.intensity = 0; }
