@@ -51,8 +51,7 @@ uniform sampler2D tissueAtlas;
 uniform float decayStage;
 uniform float showGore;
 uniform int lesionCount;
-uniform vec4 lesions[${MAX_WOUNDS}];
-uniform vec4 lesionFaces[${MAX_WOUNDS}];
+uniform vec4 lesionData[${MAX_WOUNDS*2}];
 float grainHash(vec3 p){
   p=fract(p*.1031); p+=dot(p,p.yzx+33.33); return fract((p.x+p.y)*p.z);
 }
@@ -103,10 +102,11 @@ if(vOld.w>0. && showGore>.5){
 }
 for(int j=0;j<${MAX_WOUNDS};j++){
   if(j>=lesionCount) break;
-  vec4 face=lesionFaces[j];
+  vec4 face=lesionData[j*2+1];
   if(abs(floor(face.w)-vFinish.x)>.1) continue;
-  vec3 delta=vTissue-lesions[j].xyz;
-  float radius=lesions[j].w, plane=dot(delta,face.xyz);
+  vec4 impact=lesionData[j*2];
+  vec3 delta=vTissue-impact.xyz;
+  float radius=impact.w, plane=dot(delta,face.xyz);
   if(abs(plane)>radius*1.04 || dot(vPlane,face.xyz)<-.26) continue;
   vec3 tangentOffset=delta-face.xyz*plane;
   vec3 tearAxis=normalize(abs(face.y)<.86 ? cross(face.xyz,vec3(.18,1.,.21)) : cross(face.xyz,vec3(1.,.1,.24)));
@@ -133,8 +133,7 @@ function skinMaterial(model,atlas) {
   const material=new THREE.MeshStandardMaterial({ vertexColors:true,roughness:1,metalness:.035 });
   const uniforms={
     tissueAtlas:{value:atlas},decayStage:{value:model.rot},showGore:{value:1},lesionCount:{value:0},
-    lesions:{value:new Float32Array(MAX_WOUNDS*4),needsUpdate:false},
-    lesionFaces:{value:new Float32Array(MAX_WOUNDS*4),needsUpdate:false},
+    lesionData:{value:new Float32Array(MAX_WOUNDS*8),needsUpdate:false},
   };
   material.onBeforeCompile=shader=>{
     Object.assign(shader.uniforms,uniforms);
@@ -320,15 +319,20 @@ export function syncInfectedSurface(actor,enemy,gore) {
   }
   if(actor.woundVersion===version || !enemy) return;
   const wounds=enemy.wounds||[], u=actor.uniforms;
-  u.lesionCount.value=wounds.length;
-  // Clean actors never read these arrays. Wounded materials always submit
-  // theirs because a different actor can overwrite the shared program state.
-  u.lesions.needsUpdate=u.lesionFaces.needsUpdate=wounds.length>0;
-  for(let j=0;j<wounds.length;j++){
+  const count=Math.min(wounds.length,MAX_WOUNDS), floats=count*8;
+  u.lesionCount.value=count;
+  // Clean actors never read this data. Wounded materials submit their active
+  // prefix because other actors can overwrite the shared program uniforms.
+  u.lesionData.needsUpdate=count>0;
+  if(u.lesionData.value.length!==floats){
+    u.lesionData.value=new Float32Array(u.lesionData.value.buffer,0,floats);
+  }
+  const values=u.lesionData.value;
+  for(let j=0;j<count;j++){
     const w=wounds[j];
-    const offset=j*4, a=u.lesions.value, b=u.lesionFaces.value;
-    a[offset]=w.x; a[offset+1]=w.y; a[offset+2]=w.z; a[offset+3]=w.radius;
-    b[offset]=w.nx; b[offset+1]=w.ny; b[offset+2]=w.nz; b[offset+3]=w.bone+w.depth*.1;
+    const offset=j*8;
+    values[offset]=w.x; values[offset+1]=w.y; values[offset+2]=w.z; values[offset+3]=w.radius;
+    values[offset+4]=w.nx; values[offset+5]=w.ny; values[offset+6]=w.nz; values[offset+7]=w.bone+w.depth*.1;
   }
   actor.woundVersion=version;
 }
