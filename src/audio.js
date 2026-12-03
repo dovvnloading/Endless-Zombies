@@ -334,7 +334,7 @@ export class AudioEngine {
     }
   }
 
-  _track(source, middle, route) {
+  _track(source, middle, gain, route) {
     const voice = { finish: null };
     let finished = false;
     voice.finish = () => {
@@ -344,11 +344,11 @@ export class AudioEngine {
       try { source.stop(); } catch (_) { /* Already ended. */ }
       source.disconnect();
       for (const node of middle) node.disconnect();
+      gain.disconnect();
       route.panner.disconnect();
       route.send?.disconnect();
       this.voices.delete(voice);
-      if (this.disposed || this.transientRoutes.length >= this.maxVoices) route.gain.disconnect();
-      else this.transientRoutes.push(route);
+      if (!this.disposed && this.transientRoutes.length < this.maxVoices) this.transientRoutes.push(route);
     };
     source.onended = voice.finish;
     this.voices.add(voice);
@@ -357,18 +357,12 @@ export class AudioEngine {
   _route(source, { volume, duration, attack = 0.002, delay = 0, pan = 0, wet = 0.2, bus = this.effectsBus }, middle = []) {
     const c = this.context;
     while (this.voices.size >= this.maxVoices) this.voices.values().next().value.finish();
-    let route = this.transientRoutes.pop();
-    if (!route) {
-      const gain = c.createGain(), panner = this._panner();
-      gain.connect(panner);
-      route = { gain, panner, send: null };
-    }
-    const { gain, panner } = route;
-    if (panner.pan) panner.pan.value = clamp(pan, -1, 1);
+    const route = this.transientRoutes.pop() ?? { panner: this._panner(), send: null };
+    const { panner } = route;
+    const gain = c.createGain();
     const now = c.currentTime, start = now + Math.max(0, delay);
+    if (panner.pan) panner.pan.value = clamp(pan, -1, 1);
     const sustain = Math.max(start + attack + 0.001, start + duration);
-    gain.gain.cancelScheduledValues(now);
-    gain.gain.setValueAtTime(0, now);
     gain.gain.setValueAtTime(0, start);
     gain.gain.linearRampToValueAtTime(Math.max(0.0001, volume), start + attack);
     gain.gain.exponentialRampToValueAtTime(0.0001, sustain);
@@ -378,6 +372,7 @@ export class AudioEngine {
       previous = node;
     }
     previous.connect(gain);
+    gain.connect(panner);
     panner.connect(bus);
     if (wet > 0) {
       const send = route.send ??= c.createGain();
@@ -385,7 +380,7 @@ export class AudioEngine {
       panner.connect(send);
       send.connect(this.reverb);
     }
-    this._track(source, middle, route);
+    this._track(source, middle, gain, route);
     source.start(start);
     source.stop(sustain + 0.025);
     return source;
@@ -662,7 +657,6 @@ export class AudioEngine {
     this.encounter?.stop();
     this.resetWeaponHandling();
     for (const voice of [...this.voices]) voice.finish();
-    for (const route of this.transientRoutes) route.gain.disconnect();
     this.transientRoutes.length = 0;
     for (const node of this.ambientNodes) {
       try { if (typeof node.stop === 'function') node.stop(); } catch (_) { /* Already stopped. */ }
