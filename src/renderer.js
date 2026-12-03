@@ -3,6 +3,7 @@ import { GoggleMount, goggleOptics } from './goggles.js';
 import { GoggleHand } from './goggle-hand.js';
 
 const vertex = `varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}`;
+const deferResolve = {deferTargetResolve:true};
 const blur = `uniform sampler2D source;uniform vec2 stepSize;uniform float threshold;varying vec2 vUv;
 vec3 tap(vec2 uv){vec3 c=texture2D(source,uv).rgb;return c*max(0.,max(max(c.r,c.g),c.b)-threshold)/max(.0001,max(max(c.r,c.g),c.b));}
 void main(){vec3 c=tap(vUv)*.227027;c+=tap(vUv+stepSize*1.384615)*.316216;c+=tap(vUv-stepSize*1.384615)*.316216;c+=tap(vUv+stepSize*3.230769)*.070270;c+=tap(vUv-stepSize*3.230769)*.070270;gl_FragColor=vec4(c,1.);}`;
@@ -116,14 +117,31 @@ export class RenderEngine {
     this.goggles.reducedMotion=on;
     this.goggles.setWorn(this.goggles.worn);
   }
+  compilePerformance(signal) {
+    const r=this.renderer, target=r.getRenderTarget();
+    const cameraMask=this.camera.layers.mask, shadows=r.shadowMap.enabled;
+    try{
+      this.camera.layers.set(0);
+      r.shadowMap.enabled=false;
+      r.setRenderTarget(this.sceneTarget);
+      return r.compileAsync(this.scene,this.camera,null,signal);
+    }finally{
+      this.camera.layers.mask=cameraMask;
+      r.shadowMap.enabled=shadows;
+      r.setRenderTarget(target);
+    }
+  }
   render(time,damage=0) {
     const r=this.renderer;
     const cameraMask=this.camera.layers.mask;
     r.setRenderTarget(this.sceneTarget);
     this.camera.layers.set(0);
     try{
-      r.render(this.scene,this.camera);
-      if(this.camera.userData.viewModelRoot?.visible){
+      const showWeapon=this.camera.userData.viewModelRoot?.visible;
+      // Both passes write the same attachments. Post-processing samples the
+      // color texture only after the weapon pass has resolved it.
+      r.render(this.scene,this.camera,showWeapon&&this.sceneTarget.samples>0?deferResolve:undefined);
+      if(showWeapon){
         // Three.js selects lights against the camera's layers, not the mesh's.
         // A separate pass isolates the close gun from the world flashlight.
         const autoClear=r.autoClear,shadows=r.shadowMap.enabled;

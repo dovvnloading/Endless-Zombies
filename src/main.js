@@ -293,12 +293,36 @@ function bakeStaticShadows(){
     try {
       camera.layers.set(2);
       engine.renderer.setRenderTarget(engine.sceneTarget);
-      engine.renderer.render(engine.scene,camera);
+      engine.renderer.render(engine.scene,camera,{deferTargetResolve:true});
     } finally {
       camera.layers.mask = previousMask;
       engine.renderer.setRenderTarget(previousTarget);
     }
   }
+}
+let performanceWarmup;
+function preparePerformance(){
+  if(performanceWarmup)return performanceWarmup;
+  const controller=new AbortController(), {signal}=controller;
+  const job={controller,ready:false};
+  performanceWarmup=job;
+  job.done=(async()=>{
+    // Give the menu or settings input a paint before submitting shader work.
+    await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
+    if(signal.aborted)return false;
+    let compiling;
+    const detach=actors.warmup(sim.player);
+    try{compiling=world.withPerformanceShaders(()=>engine.compilePerformance(signal));}
+    finally{detach();}
+    await compiling;
+    job.ready=!signal.aborted;
+    return job.ready;
+  })().catch(error=>{
+    if(!signal.aborted)console.warn('Performance shader preparation failed:',error);
+    if(performanceWarmup===job)performanceWarmup=undefined;
+    return false;
+  });
+  return job;
 }
 let appliedSettings={};
 function applySettings(){
@@ -334,11 +358,30 @@ function bindSettings(){
     if(mode==='menu' && menuAudio)audio?.event({type:'ui'});
   };
   window.addEventListener('pagehide',()=>{if(settingsSave)saveSettings();});
-  for(const choice of byId('quality').querySelectorAll('input')){
+  const choices=byId('quality').querySelectorAll('input'), status=byId('quality-status');
+  let qualityRequest=0;
+  for(const choice of choices){
     choice.checked=choice.value===settings.quality;
-    choice.addEventListener('change',()=>{
+    choice.addEventListener('change',async()=>{
       if(!choice.checked)return;
+      const request=++qualityRequest;
+      status.textContent='';
+      if(choice.value==='low'&&ready&&!graphicsLost&&engine.quality!=='low'){
+        const preparation=preparePerformance();
+        if(!preparation.ready){
+          status.textContent='Preparing Performance graphics…';
+          const prepared=await preparation.done;
+          if(request!==qualityRequest)return;
+          status.textContent='';
+          if(!prepared){
+            status.textContent=graphicsLost?'':'Performance graphics could not be prepared.';
+            for(const input of choices)input.checked=input.value===settings.quality;
+            return;
+          }
+        }
+      }
       settings.quality=choice.value;apply();
+      if(ready&&!graphicsLost&&choice.value!=='low')preparePerformance();
     });
   }
   for(const key of ['brightness','volume','sensitivity']){
@@ -465,6 +508,8 @@ function bindDesktop(){
   canvas.addEventListener('webglcontextlost',event=>{
     event.preventDefault();
     graphicsLost=true;
+    performanceWarmup?.controller.abort();
+    performanceWarmup=undefined;
     if(mode==='playing')pauseRun();
     if(frameRequest)cancelAnimationFrame(frameRequest);
     frameRequest=0;
@@ -483,6 +528,7 @@ function bindDesktop(){
           bakeStaticShadows();engine.render(renderTime,damage*(settings.reducedMotion?.3:1));
         }
         hide('error-screen');queueFrame();
+        if(ready&&settings.quality!=='low')preparePerformance();
       }catch(error){showError(error);}
     });
   });
@@ -662,6 +708,7 @@ async function boot(){
     byId('start').disabled=false;byId('start-label').textContent='Enter the bunker';byId('load-status').textContent=isTouch?'SOLO SURVIVAL · TOUCH CONTROLS':'SOLO SURVIVAL · ENDLESS ROUNDS';
     if(debugReadout)debugReadout.textContent='Renderer ready';
     last=performance.now();queueFrame();
+    if(settings.quality!=='low')preparePerformance();
   }catch(error){showError(error);}
 }
 

@@ -7,6 +7,36 @@ import { ActorSystem, WeaponView } from '../src/actors.js';
 import { PointerOwners } from '../src/input-state.js';
 import { GoggleMount } from '../src/goggles.js';
 import { VaultParticles } from '../src/vault-particles.js';
+import { RenderEngine } from '../src/renderer.js';
+
+test('a multisample world pass defers its resolve only when a weapon pass follows', () => {
+  for (const [samples, showWeapon, expected] of [
+    [4, true, [['world', true], 'clear depth', ['weapon', false], 'present']],
+    [4, false, [['world', false], 'present']],
+    [0, true, [['world', false], 'clear depth', ['weapon', false], 'present']],
+  ]) {
+    const calls = [], camera = new THREE.PerspectiveCamera();
+    camera.layers.enable(1);
+    camera.userData.viewModelRoot = { visible: showWeapon };
+    const target = { texture: {}, samples };
+    const engine = Object.assign(Object.create(RenderEngine.prototype), {
+      camera, scene: 'world', viewScene: 'weapon', viewCamera: new THREE.PerspectiveCamera(),
+      quality: 'low', sceneTarget: target, goggles: { position: 0 },
+      finalMaterial: { uniforms: { bloom: {}, bloomStrength: {} } },
+      renderer: {
+        autoClear: true, shadowMap: { enabled: samples > 0 },
+        setRenderTarget(value) { assert.equal(value, target); },
+        clearDepth() { calls.push('clear depth'); },
+        render(scene, camera, options) { calls.push([scene, options?.deferTargetResolve === true]); },
+      },
+      present() { calls.push('present'); },
+    });
+    engine.render(0);
+    assert.deepEqual(calls, expected);
+    assert.equal(camera.layers.mask, 3);
+    assert.equal(engine.renderer.shadowMap.enabled, samples > 0);
+  }
+});
 
 test('the archive preserves its patient impression and timing with reduced motion', () => {
   const art=new VaultParticles(new THREE.Group(),new THREE.Texture());

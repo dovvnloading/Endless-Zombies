@@ -29314,29 +29314,29 @@ class WebGLRenderer {
 
 		// Compile
 
-		function prepareMaterial( material, scene, object ) {
+		function prepareMaterial( material, scene, object, prepareProgram ) {
 
 			if ( material.transparent === true && material.side === DoubleSide && material.forceSinglePass === false ) {
 
 				material.side = BackSide;
 				material.needsUpdate = true;
-				getProgram( material, scene, object );
+				prepareProgram( material, scene, object );
 
 				material.side = FrontSide;
 				material.needsUpdate = true;
-				getProgram( material, scene, object );
+				prepareProgram( material, scene, object );
 
 				material.side = DoubleSide;
 
 			} else {
 
-				getProgram( material, scene, object );
+				prepareProgram( material, scene, object );
 
 			}
 
 		}
 
-		this.compile = function ( scene, camera, targetScene = null ) {
+		function compileScene( scene, camera, targetScene = null, prepareProgram = getProgram ) {
 
 			if ( targetScene === null ) targetScene = scene;
 
@@ -29401,14 +29401,14 @@ class WebGLRenderer {
 
 							const material2 = material[ i ];
 
-							prepareMaterial( material2, targetScene, object );
+							prepareMaterial( material2, targetScene, object, prepareProgram );
 							materials.add( material2 );
 
 						}
 
 					} else {
 
-						prepareMaterial( material, targetScene, object );
+						prepareMaterial( material, targetScene, object, prepareProgram );
 						materials.add( material );
 
 					}
@@ -29422,65 +29422,67 @@ class WebGLRenderer {
 
 			return materials;
 
-		};
+		}
+
+		this.compile = compileScene;
 
 		// compileAsync
 
-		this.compileAsync = function ( scene, camera, targetScene = null ) {
+		this.compileAsync = function ( scene, camera, targetScene = null, signal ) {
 
-			const materials = this.compile( scene, camera, targetScene );
+			// Remember the exact programs requested. Rendering another preset can
+			// change a material's current program before this promise settles.
+			const programs = new Set();
+			compileScene( scene, camera, targetScene, ( material, scene, object ) => {
 
-			// Wait for all the materials in the new object to indicate that they're
-			// ready to be used before resolving the promise.
+				programs.add( getProgram( material, scene, object ) );
 
-			return new Promise( ( resolve ) => {
+			} );
 
-				function checkMaterialsReady() {
+			return new Promise( ( resolve, reject ) => {
 
-					materials.forEach( function ( material ) {
+				const parallel = extensions.get( 'KHR_parallel_shader_compile' ) !== null;
 
-						const materialProperties = properties.get( material );
-						const program = materialProperties.currentProgram;
+				function checkProgramsReady() {
 
-						if ( program.isReady() ) {
+					if ( signal?.aborted ) {
 
-							// remove any programs that report they're ready to use from the list
-							materials.delete( material );
+						reject( signal.reason );
+						return;
 
-						}
+					}
 
-					} );
+					if ( parallel ) {
 
-					// once the list of compiling materials is empty, call the callback
+						programs.forEach( function ( program ) {
 
-					if ( materials.size === 0 ) {
+							if ( program.program === undefined || program.isReady() ) programs.delete( program );
+
+						} );
+
+					} else if ( programs.size > 0 ) {
+
+						// Force completion one program per task on devices without a
+						// nonblocking status query.
+						const program = programs.values().next().value;
+						if ( program.program !== undefined ) program.getUniforms();
+						programs.delete( program );
+
+					}
+
+					if ( programs.size === 0 ) {
 
 						resolve( scene );
 						return;
 
 					}
 
-					// if some materials are still not ready, wait a bit and check again
-
-					setTimeout( checkMaterialsReady, 10 );
+					setTimeout( checkProgramsReady, 10 );
 
 				}
 
-				if ( extensions.get( 'KHR_parallel_shader_compile' ) !== null ) {
-
-					// If we can check the compilation status of the materials without
-					// blocking then do so right away.
-
-					checkMaterialsReady();
-
-				} else {
-
-					// Otherwise start by waiting a bit to give the materials we just
-					// initialized a chance to finish.
-
-					setTimeout( checkMaterialsReady, 10 );
-
-				}
+				if ( parallel ) checkProgramsReady();
+				else setTimeout( checkProgramsReady, 10 );
 
 			} );
 
@@ -29527,7 +29529,7 @@ class WebGLRenderer {
 
 		// Rendering
 
-		this.render = function ( scene, camera ) {
+		this.render = function ( scene, camera, options ) {
 
 			if ( camera !== undefined && camera.isCamera !== true ) {
 
@@ -29628,7 +29630,7 @@ class WebGLRenderer {
 
 			//
 
-			if ( _currentRenderTarget !== null ) {
+			if ( _currentRenderTarget !== null && options?.deferTargetResolve !== true ) {
 
 				// resolve multisample renderbuffers to a single-sample texture if necessary
 

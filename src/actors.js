@@ -646,7 +646,12 @@ export class WeaponView {
     this.root.traverse(object => object.layers.set(1)); this.lightingRig.traverse(object => object.layers.set(1));
     this.light.layers.set(0); // Muzzle light illuminates the bunker, not the viewmodel.
   }
-  setVisible(value) { this.root.visible = !!value; this.lightingRig.visible = !!value; this.light.visible = !!value; }
+  setVisible(value) {
+    this.root.visible = !!value;
+    this.lightingRig.visible = !!value;
+    // A dark muzzle keeps the same world light layout in menus and gameplay.
+    if (!value) this.light.intensity = 0;
+  }
   _resetParts(model) {
     for (const name of ['slide', 'magazine', 'supportHand', 'pump', 'bolt', 'shell']) {
       const part = model.userData[name]; part.position.set(0, 0, 0); part.rotation.set(0, 0, 0);

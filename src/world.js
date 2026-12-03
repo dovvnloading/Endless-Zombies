@@ -1120,6 +1120,23 @@ export class BunkerWorld {
     }
   }
 
+  setShaderVariants(low) {
+    for (const light of this.shadowLights()) light.castShadow = !low;
+    for (const material of [this.receiving.print, this.receiving.poster, this.receiving.archive]) {
+      for (const variant of [material, this.instancedMaterials.get(material)].filter(Boolean)) {
+        const bumpMap = low ? null : variant.map;
+        if (variant.bumpMap !== bumpMap) { variant.bumpMap = bumpMap; variant.needsUpdate = true; }
+      }
+    }
+  }
+
+  withPerformanceShaders(compile) {
+    const wasLow = this.quality === 'low';
+    this.setShaderVariants(true);
+    try { return compile(); }
+    finally { this.setShaderVariants(wasLow); }
+  }
+
   setQuality(quality = 'high') {
     this.quality = quality;
     this.vaultParticles?.quality(quality);
@@ -1132,25 +1149,17 @@ export class BunkerWorld {
     for (const light of [this.fireLight, ...(this.practicals || []).map(p => p.light)]) {
       if (!light) continue;
       light.layers.enable(2);
-      light.castShadow = !low;
       light.shadow.mapSize.set(256, 256);
       light.shadow.camera.near = 0.12;
       light.shadow.bias = -0.001;
       light.shadow.autoUpdate = false;
       light.shadow.needsUpdate = !low && !light.shadow.map;
     }
-    if (this.moon) this.moon.castShadow = !low;
+    this.setShaderVariants(low);
     if (this.receivingSkylight) {
-      this.receivingSkylight.castShadow = !low;
       this.receivingSkylight.shadow.needsUpdate = !low && !this.receivingSkylight.shadow.map;
     }
     if (low) this.releaseShadowMaps();
-    for (const material of [this.receiving.print, this.receiving.poster, this.receiving.archive]) {
-      for (const variant of [material, this.instancedMaterials.get(material)].filter(Boolean)) {
-        const bumpMap = low ? null : variant.map;
-        if (variant.bumpMap !== bumpMap) { variant.bumpMap = bumpMap; variant.needsUpdate = true; }
-      }
-    }
     if (this.shafts) this.shafts.forEach((s, i) => { s.visible = !low || i === 0; });
   }
 }
