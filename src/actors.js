@@ -107,7 +107,14 @@ export class ActorSystem {
     this.debrisMaterial = new THREE.MeshStandardMaterial({ roughness: .54, metalness: .06 });
     this.sparkMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
     this.debrisMesh = new THREE.InstancedMesh(CUBE, this.debrisMaterial, MAX_DEBRIS); this.sparkMesh = new THREE.InstancedMesh(CUBE, this.sparkMaterial, MAX_SPARKS);
-    for (const mesh of [this.debrisMesh, this.sparkMesh]) { mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.frustumCulled = false; showInstances(mesh, 0); scene.add(mesh); }
+    for (const mesh of [this.debrisMesh, this.sparkMesh]) {
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(mesh.instanceMatrix.count * 3), 3)
+        .setUsage(THREE.DynamicDrawUsage);
+      mesh.frustumCulled = false;
+      showInstances(mesh, 0);
+      scene.add(mesh);
+    }
     this.smokeMesh = makeSmoke(MAX_SMOKE); this.smokeMesh.visible = false; scene.add(this.smokeMesh);
     this.setQuality(quality);
     const stains = [], stainRand = seeded('contact-spatter');
@@ -155,6 +162,16 @@ export class ActorSystem {
     this._animate(this.warmActor, enemy, 0, player, this.time);
     this.scene.add(this.warmActor.group);
     return () => this.scene.remove(this.warmActor.group);
+  }
+  combatEffectPrograms() {
+    const effects = new THREE.Group();
+    for (const mesh of [this.debrisMesh, this.sparkMesh, this.puddleMesh, this.tracerMesh]) {
+      const standIn = new THREE.InstancedMesh(mesh.geometry, mesh.material, 0);
+      standIn.instanceColor = mesh.instanceColor;
+      effects.add(standIn);
+    }
+    effects.add(new THREE.Mesh(this.smokeMesh.geometry, this.smokeMesh.material));
+    return effects;
   }
   setReducedMotion(value) { this.reducedMotion = !!value; if (value) this.explosionLight.intensity = 0; }
   setInfrared(active) {
