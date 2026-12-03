@@ -9,6 +9,15 @@ const FORWARD = new THREE.Vector3(0, 0, 1);
 const SMOKE_FRUSTUM = new THREE.Frustum();
 const SMOKE_PROJECTION = new THREE.Matrix4();
 const SMOKE_BOUNDS = new THREE.Sphere();
+const PARTICLE_VELOCITY = new THREE.Vector3();
+const PARTICLE_DELTA = new THREE.Vector3();
+const BLOOD_DIRECTION = new THREE.Vector3();
+const SPARK_COLOR = new THREE.Color();
+const BLOOD_COLORS = [0x5e0f10, 0x8b2020, 0x381014, 0x70231c];
+const DEBRIS_COLORS = [0x6e6a57, 0x3d4138, 0x8c7b5a];
+const BLOOD_PARTICLE = { blood:true, gravity:9 };
+const SPARK_PARTICLE = { spark:true, gravity:5, stretch:3 };
+const DEBRIS_PARTICLE = { gravity:11 };
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const damp = (a, b, s, dt) => THREE.MathUtils.lerp(a, b, 1 - Math.exp(-s * dt));
 function seeded(seed) {
@@ -104,6 +113,7 @@ export class ActorSystem {
     this.scene = scene; this.gore = gore; this.quality = quality; this.reducedMotion = false; this.actors = new Map(); this.retired = new Set();
     this.materials = { eyes: new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }) };
     this.particles = []; this.sparks = []; this.smoke = []; this.puddles = []; this.tracers = []; this.shockwaves = []; this.grenades = new Map(); this.pickups = new Map(); this.time = 0;
+    this.particlePool = [];
     this.debrisMaterial = new THREE.MeshStandardMaterial({ roughness: .54, metalness: .06 });
     this.sparkMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
     this.debrisMesh = new THREE.InstancedMesh(CUBE, this.debrisMaterial, MAX_DEBRIS); this.sparkMesh = new THREE.InstancedMesh(CUBE, this.sparkMaterial, MAX_SPARKS);
@@ -151,7 +161,9 @@ export class ActorSystem {
     this.maxSparks = quality === 'low' ? 55 : MAX_SPARKS;
     this.maxSmoke = quality === 'low' ? 24 : MAX_SMOKE;
     for (const [list, limit] of [[this.particles, this.maxParticles], [this.sparks, this.maxSparks], [this.smoke, this.maxSmoke]]) {
-      if (list.length > limit) list.splice(0, list.length - limit);
+      if (list.length <= limit) continue;
+      const removed = list.splice(0, list.length - limit);
+      if (list !== this.smoke) this.particlePool.push(...removed);
     }
   }
   warmup(player) {
@@ -182,15 +194,26 @@ export class ActorSystem {
     if (this.gore === !!value) return;
     this.gore = !!value;
     if (!this.gore) {
-      this.particles = this.particles.filter(p => !p.blood);
+      this.particles = this.particles.filter(p => {
+        if (!p.blood) return true;
+        this.particlePool.push(p);
+        return false;
+      });
       this.puddles.length = 0; showInstances(this.puddleMesh, 0);
     }
     for (const actor of this.actors.values()) syncInfectedSurface(actor, null, this.gore);
   }
   _particle(pos, velocity, color, size, life, { spark = false, blood = false, gravity = 7, stretch = 1 } = {}) {
     const list = spark ? this.sparks : this.particles, capacity = spark ? this.maxSparks : this.maxParticles;
-    if (list.length >= capacity) list.shift();
-    list.push({ x: pos.x, y: pos.y, z: pos.z, vx: velocity.x, vy: velocity.y, vz: velocity.z, color: new THREE.Color(color), size, life, rx: Math.random() * 6, ry: Math.random() * 6, spin: (Math.random() - .5) * 12, gravity, blood, stretch });
+    const recycled = list.length >= capacity ? list.shift() : this.particlePool.pop();
+    const p = recycled ?? { color: new THREE.Color() };
+    p.x = pos.x; p.y = pos.y; p.z = pos.z;
+    p.vx = velocity.x; p.vy = velocity.y; p.vz = velocity.z;
+    p.color.set(color);
+    p.size = size; p.life = life;
+    p.rx = Math.random() * 6; p.ry = Math.random() * 6; p.spin = (Math.random() - .5) * 12;
+    p.gravity = gravity; p.blood = blood; p.stretch = stretch;
+    list.push(p);
   }
   _smoke(pos, count, scale = 1) {
     count = Math.min(count, this.maxSmoke);
@@ -199,10 +222,12 @@ export class ActorSystem {
   }
   _blood(pos, count = 18, direction, heavy = false) {
     if (!this.gore) return this._sparks(pos, 5, .65);
+    if (direction) BLOOD_DIRECTION.set(direction.x || 0, direction.y || 0, direction.z || 0);
+    const speed = heavy ? 4 : 2.3;
     for (let i = 0; i < count; i++) {
-      const v = new THREE.Vector3((Math.random() - .5) * (heavy ? 4 : 2.3), Math.random() * 2.7 + .3, (Math.random() - .5) * (heavy ? 4 : 2.3));
-      if (direction) v.addScaledVector(new THREE.Vector3(direction.x || 0, direction.y || 0, direction.z || 0), 1.5);
-      this._particle(pos, v, [0x5e0f10, 0x8b2020, 0x381014, 0x70231c][i % 4], .025 + Math.random() * (heavy ? .07 : .035), .6 + Math.random() * 1.2, { blood: true, gravity: 9 });
+      const v = PARTICLE_VELOCITY.set((Math.random() - .5) * speed, Math.random() * 2.7 + .3, (Math.random() - .5) * speed);
+      if (direction) v.addScaledVector(BLOOD_DIRECTION, 1.5);
+      this._particle(pos, v, BLOOD_COLORS[i % BLOOD_COLORS.length], .025 + Math.random() * (heavy ? .07 : .035), .6 + Math.random() * 1.2, BLOOD_PARTICLE);
     }
     if (heavy || direction) {
       if (this.puddles.length >= 42) this.puddles.shift();
@@ -213,7 +238,11 @@ export class ActorSystem {
   }
   _sparks(pos, count = 10, speed = 3) {
     count = Math.min(count, this.maxSparks);
-    for (let i = 0; i < count; i++) this._particle(pos, new THREE.Vector3((Math.random() - .5) * speed, Math.random() * speed * .8, (Math.random() - .5) * speed), new THREE.Color(4 + Math.random() * 3, 1 + Math.random() * 1.8, .14), .014 + Math.random() * .015, .16 + Math.random() * .4, { spark: true, gravity: 5, stretch: 3 });
+    for (let i = 0; i < count; i++) {
+      const velocity = PARTICLE_VELOCITY.set((Math.random() - .5) * speed, Math.random() * speed * .8, (Math.random() - .5) * speed);
+      SPARK_COLOR.setRGB(4 + Math.random() * 3, 1 + Math.random() * 1.8, .14);
+      this._particle(pos, velocity, SPARK_COLOR, .014 + Math.random() * .015, .16 + Math.random() * .4, SPARK_PARTICLE);
+    }
   }
   event(event, camera) {
     if (!event?.type) return;
@@ -234,7 +263,10 @@ export class ActorSystem {
       }
     } else if (event.type === 'explosion') {
       const pos = pointFor(event, camera, .25); this._sparks(pos, 65, 11); this._smoke(pos, 16, 2.2);
-      for (let i = 0; i < 30; i++) this._particle(pos, new THREE.Vector3((Math.random() - .5) * 10, 2 + Math.random() * 6, (Math.random() - .5) * 10), [0x6e6a57, 0x3d4138, 0x8c7b5a][i % 3], .03 + Math.random() * .08, 1.2 + Math.random(), { gravity: 11 });
+      for (let i = 0; i < 30; i++) {
+        const velocity = PARTICLE_VELOCITY.set((Math.random() - .5) * 10, 2 + Math.random() * 6, (Math.random() - .5) * 10);
+        this._particle(pos, velocity, DEBRIS_COLORS[i % DEBRIS_COLORS.length], .03 + Math.random() * .08, 1.2 + Math.random(), DEBRIS_PARTICLE);
+      }
       this.flashLife = .28; this.explosionLight.position.copy(pos).add(new THREE.Vector3(0, .8, 0));
       if (!this.reducedMotion) {
         const material = new THREE.MeshBasicMaterial({ color: 0xe9b16b, transparent: true, opacity: .5, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
@@ -326,16 +358,25 @@ export class ActorSystem {
   }
   _updateParticles(list, mesh, dt) {
     for (let i = list.length - 1; i >= 0; i--) {
-      const p = list[i]; p.life -= dt; if (p.life <= 0) { list.splice(i, 1); continue; }
+      const p = list[i]; p.life -= dt;
+      if (p.life <= 0) {
+        this.particlePool.push(p);
+        list[i] = null;
+        continue;
+      }
       p.vy -= p.gravity * dt;
-      const delta = { x:p.vx*dt, y:p.vy*dt, z:p.vz*dt };
+      const delta = PARTICLE_DELTA.set(p.vx*dt, p.vy*dt, p.vz*dt);
       const radius = p.size * .5 * Math.hypot(1,1,p.stretch);
       const hit = this.simulation?.sweepEnvironment(p, delta, radius, true);
       const t = hit?.t ?? 1;
       p.x += delta.x*t; p.y += delta.y*t; p.z += delta.z*t;
       p.rx += p.spin*dt; p.ry += p.spin*.7*dt;
       if (hit) {
-        if (hit.overlapping || list === this.sparks) { list.splice(i,1); continue; }
+        if (hit.overlapping || list === this.sparks) {
+          this.particlePool.push(p);
+          list[i] = null;
+          continue;
+        }
         const n = hit.normal || { x:0, y:0, z:0 };
         if (hit.axis) n[hit.axis] = hit.sign;
         const dot = p.vx*n.x + p.vy*n.y + p.vz*n.z;
@@ -345,16 +386,21 @@ export class ActorSystem {
       }
       p.y = Math.max(.0395 + radius,p.y);
     }
-    let colorDirty = false;
-    for (let i = 0; i < list.length; i++) {
-      const p = list[i], size = p.size * Math.min(1, p.life / .18);
+    // Pack the surviving instances in their original draw order.
+    let colorDirty = false, visible = 0;
+    for (const p of list) {
+      if (!p) continue;
+      list[visible] = p;
+      const size = p.size * Math.min(1, p.life / .18);
       TEMP.position.set(p.x, p.y, p.z); TEMP.rotation.set(p.rx, p.ry, 0); TEMP.scale.set(size, size, size * p.stretch);
-      TEMP.updateMatrix(); mesh.setMatrixAt(i, TEMP.matrix);
+      TEMP.updateMatrix(); mesh.setMatrixAt(visible, TEMP.matrix);
       const color = mesh.instanceColor;
-      if (!color || color.getX(i) !== Math.fround(p.color.r) || color.getY(i) !== Math.fround(p.color.g) || color.getZ(i) !== Math.fround(p.color.b)) {
-        mesh.setColorAt(i, p.color); colorDirty = true;
+      if (!color || color.getX(visible) !== Math.fround(p.color.r) || color.getY(visible) !== Math.fround(p.color.g) || color.getZ(visible) !== Math.fround(p.color.b)) {
+        mesh.setColorAt(visible, p.color); colorDirty = true;
       }
+      visible++;
     }
+    list.length = visible;
     showInstances(mesh, list.length);
     uploadPrefix(mesh.instanceMatrix, list.length);
     if (colorDirty) uploadPrefix(mesh.instanceColor, list.length);
@@ -491,6 +537,7 @@ export class ActorSystem {
     for (const a of this.actors.values()) { this.scene.remove(a.group); a.dispose(); } this.actors.clear(); this.retired.clear();
     for (const m of this.grenades.values()) this.scene.remove(m); for (const m of this.pickups.values()) this.scene.remove(m); this.grenades.clear(); this.pickups.clear();
     for (const s of this.shockwaves) { this.scene.remove(s.mesh); s.mesh.material.dispose(); }
+    this.particlePool.push(...this.particles, ...this.sparks);
     for (const key of ['particles', 'sparks', 'smoke', 'puddles', 'tracers', 'shockwaves']) this[key].length = 0;
     for (const mesh of [this.debrisMesh, this.sparkMesh, this.puddleMesh, this.tracerMesh]) showInstances(mesh, 0);
     this.smokeMesh.geometry.instanceCount = 0; this.smokeMesh.visible = false;
@@ -498,6 +545,7 @@ export class ActorSystem {
   }
   dispose() {
     this.reset();
+    this.particlePool.length = 0;
     if (this.warmActor) { this.scene.remove(this.warmActor.group); this.warmActor.dispose(); this.warmActor = null; }
     this.infectedSurfaces?.dispose();
     for (const mesh of [this.debrisMesh, this.sparkMesh, this.smokeMesh, this.puddleMesh, this.tracerMesh, this.explosionLight]) this.scene.remove(mesh);
