@@ -1,5 +1,6 @@
 // ENDLESS ZOMBIES: DEAD SIGNAL browser integration.
 import { DragLook, PointerOwners } from './input-state.js';
+import { assetUrl } from './asset-url.js';
 const byId = id => document.getElementById(id);
 const hide = (id, hidden=true) => byId(id).classList.toggle('hidden', hidden);
 const clamp = (x,a,b) => Math.min(b,Math.max(a,x));
@@ -56,6 +57,7 @@ const pointers=new PointerOwners();
 const dragLook=new DragLook();
 let debugReadout=null,lastDebug=0;
 const frameSamples=[];
+const preparedHudImages=[];
 if(new URLSearchParams(window.location.search).get('debug')==='1'){
   debugReadout=document.createElement('output');debugReadout.id='debug-readout';debugReadout.className='instrument';
   debugReadout.textContent='Initializing diagnostics…';document.body.append(debugReadout);
@@ -744,6 +746,19 @@ function frame(now){
   }catch(error){showError(error);}
 }
 
+function prepareHudImages(){
+  const files=['panel-readout','reticle','reticle-dot','hit-marker','hit-critical','damage-edges'];
+  if(isTouch)files.push('stick-well','stick-cap','touch-button','touch-fire');
+  for(const name of files){
+    const image=new Image();
+    image.fetchPriority='low';
+    image.src=assetUrl(`ui/${name}.webp`);
+    // Keep the decoded image available until the corresponding CSS first uses it.
+    preparedHudImages.push(image);
+    void image.decode().catch(()=>{});
+  }
+}
+
 async function boot(){
   try{
     const modules=await Promise.all([
@@ -754,6 +769,7 @@ async function boot(){
     engine=new RenderEngine(canvas,{quality:settings.quality,brightness:settings.brightness});
     engine.renderer.info.autoReset=false;
     await new Promise(resolve=>requestAnimationFrame(resolve));
+    prepareHudImages();
     byId('load-status').textContent='Constructing Kaltvar research bunker…';
     const texturesReady=new Promise(resolve=>{THREE.DefaultLoadingManager.onLoad=resolve;});
     world=new BunkerWorld(engine.scene,{quality:settings.quality,gore:settings.gore});
