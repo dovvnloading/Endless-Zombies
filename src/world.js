@@ -13,6 +13,8 @@ const UP = new THREE.Vector3(0, 1, 0);
 const dummy = new THREE.Object3D();
 const color = new THREE.Color();
 const clamp = THREE.MathUtils.clamp;
+// BoxGeometry face order for the faces fully buried in the backing walls.
+const WALL_BACK_FACE = { east: 0, west: 1, south: 4, north: 5 };
 const STATION_COLORS = Object.freeze({ offline: 0x96513b, online: 0x87e8c0, unavailable: 0xdfa65b });
 
 function seeded(seed = 1945) {
@@ -277,9 +279,9 @@ export class BunkerWorld {
     };
   }
 
-  _box(x, y, z, sx, sy, sz, material = this.mat.concrete, tint = 1, rotation = 0) {
+  _box(x, y, z, sx, sy, sz, material = this.mat.concrete, tint = 1, rotation = 0, buriedFace = null) {
     if (!this.batches.has(material)) this.batches.set(material, []);
-    this.batches.get(material).push({ x, y, z, sx, sy, sz, tint, rotation });
+    this.batches.get(material).push({ x, y, z, sx, sy, sz, tint, rotation, buriedFace });
   }
 
   _coverBox(x, y, z, sx, sy, sz, material, tint = 1, rotation = 0) {
@@ -324,17 +326,31 @@ export class BunkerWorld {
 
   _flushBatches(decalReceivers) {
     this.instances ||= [];
+    this.buriedFaceBatches ||= [];
     for (const [material, cells] of this.batches) {
       if (material.isMeshStandardMaterial && material !== this.mat.blood && material !== this.mat.goreBone)
         for (const cell of cells) if (!cell.rotation && cell.y-cell.sy/2 < 5) decalReceivers.push(cell);
       const sectors = new Map();
       for (const cell of cells) {
-        const sector = this.locationLabel(cell.z);
+        const sector = this.locationLabel(cell.z) + '/' + (cell.buriedFace ?? '');
         if (!sectors.has(sector)) sectors.set(sector, []);
         sectors.get(sector).push(cell);
       }
       for (const batch of sectors.values()) {
-        const mesh = new THREE.InstancedMesh(BOX.clone(), material, batch.length);
+        const geometry = BOX.clone();
+        const buriedFace = batch[0].buriedFace;
+        if (buriedFace != null) {
+          const { start, count } = geometry.groups[buriedFace];
+          const original = BOX.index.array;
+          const indices = geometry.index.array;
+          // Keep the buried triangles at the tail so preset changes update
+          // only the draw range. The vertex and index buffers stay resident.
+          indices.set(original.subarray(start + count), start);
+          indices.set(original.subarray(start, start + count), indices.length - count);
+          geometry.clearGroups();
+          this.buriedFaceBatches.push({ geometry, hiddenIndexCount: count });
+        }
+        const mesh = new THREE.InstancedMesh(geometry, material, batch.length);
         mesh.name = `Voxel batch / ${batch.length} cells`;
         mesh.matrixAutoUpdate = false;
         batch.forEach((c, i) => {
@@ -378,7 +394,8 @@ export class BunkerWorld {
           const y = 0.18 + row * 0.344;
           const window = ((z > 5.2 && z < 8.8) || (z > -10 && z < -6.5)) && y > 1.4 && y < 3.7;
           if (window) continue;
-          this._box(side * (17.95 + r() * 0.08), y, z, 0.52, 0.322, 0.685, m.masonry, 0.67 + r() * 0.53);
+          this._box(side * (17.95 + r() * 0.08), y, z, 0.52, 0.322, 0.685, m.masonry, 0.67 + r() * 0.53, 0,
+            side > 0 ? WALL_BACK_FACE.east : WALL_BACK_FACE.west);
           if (r() < 0.075) this._box(side * 17.65, y + r() * 0.13, z, 0.06, 0.06 + r() * 0.1, 0.12 + r() * 0.25, m.concrete, 0.55 + r() * 0.6);
         }
       }
@@ -408,7 +425,8 @@ export class BunkerWorld {
           const y = 0.18 + row * 0.344;
           const pieces = side < 0 ? northBrickPieces(x, y, .686, .323) : [[x, y, .686, .323]];
           for (const [cx, cy, width, height] of pieces)
-            this._box(cx, cy, side * 21.96, width, height, .52, m.masonry, .65 + r() * .5);
+            this._box(cx, cy, side * 21.96, width, height, .52, m.masonry, .65 + r() * .5, 0,
+              side > 0 ? WALL_BACK_FACE.south : WALL_BACK_FACE.north);
         }
       }
     }
@@ -1143,6 +1161,9 @@ export class BunkerWorld {
     this.quality = quality;
     this.vaultParticles?.quality(quality);
     const low = quality === 'low', medium = quality === 'medium';
+    for (const { geometry, hiddenIndexCount } of this.buriedFaceBatches) {
+      geometry.setDrawRange(0, geometry.index.count - (low ? hiddenIndexCount : 0));
+    }
     this.dustCount = low ? 120 : medium ? 290 : 490;
     this.emberCount = low ? 45 : medium ? 85 : 140;
     if (this.dust) this.dust.geometry.setDrawRange(0, this.dustCount);

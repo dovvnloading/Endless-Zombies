@@ -35,6 +35,25 @@ test('flow fields reuse stationary targets, refresh for sub-cell movement and va
   assert.ok(sim._spawnEnemy()); assert.equal(builds, 4, 'restart invalidates field cache');
 });
 
+test('moving within the same attack roots reuses both pursuit fields', () => {
+  const sim = create();
+  Object.assign(sim.player, sim._cellCenter(sim._cell(sim.player.x, sim.player.z)));
+  sim._ensureFlow(true);
+  const before = sim._navigation.map(nav => ({ seeds: nav.seeds, flow: nav.flow.slice() }));
+  sim.player.x += 0.0001;
+  sim._ensureFlow(true);
+  sim._navigation.forEach((nav, i) => {
+    assert.strictEqual(nav.seeds, before[i].seeds);
+    assert.deepEqual(nav.flow, before[i].flow);
+  });
+  sim.player.x += sim._cellSize;
+  sim._ensureFlow(true);
+  sim._navigation.forEach((nav, i) => {
+    assert.notStrictEqual(nav.seeds, before[i].seeds);
+    assert.notDeepEqual(nav.flow, before[i].flow);
+  });
+});
+
 test('flow recovery can choose a higher-cost neighbor when the current cell center is obstructed', () => {
   const sim = create({ obstacles: [{ minX: .375, maxX: .385, minZ: .655, maxZ: .665 }] });
   const enemy = { x: .72, z: .72, radius: .32 };
