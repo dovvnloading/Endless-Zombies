@@ -316,6 +316,14 @@ function bakeStaticShadows(){
     engine.bakeStaticShadows();
   }
 }
+let combatPreparation;
+async function prepareCombatEffects(){
+  const controller=new AbortController();
+  combatPreparation=controller;
+  try{await engine.prepareCombatEffects(actors,weaponView,controller.signal);}
+  catch(error){if(!controller.signal.aborted)console.warn('Combat effects could not be prepared:',error);}
+  finally{if(combatPreparation===controller)combatPreparation=undefined;}
+}
 const qualityWarmups=new Map();
 const shaderVariant=quality=>quality==='low'?'performance':'shadowed';
 function prepareQuality(quality){
@@ -546,6 +554,7 @@ function bindDesktop(){
       graphicsRecovery={promise,resolve};
     }
     graphicsLost=true;
+    combatPreparation?.abort();
     for(const job of qualityWarmups.values())job.controller.abort();
     qualityWarmups.clear();
     if(mode==='playing')pauseRun();
@@ -560,7 +569,7 @@ function bindDesktop(){
     // Three restores its GL state during this event. Rebuild from CPU assets
     // on the next frame, with live runs safely paused for manual resumption.
     const generation=graphicsGeneration;
-    requestAnimationFrame(()=>{
+    requestAnimationFrame(async()=>{
       if(!engine||mode==='error'||!graphicsLost||generation!==graphicsGeneration||engine.contextLost)return;
       try{
         setGraphicsPhase('restoring');
@@ -569,8 +578,13 @@ function bindDesktop(){
         world?.releaseShadowMaps();world?.setQuality(settings.quality);
         if(ready&&!engine.contextLost){
           bakeStaticShadows();engine.render(renderTime,damage*(settings.reducedMotion?.3:1));
+          await prepareCombatEffects();
         }
-        if(engine.contextLost)return;
+        if(generation!==graphicsGeneration||engine.contextLost)return;
+        if(ready&&engine.resize()){
+          updateTargetStatus();engine.render(renderTime,damage*(settings.reducedMotion?.3:1));
+          if(engine.contextLost)return;
+        }
         graphicsLost=false;last=performance.now();
         setGraphicsPhase(ready?'ready':'loading');
         hide('error-screen');queueFrame();
@@ -756,7 +770,10 @@ async function boot(){
       }
       const finishWarmup=actors.warmup(sim.player);
       try{bakeStaticShadows();engine.render(0,0);}finally{finishWarmup();weaponView.setVisible(false);}
-      if(!engine.contextLost)break;
+      if(engine.contextLost)continue;
+      byId('load-status').textContent='Preparing combat effects…';
+      await prepareCombatEffects();
+      if(!graphicsLost&&!engine.contextLost&&engine.frameReady)break;
     }
     if(mode==='error')return;
     ready=true;setGraphicsPhase('ready');

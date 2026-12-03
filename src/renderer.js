@@ -196,6 +196,24 @@ export class RenderEngine {
     try{r.render(this.scene,this.shadowBakeCamera,deferResolve);}
     finally{r.setRenderTarget(target);}
   }
+  prepareCombatEffects(actors, weapon, signal) {
+    const r=this.renderer, target=r.getRenderTarget(), cameraMask=this.camera.layers.mask;
+    const rig=weapon.lightingRig, visible=rig.visible;
+    const flash=new THREE.Mesh(weapon.flash.geometry,weapon.flash.material);
+    rig.visible=true;
+    try{
+      this.camera.layers.set(0);
+      r.setRenderTarget(this.sceneTarget);
+      return Promise.all([
+        r.compileAsync(actors.combatEffectPrograms(),this.camera,this.scene,signal),
+        r.compileAsync(flash,this.viewCamera,this.viewScene,signal),
+      ]);
+    }finally{
+      rig.visible=visible;
+      this.camera.layers.mask=cameraMask;
+      r.setRenderTarget(target);
+    }
+  }
   compileQuality(quality, signal) {
     const r=this.renderer, target=r.getRenderTarget();
     const cameraMask=this.camera.layers.mask, shadows=r.shadowMap.enabled;
