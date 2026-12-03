@@ -623,22 +623,20 @@ export class BunkerWorld {
   }
 
   _sign(title, subtitle, x, y, z, width, height, angle = 0, graffiti = false, dynamic = false) {
-    const canvas = document.createElement('canvas');
-    canvas.width = 1024; canvas.height = 384;
-    const ctx = canvas.getContext('2d');
+    const makeCanvas = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1024; canvas.height = 384;
+      return canvas;
+    };
     // Sample the weathering once, in the original seeded order. Updating a
     // station must not flicker its scratches or advance the world RNG.
     const scratches = Array.from({ length: 160 }, () => [
       this.random() * 0.45, this.random() * 1024, this.random() * 384,
       1 + this.random() * 25, 1 + this.random() * 4,
     ]);
-    const map = new THREE.CanvasTexture(canvas); map.colorSpace = THREE.SRGBColorSpace;
     const subtitleY = 268, subtitleFontSize = 42;
     const bandTop = subtitleY - subtitleFontSize, bandHeight = 2 * subtitleFontSize;
-    const bandScratches = dynamic ? scratches.filter(([, , y, , h]) => y + h > bandTop && y < bandTop + bandHeight) : null;
-    let previousTitle, previousSubtitle, resident = false, pendingPatch = false, patchTexture;
-    map.onUpdate = () => { resident = true; pendingPatch = false; };
-    const paint = (context, nextTitle, nextSubtitle, bandOnly = false) => {
+    const paint = (context, nextTitle, nextSubtitle, marks = scratches, bandOnly = false) => {
       if (!graffiti) {
         context.fillStyle = '#171e1c'; context.fillRect(0, 0, 1024, 384);
         context.strokeStyle = '#737265'; context.lineWidth = 9; context.strokeRect(14, 14, 996, 356);
@@ -653,21 +651,43 @@ export class BunkerWorld {
       context.font = `bold ${subtitleFontSize}px Arial, sans-serif`;
       context.fillStyle = graffiti ? '#86362c' : '#9b9f8d';
       context.fillText(nextSubtitle, 512, subtitleY, 925);
-      for (const [alpha, sx, sy, sw, sh] of bandOnly ? bandScratches : scratches) {
+      for (const [alpha, sx, sy, sw, sh] of marks) {
         context.fillStyle = `rgba(13,20,17,${alpha})`;
         context.fillRect(sx, sy, sw, sh);
       }
     };
+    const map = new THREE.Texture();
+    map.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.MeshStandardMaterial({ map, roughness: 0.9, transparent: graffiti, emissive: 0x293b32, emissiveIntensity: 0.16, side: dynamic ? THREE.FrontSide : THREE.DoubleSide });
+    const mesh = this._mesh(new THREE.PlaneGeometry(width, height), mat, x, y, z);
+    mesh.rotation.y = angle; mesh.castShadow = false;
+    if (!dynamic) {
+      // Static signs keep their exact raster and mipmaps without allocating a
+      // canvas during world construction for a sign the camera cannot see.
+      mesh.onBeforeRender = () => {
+        const canvas = makeCanvas();
+        paint(canvas.getContext('2d'), title, subtitle);
+        map.image = canvas;
+        map.needsUpdate = true;
+        mesh.onBeforeRender = THREE.Object3D.prototype.onBeforeRender;
+      };
+      return mesh;
+    }
+    const canvas = makeCanvas(), ctx = canvas.getContext('2d');
+    const bandScratches = scratches.filter(([, , y, , h]) => y + h > bandTop && y < bandTop + bandHeight);
+    let previousTitle, previousSubtitle, resident = false, pendingPatch = false, patchTexture;
+    map.image = canvas;
+    map.onUpdate = () => { resident = true; pendingPatch = false; };
     const redraw = (nextTitle, nextSubtitle) => {
       if (nextTitle === previousTitle && nextSubtitle === previousSubtitle) return;
-      if (dynamic && resident && !graffiti && nextTitle === previousTitle) {
+      if (resident && !graffiti && nextTitle === previousTitle) {
         if (!patchTexture) {
           const patch = document.createElement('canvas');
           patch.width = canvas.width; patch.height = bandHeight;
           patch.getContext('2d').translate(0, -bandTop);
           patchTexture = new THREE.Texture(patch);
         }
-        paint(patchTexture.image.getContext('2d'), nextTitle, nextSubtitle, true);
+        paint(patchTexture.image.getContext('2d'), nextTitle, nextSubtitle, bandScratches, true);
         ctx.drawImage(patchTexture.image, 0, bandTop);
         pendingPatch = true;
       } else {
@@ -677,20 +697,15 @@ export class BunkerWorld {
       }
       previousTitle = nextTitle; previousSubtitle = nextSubtitle;
     };
-    redraw(title, subtitle);
-    const mat = new THREE.MeshStandardMaterial({ map, roughness: 0.9, transparent: graffiti, emissive: 0x293b32, emissiveIntensity: 0.16, side: dynamic ? THREE.FrontSide : THREE.DoubleSide });
-    const mesh = this._mesh(new THREE.PlaneGeometry(width, height), mat, x, y, z);
-    mesh.rotation.y = angle; mesh.castShadow = false;
-    if (dynamic) {
-      mesh.userData.dynamic = true;
-      mesh.userData.redrawSign = redraw;
-      const patchOffset = new THREE.Vector2(0, canvas.height - bandTop - bandHeight);
-      mesh.onBeforeRender = renderer => {
-        if (!pendingPatch) return;
-        renderer.copyTextureToTexture(patchOffset, patchTexture, map);
-        pendingPatch = false;
-      };
-    }
+    if (subtitle) redraw(title, subtitle);
+    mesh.userData.dynamic = true;
+    mesh.userData.redrawSign = redraw;
+    const patchOffset = new THREE.Vector2(0, canvas.height - bandTop - bandHeight);
+    mesh.onBeforeRender = renderer => {
+      if (!pendingPatch) return;
+      renderer.copyTextureToTexture(patchOffset, patchTexture, map);
+      pendingPatch = false;
+    };
     return mesh;
   }
 

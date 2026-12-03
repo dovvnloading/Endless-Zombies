@@ -63,6 +63,21 @@ function fixture() {
   return { sim, world, sync, sign, subtitle, indicator, visit };
 }
 
+test('static signs retain their seed order and rasterize once on first render', () => {
+  const world = stationWorld();
+  const seedBeforeSign = world.randomCalls();
+  const mesh = world._sign('AUSGANG', '← NOTAUSGANG', 0, 1, 2, 3, 1);
+  const map = mesh.material.map;
+  assert.equal(map.image, null);
+  assert.equal(world.randomCalls(), seedBeforeSign + 160 * 5);
+  withCanvas(() => mesh.onBeforeRender());
+  assert.deepEqual(map.image.text, ['AUSGANG', '← NOTAUSGANG']);
+  const version = map.version;
+  mesh.onBeforeRender();
+  assert.equal(map.version, version);
+  assert.equal(world.randomCalls(), seedBeforeSign + 160 * 5);
+});
+
 test('all production station sign fronts face their interaction anchors', () => {
   const { world, sign } = fixture();
   assert.equal(world.stationSigns.size, 11);
