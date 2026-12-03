@@ -5,6 +5,7 @@ const hide = (id, hidden=true) => byId(id).classList.toggle('hidden', hidden);
 const clamp = (x,a,b) => Math.min(b,Math.max(a,x));
 function setText(node,value){const text=String(value);if(node.textContent!==text)node.textContent=text;}
 function setStyle(node,property,value){if(node.style.getPropertyValue(property)!==value)node.style.setProperty(property,value);}
+function setData(node,key,value){const text=String(value);if(node.dataset[key]!==text)node.dataset[key]=text;}
 // Preferences and records belong to this game only; blocked storage falls back safely.
 function readSaved(key, fallback) {
   try { const value = window.localStorage.getItem(key); return value ? JSON.parse(value) : fallback; }
@@ -28,7 +29,13 @@ let damage=0,shake=0,hitTime=0,scoreTime=0,announcementTime=0,tutorialTime=0,rel
 let isTouch=matchMedia('(pointer:coarse)').matches,mouseFireHeld=false,aiming=false,lockPending=false;
 let flashlightOn=true,menuAudio=false,renderTime=0,stepPhase=0,lookLast=null;
 const keys=new Set(),touch={forward:0,strafe:0};
-const el=Object.fromEntries(['round-value','sector-name','wave-status','health-value','health-bar','stamina-bar','points-value','kill-value','ammo-value','reserve-value','weapon-name','weapon-tier','grenade-value','power-status','interaction','interaction-title','interaction-cost','reload-indicator','announcement','hitmarker','score-pop','damage-flash'].map(id=>[id,byId(id)]));
+const el=Object.fromEntries([
+  'round-value','sector-name','wave-status','health-value','health-bar','stamina-bar','points-value','kill-value',
+  'ammo-value','reserve-value','weapon-name','weapon-tier','grenade-value','power-status','interaction','interaction-title',
+  'interaction-cost','interact-key','reload-indicator','announcement','hitmarker','score-pop','damage-flash',
+  'nv-status','nv-cell','nv-percent','touch-nv','stamina-label',
+].map(id=>[id,byId(id)]));
+const reloadFill=el['reload-indicator'].querySelector('i');
 function showRecords(){byId('best-round').textContent=records.round?String(records.round).padStart(2,'0'):'—';byId('best-kills').textContent=records.round?`${records.kills} ELIMINATED · ${formatTime(records.time)}`:'NO SIGNAL RECORDED';}
 function formatTime(n){n=Math.max(0,Math.floor(n||0));return `${Math.floor(n/60)}:${String(n%60).padStart(2,'0')}`;}
 function announce(kicker,title,sub='',duration=3.5){byId('announcement-kicker').textContent=kicker;byId('announcement-title').textContent=title;byId('announcement-sub').textContent=sub;announcementTime=duration;el.announcement.classList.add('visible');}
@@ -254,32 +261,33 @@ function updateHud(){
     else if(s.cellRecovering)opticsStatus='RECHARGING · 10% TO START';
     else opticsStatus=(isTouch?'NV':'[N]')+(s.cellPercent<100?' READY · RECHARGING':' NIGHT VISION READY');
   }
-  setText(byId('nv-status'),opticsStatus);
-  const meter=byId('nv-cell'),touchNV=byId('touch-nv');
-  meter.hidden=!s.nightVisionUnlocked;
+  setText(el['nv-status'],opticsStatus);
+  const meter=el['nv-cell'],touchNV=el['touch-nv'];
+  const hideCell=!s.nightVisionUnlocked;
+  if(meter.hidden!==hideCell)meter.hidden=hideCell;
   meter.classList.toggle('low',s.cellPercent<=20);
   setStyle(meter,'--charge',s.cellPercent+'%');
-  setText(byId('nv-percent'),s.cellPercent+'%');
+  setText(el['nv-percent'],s.cellPercent+'%');
   touchNV.classList.toggle('earned',s.nightVisionUnlocked);
-  touchNV.dataset.cell=s.nightVisionUnlocked?s.cellPercent+'%':'';
+  setData(touchNV,'cell',s.nightVisionUnlocked?s.cellPercent+'%':'');
   const opticsLabel=s.nightVisionUnlocked?'Toggle night vision, battery '+s.cellPercent+' percent':'Toggle night vision';
   if(touchNV.getAttribute('aria-label')!==opticsLabel)touchNV.setAttribute('aria-label',opticsLabel);
   setText(el['round-value'],String(Math.max(1,s.round)).padStart(2,'0'));
   setText(el['wave-status'],s.phase==='intermission'?`${s.round?'NEXT WAVE':'FIRST CONTACT'} IN ${Math.ceil(s.intermission)}s`:`${s.remaining} ${sim.vault.pulse>0?'CONTACTS':'STILL MOVING'}`);
   setText(el['health-value'],Math.ceil(s.health));setStyle(el['health-bar'],'--level',`${clamp(s.health/s.maxHealth*100,0,100)}%`);
-  setStyle(el['stamina-bar'],'--level',`${s.stamina}%`);setText(byId('stamina-label'),s.stamina<22?'RECOVERING':s.sprinting?'SPRINTING':isTouch?'PUSH TO SPRINT':'SHIFT TO SPRINT');
+  setStyle(el['stamina-bar'],'--level',`${s.stamina}%`);setText(el['stamina-label'],s.stamina<22?'RECOVERING':s.sprinting?'SPRINTING':isTouch?'PUSH TO SPRINT':'SHIFT TO SPRINT');
   setText(el['points-value'],Math.floor(s.points).toLocaleString('en-US'));setText(el['kill-value'],`${s.kills} ELIMINATED`);
   setText(el['ammo-value'],s.ammo);el['ammo-value'].style.color=s.ammo===0?'#dc704d':'';setText(el['reserve-value'],s.reserve);
   setText(el['weapon-name'],s.weaponName);setText(el['weapon-tier'],s.upgraded?'OVERCLOCKED':sim.weapon.subtitle);
   setText(el['grenade-value'],s.grenades);setText(el['power-status'],s.power?'POWER ONLINE':'POWER OFFLINE');
-  el['power-status'].dataset.online=String(s.power);
+  setData(el['power-status'],'online',s.power);
   document.body.classList.toggle('low-health',s.health<35);
   const station=s.station;
   const archiveLocked=(station?.type==='cutter'||station?.type==='playback') &&
     (sim.vault.pulse>0||sim.vault.playedRound===Math.max(1,s.round)||(station.type==='cutter'&&!station.enabled));
   el.interaction.classList.toggle('hidden',!station||mode!=='playing'||archiveLocked);
   if(station){
-    setText(byId('interact-key'),isTouch?'USE':'E');
+    setText(el['interact-key'],isTouch?'USE':'E');
     setText(el['interaction-title'],station.prompt);
     setText(el['interaction-cost'],station.integrity!==undefined
       ? `${station.integrity}/${station.maxIntegrity} PLANKS · ${station.repairCooldown>0?'REPAIRING':station.enabled?'+25 SALVAGE':'SECURE'}`
@@ -287,8 +295,9 @@ function updateHud(){
     el.interaction.classList.toggle('unaffordable',!station.affordable);
   }
   el['reload-indicator'].classList.toggle('hidden',!s.reloading);
-  setStyle(el['reload-indicator'].querySelector('i'),'--level',`${s.reloadProgress*100}%`);
-  document.body.dataset.round=String(s.round);document.body.dataset.health=String(Math.ceil(s.health));
+  setStyle(reloadFill,'--level',`${s.reloadProgress*100}%`);
+  setData(document.body,'round',s.round);
+  setData(document.body,'health',Math.ceil(s.health));
 }
 
 function updateCamera(dt){
