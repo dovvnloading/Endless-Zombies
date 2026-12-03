@@ -151,6 +151,7 @@ function startRun(){
   frameSamples.length=0;lastDebug=last;frameTime=0;
   announce('KALTVAR / CONTAINMENT LOST','STAY ALIVE.','Find supplies. Restore the generator. Outlast the signal.',3);
   requestCapture();
+  prepareQuality(settings.quality,{deferredOnly:true});
 }
 
 function pauseRun(){
@@ -326,26 +327,28 @@ async function prepareCombatEffects(){
 }
 const qualityWarmups=new Map();
 const shaderVariant=quality=>quality==='low'?'performance':'shadowed';
-function prepareQuality(quality){
-  const variant=shaderVariant(quality), existing=qualityWarmups.get(variant);
+function prepareQuality(quality,{deferredOnly=false}={}){
+  const variant=shaderVariant(quality), key=deferredOnly?`${variant}-deferred`:variant;
+  const existing=qualityWarmups.get(variant)??qualityWarmups.get(key);
   if(existing)return existing;
   const controller=new AbortController(), {signal}=controller;
   const job={controller,ready:false};
-  qualityWarmups.set(variant,job);
+  qualityWarmups.set(key,job);
   job.done=(async()=>{
     // Give the menu or settings input a paint before submitting shader work.
     await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
     if(signal.aborted)return false;
     let compiling;
-    const detach=actors.warmup(sim.player);
-    try{compiling=world.withQualityShaders(quality,()=>engine.compileQuality(quality,signal));}
-    finally{detach();}
+    const detach=deferredOnly?null:actors.warmup(sim.player);
+    const objects=deferredOnly?[world.vaultGroup,world.graffitiSign]:[engine.scene];
+    try{compiling=world.withQualityShaders(quality,()=>engine.compileQuality(quality,signal,objects));}
+    finally{detach?.();}
     await compiling;
     job.ready=!signal.aborted;
     return job.ready;
   })().catch(error=>{
     if(!signal.aborted)console.warn('Graphics shader preparation failed:',error);
-    if(qualityWarmups.get(variant)===job)qualityWarmups.delete(variant);
+    if(qualityWarmups.get(key)===job)qualityWarmups.delete(key);
     return false;
   });
   return job;
@@ -590,6 +593,7 @@ function bindDesktop(){
         hide('error-screen');queueFrame();
         if(mode==='menu'&&menuAudio&&!document.hidden)audio?.setPaused(false);
         finishGraphicsRecovery();
+        if(ready&&mode==='paused')prepareQuality(settings.quality,{deferredOnly:true});
         if(ready&&settings.quality!=='low')prepareQuality('low');
       }catch(error){showError(error);}
     });
