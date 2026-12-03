@@ -709,8 +709,14 @@ export class BunkerWorld {
     if (stores) this._stationMarker(stores, 4.04, 2.66, -61.89);
   }
 
-  locationLabel(z) {
-    if (z < VAULT.join) return 'KALTVAR / LISTENING VAULT IV';
+  locationLabel(z, recording) {
+    if (z < VAULT.join) {
+      if(recording?.pulse>0)return `VAULT IV / DEAD HELD · ${Math.ceil(recording.pulse)}s`;
+      if(recording?.westCut && recording?.eastCut)return 'VAULT IV / RELEASE MASTER NEEDLE';
+      if(recording?.westCut)return 'VAULT IV / FIND EAST LATHE';
+      if(recording?.eastCut)return 'VAULT IV / FIND WEST LATHE';
+      return 'KALTVAR / LISTENING VAULT IV';
+    }
     if (z < WATERWORKS.join) return 'KALTVAR / WASSERWERK III';
     if (z < WING.join) return 'KALTVAR / SENDEHALLE';
     return 'KALTVAR / SEKTOR 09';
@@ -984,7 +990,12 @@ export class BunkerWorld {
       const handleAngle=vaultState?.pulse>0 ? -.92 : .42;
       this.masterLever.rotation.x=reducedMotion ? handleAngle :
         THREE.MathUtils.damp(this.masterLever.rotation.x,handleAngle,17,dt);
-      if(!reducedMotion)for(const {id,mesh} of this.cuttingDrums) mesh.rotateY(dt*(vaultState?.[id]?3.1:.21));
+      for(const {id,mesh,signal,side} of this.cuttingDrums){
+        const wound=vaultState?.[id] || vaultState?.pulse>0;
+        const signalAngle=wound ? 0 : side*.98;
+        signal.rotation.z=reducedMotion ? signalAngle : THREE.MathUtils.damp(signal.rotation.z,signalAngle,11,dt);
+        if(!reducedMotion)mesh.rotateY(dt*(wound?3.1:.21));
+      }
     }
     if (this.waterworks && !reducedMotion) this.waterworks.water.normalMap.offset.x += dt * (power ? .022 : .006);
     if (this.pumpWheel && power && !reducedMotion) this.pumpWheel.rotation.z += dt * 1.45;

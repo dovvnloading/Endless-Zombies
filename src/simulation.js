@@ -279,7 +279,7 @@ export class Simulation {
   pause(value = true) { this.paused = Boolean(value); return this.paused; }
 
   _emit(type, detail = {}) { this.onEvent({ ...detail, type }); }
-  _notice(message) { this.lastNotice = message; this.noticeTimer = 3; this._emit('notice', { message }); return { ok: false, message }; }
+  _notice(message, quiet=false) { this.lastNotice = message; this.noticeTimer = 3; this._emit('notice', { message, quiet }); return { ok: false, message }; }
 
   update(delta, input = {}) {
     if (!this.active || !Number.isFinite(delta) || delta <= 0) return;
@@ -436,7 +436,9 @@ export class Simulation {
     for (const enemy of this.enemies) {
       enemy.hitFlash = Math.max(0, enemy.hitFlash - dt);
       if (enemy.dead) { enemy.deathAge += dt; continue; }
-      if (this.vault.pulse > 0 && enemy.z < VAULT.join) { enemy.motion = 0; continue; }
+      // Hold the stride weight as well as its clock so a raised leg stays raised.
+      enemy.listening = this.vault.pulse > 0 && enemy.z < VAULT.join;
+      if (enemy.listening) continue;
       enemy.poseTime = (enemy.poseTime || 0)+dt;
       enemy.impactTime = Math.max(0,(enemy.impactTime || 0)-dt);
       enemy.specialCooldown = Math.max(0,(enemy.specialCooldown || 0)-dt);
@@ -812,9 +814,10 @@ export class Simulation {
     if (type === 'cutter' || type === 'playback') {
       const spent = this.vault.playedRound === Math.max(1,this.round);
       const count = Number(this.vault.westCut) + Number(this.vault.eastCut);
-      enabled = !spent && (type === 'cutter' ? !this.vault[s.id] : count === 2);
+      enabled = !spent && this.vault.pulse<=0 && (type === 'cutter' ? !this.vault[s.id] : count === 2);
       prompt = spent ? 'REWINDS NEXT ROUND' : type === 'playback' ? (enabled ? 'RELEASE MASTER NEEDLE' : `WIND BOTH LATHES · ${count}/2`) : enabled ? 'WIND WAX CYLINDER' : 'CYLINDER WOUND';
       status = spent ? 'unavailable' : (type === 'cutter' ? this.vault[s.id] : enabled) ? 'online' : 'offline';
+      if(this.vault.pulse>0){prompt='PLAYING · PATIENT 117';status='online';}
     } else if (weapon) {
       if (weapon.owned) { prompt = `REFILL ${weapon.name} AMMO`; actionCost = Math.ceil(((s.cost ?? weapon.cost) || 500) / 3); }
       else prompt = `BUY ${weapon.name}`;
@@ -840,7 +843,7 @@ export class Simulation {
     if (!this.active) return false;
     const station = this.nearestStation();
     if (!station) return false;
-    if (!station.enabled) return this._notice(station.prompt);
+    if (!station.enabled) return this._notice(station.prompt,station.type==='cutter'||station.type==='playback');
     if (!station.affordable) return this._notice(`NEED ${station.cost - this.player.points} MORE POINTS`);
     const type = station.type, weaponId = station.weaponId || (type === 'weapon' ? station.weapon : type);
     const weapon = this.weapons.find(w => w.id === weaponId);

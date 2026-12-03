@@ -197,8 +197,9 @@ function onGameEvent(event){
       ? `NIGHT VISION EARNED · ${isTouch?'TAP NV':'PRESS N'} TO EQUIP` : 'REARM. REPAIR. GET READY.';
     announce('A MOMENT TO BREATHE','ROUND CLEARED',`+${event.reward} SALVAGE · ${reward}`,3.7);
   }else if(event.type==='vaultact'){
-    if(event.stationType==='playback')scorePopup('PLAYBACK · 5 SECONDS');
-    else notice(event.message);
+    if(event.stationType==='playback')scorePopup('PLAYBACK · PATIENT 117');
+    else scorePopup('CYLINDER WOUND');
+    updateHud();
   }
   else if(event.type==='purchase'){
     if(event.stationType==='repair'||event.stationType==='barricade')scorePopup('+25 REPAIR');
@@ -208,15 +209,20 @@ function onGameEvent(event){
     else if(event.weapon)notice(`${sim.weapon.name} READY`);
     else notice(event.message||'SUPPLIES ACQUIRED');
   }else if(event.type==='pickup')notice(event.message||'SUPPLIES RECOVERED');
-  else if(event.type==='notice')notice(event.message);
+  else if(event.type==='notice'){
+    if(event.quiet)scorePopup(event.message);else notice(event.message);
+  }
   else if(event.type==='gameover')gameOver();
 }
 
 function updateHud(){
   if(!sim)return;
   const s=sim.snapshot();
-  const sector=world.locationLabel(sim.player.z);
-  if(el['sector-name'].textContent!==sector)el['sector-name'].textContent=sector;
+  const sector=world.locationLabel(sim.player.z,sim.vault);
+  if(el['sector-name'].textContent!==sector){
+    el['sector-name'].textContent=sector;
+    el['sector-name'].parentElement.classList.toggle('has-vault-cue',sector!==world.locationLabel(sim.player.z));
+  }
   let opticsStatus=`NIGHT VISION · ${s.kills}/${s.nightVisionGoal} ELIMINATIONS`;
   if(s.nightVisionUnlocked){
     if(s.nightVisionOn)opticsStatus=engine.goggles.infrared?(s.cellPercent<=20?'LOW CELL · STOW TO RECHARGE':'NIGHT VISION ACTIVE'):'LOWERING GOGGLES';
@@ -235,7 +241,7 @@ function updateHud(){
   touchNV.dataset.cell=s.nightVisionUnlocked?s.cellPercent+'%':'';
   touchNV.setAttribute('aria-label',s.nightVisionUnlocked?'Toggle night vision, battery '+s.cellPercent+' percent':'Toggle night vision');
   el['round-value'].textContent=String(Math.max(1,s.round)).padStart(2,'0');
-  el['wave-status'].textContent=s.phase==='intermission'?`${s.round?'NEXT WAVE':'FIRST CONTACT'} IN ${Math.ceil(s.intermission)}s`:`${s.remaining} STILL MOVING`;
+  el['wave-status'].textContent=s.phase==='intermission'?`${s.round?'NEXT WAVE':'FIRST CONTACT'} IN ${Math.ceil(s.intermission)}s`:`${s.remaining} ${sim.vault.pulse>0?'CONTACTS':'STILL MOVING'}`;
   el['health-value'].textContent=Math.ceil(s.health);el['health-bar'].style.width=`${clamp(s.health/s.maxHealth*100,0,100)}%`;
   el['stamina-bar'].style.width=`${s.stamina}%`;byId('stamina-label').textContent=s.stamina<22?'CATCH YOUR BREATH':s.sprinting?'SPRINTING':isTouch?'PUSH STICK TO SPRINT':'HOLD SHIFT TO SPRINT';
   el['points-value'].textContent=Math.floor(s.points).toLocaleString('en-US');el['kill-value'].textContent=`${s.kills} ELIMINATED`;
@@ -243,7 +249,10 @@ function updateHud(){
   el['weapon-name'].textContent=s.weaponName;el['weapon-tier'].textContent=s.upgraded?'OVERCLOCKED / ENHANCED DAMAGE':sim.weapon.subtitle;
   el['grenade-value'].textContent=s.grenades;el['power-status'].textContent=s.power?'POWER RESTORED / OVERCLOCK ONLINE':'POWER OFFLINE';
   document.body.classList.toggle('low-health',s.health<35);
-  const station=s.station;el.interaction.classList.toggle('hidden',!station||mode!=='playing');
+  const station=s.station;
+  const archiveLocked=(station?.type==='cutter'||station?.type==='playback') &&
+    (sim.vault.pulse>0||sim.vault.playedRound===Math.max(1,s.round)||(station.type==='cutter'&&!station.enabled));
+  el.interaction.classList.toggle('hidden',!station||mode!=='playing'||archiveLocked);
   if(station){
     el['interaction-title'].textContent=station.prompt;
     el['interaction-cost'].textContent=station.integrity!==undefined

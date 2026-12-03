@@ -19,7 +19,7 @@ The freight hall in `src/receiving-hall.js` uses original modeled equipment. The
 
 The bundled instrumental **Bunker Combat** was generated for Dead Signal in Suno Studio using v6. The horde mix uses one recording. Forty-four runtime effect recordings and four editorial ambience sources were generated for this game with ElevenLabs Sound Effects v3. Thirteen Foley masters and three stereo ambience tracks were authored and rendered for Dead Signal. The room tracks incorporate the editorial sources.
 
-The five surface and print images in `assets/vault/` were generated individually for The Listening Vault with OpenAI image generation. The archive drive and receiver playback recordings were generated with ElevenLabs Sound Effects v3 in Chrome. The archive geometry and particle motion were authored for this game.
+The five surface and print images and the wax impression of Patient 117 in `assets/vault/` were generated individually for The Listening Vault with OpenAI image generation. The archive drive and receiver playback recordings were generated with ElevenLabs Sound Effects v3 in Chrome. The archive geometry and particle motion were authored for this game.
 
 The three radio recordings were produced for Dead Signal with ElevenLabs v4. Lt Vale and Keller share a two-speaker take in the opening exchange. The generator and first brute each have a separate cue. See [radio casting and direction](https://github.com/dovvnloading/Endless-Zombies/blob/main/docs/DESIGN.md#radio-casting-and-direction) for continuity.
 
