@@ -6,6 +6,13 @@ const vertex = `varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy
 const deferResolve = {deferTargetResolve:true};
 const presetScale = { ultra: 1.75, high: 1.25, low: .8 };
 const positive = (value, fallback = 1) => Number.isFinite(value) && value > 0 ? value : fallback;
+// Three marks point and spot lights invisible when their contribution is zero.
+// Reuse that result to skip evaluating the material response for those lights.
+const localLighting = THREE.ShaderChunk.lights_fragment_begin.split('#pragma unroll_loop_start')
+  .map(loop => /get(?:Point|Spot)LightInfo\(/.test(loop)
+    ? loop.replace(/^(\s*)RE_Direct\(/m, '$1if ( directLight.visible ) RE_Direct(')
+    : loop)
+  .join('#pragma unroll_loop_start');
 
 function targetLayout(width, height, scale, hdr, samples) {
   const w = Math.max(1, Math.floor(width * scale));
@@ -76,6 +83,7 @@ export class RenderEngine {
     const options={antialias:false,alpha:false,stencil:false,powerPreference:'high-performance'};
     const context=canvas.getContext('webgl2',options);
     if(!context)throw new Error('Dead Signal requires WebGL 2. Try a current browser with hardware acceleration enabled.');
+    THREE.ShaderChunk.lights_fragment_begin=localLighting;
     this.renderer=new THREE.WebGLRenderer({canvas,context,...options});
     this.renderer.outputColorSpace=THREE.SRGBColorSpace;this.renderer.toneMapping=THREE.NoToneMapping;
     this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFSoftShadowMap;
