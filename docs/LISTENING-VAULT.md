@@ -25,6 +25,23 @@ A scripted round-one playthrough in the visible Codex browser followed 37 waypoi
 
 The headless production-map checks cover the same full route at heavy-enemy clearance, the portal lintels, solid desks and the vault's station states. The simulation test checks duplicate winding, early playback, local and off-site enemies, pause, next-round rearming and a fresh run. The review driver lives outside the shipped game.
 
+## Late-wave release review
+
+At the first playback review, the tall sign was directly between the operator and the mouth of the receiver. The instruction plate now sits on the front of the console, below the hands. The handle drops when the needle is released and returns when playback ends. The effects mixer reserves the twentieth encounter voice for the release. While it plays, the music gain falls to 32% of its previous level and then recovers. Radio speech and weapon reports retain their own mix paths.
+
+The visible Codex browser ran at 1290 × 893 CSS pixels on a Windows machine with an RTX 3060 Ti. A hands-on round-four encounter exercised the interaction key, lateral movement, retreat, automatic fire and reload with 15 live infected. The operator fired five rounds and took damage after playback expired. A repeatable round-six fixture started with an issued MP40, both lathes wound and nine naturally placed contacts. Each 21-second run used ordinary movement, damage, collisions, firing, reloading and timed spawns. All six species appeared, with up to 17 alive concurrently. The first two seconds of each run were excluded from frame timing.
+
+| Preset and pass | Sampled frames | Median | 95th percentile | 99th percentile | Frames over 33.5 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| High, final | 1,130 | 16.7 ms | 16.8 ms | 19.7 ms | 6 |
+| Performance, after switching from High | 1,134 | 16.7 ms | 16.8 ms | 19.7 ms | 5 |
+| Performance, repeat | 1,136 | 16.7 ms | 16.8 ms | 17.7 ms | 4 |
+| Ultra, before the preset-switch repair | 1,131 | 16.7 ms | 20.9 ms | 28.3 ms | 6 |
+
+The first switch into Performance produced a 134.1 ms 99th percentile. Switching used to discard live actors, their textures and the effects buffers. Changing preset now trims the transient lists in place and keeps the live models and GPU buffers. Driver and shader caches can also affect repeated measurements. Each sample is specific to this machine and scene.
+
+The first round-six run captured 6.48 seconds of stereo, 48 kHz post-compressor output including the receiver and automatic fire. Its decoded peak was −9.57 dBFS and its RMS level was −26.41 dBFS. These are digital mix measurements. Physical headphone translation and frame pacing on a mobile GPU remain unmeasured.
+
 ## Asset record
 
 Each final image has its own built-in ImageGen generation and standalone texture in [the vault asset directory](../assets/vault). The acoustic chart is the rear-wall research exhibit. The faces above the seats are formed by the particle shader.

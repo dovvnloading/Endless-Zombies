@@ -705,7 +705,7 @@ export class BunkerWorld {
     this._stationMarker(stations[5], 0, 2.8, 20.35, Math.PI);
     this._stationMarker(stations[6], -17.12, 4.26, 7, Math.PI / 2);
     const stores = stations.find(s => s.id === 'pumpStores');
-    for(const s of vaultStations) this._stationMarker(s,s.x,s.type==='playback'?2.19:2.75,s.z-(s.type==='playback'?2.07:2.10));
+    for(const s of vaultStations) this._stationMarker(s,s.x,s.type==='playback'?.86:2.75,s.z-(s.type==='playback'?.982:2.10));
     if (stores) this._stationMarker(stores, 4.04, 2.66, -61.89);
   }
 
@@ -981,6 +981,9 @@ export class BunkerWorld {
     this.vaultGroup.visible=viewZ < -38;
     if(this.vaultGroup.visible){
       this.vaultParticles.update(dt,reducedMotion,vaultState);
+      const handleAngle=vaultState?.pulse>0 ? -.92 : .42;
+      this.masterLever.rotation.x=reducedMotion ? handleAngle :
+        THREE.MathUtils.damp(this.masterLever.rotation.x,handleAngle,17,dt);
       if(!reducedMotion)for(const {id,mesh} of this.cuttingDrums) mesh.rotateY(dt*(vaultState?.[id]?3.1:.21));
     }
     if (this.waterworks && !reducedMotion) this.waterworks.water.normalMap.offset.x += dt * (power ? .022 : .006);

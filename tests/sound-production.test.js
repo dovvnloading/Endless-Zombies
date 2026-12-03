@@ -16,6 +16,21 @@ test('every production sample ships as an Ogg and has a distinct key', () => {
   }
 });
 
+test('archive playback takes its reserved voice and lowers only the music envelope', () => {
+  const envelope=[], source={playbackRate:{},connect(){},start(){}};
+  const audio=Object.assign(Object.create(EncounterAudio.prototype), {
+    buffers:new Map(['vault-playback','repair'].map(key=>[key,{duration:5.4}])),
+    active:new Set(Array.from({length:19},(_,i)=>i)), nextCue:new Map(),
+    context:{currentTime:10,createBufferSource:()=>source,createGain:()=>({gain:{},connect(){}})},
+    playbackDuck:{gain:{cancelScheduledValues(){},setTargetAtTime(...args){envelope.push(args);}}},
+  });
+  assert.equal(audio.voice('repair',.4),undefined);
+  assert.equal(audio.voice('vault-playback',.72),source);
+  assert.equal(audio.active.size,20);
+  assert.deepEqual(envelope,[[.32,10,.065],[1,15,.42]]);
+  assert.equal(audio.voice('vault-playback',.72),undefined);
+});
+
 test('distinct materials, supplies and enemy types reach their recorded cues', () => {
   const heard = [], audio = { play(key) { heard.push(key); } };
   function check(event, keys) {

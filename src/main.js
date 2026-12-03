@@ -273,7 +273,7 @@ function menuCamera(){
   engine.camera.lookAt(.7,2.65,-9.5);engine.camera.fov=70;engine.camera.updateProjectionMatrix();
 }
 
-function applySettings(recreateActors=false){
+function applySettings(){
   queueFrame();
   document.body.classList.toggle('reduced-motion',!!settings.reducedMotion);
   engine?.setQuality(settings.quality);engine?.setBrightness(settings.brightness);engine?.setReducedMotion(settings.reducedMotion);
@@ -292,7 +292,7 @@ function applySettings(recreateActors=false){
   }
   audio?.setVolume(settings.volume);
   if(audio?.encounter)audio.encounter.gore=settings.gore;
-  if(actors&&recreateActors){const Type=actors.constructor;actors.dispose();actors=new Type(engine.scene,{quality:settings.quality,gore:settings.gore,simulation:sim});}
+  if(actors && actors.quality!==settings.quality)actors.setQuality(settings.quality);
   if(flashlight)syncLamp();
   actors?.setGore(settings.gore);actors?.setReducedMotion?.(settings.reducedMotion);weaponView?.setReducedMotion(settings.reducedMotion);
   if(settings.reducedMotion)shake=0;
@@ -305,7 +305,7 @@ function bindSettings(){
     if(checkbox)input.checked=!!settings[key];else input.value=settings[key];
     input.addEventListener(checkbox||id==='quality'?'change':'input',()=>{
       settings[key]=checkbox?input.checked:id==='quality'?input.value:Number(input.value);
-      applySettings(id==='quality');
+      applySettings();
       if(mode==='menu' && menuAudio)audio?.event({type:'ui'});
     });
   }
