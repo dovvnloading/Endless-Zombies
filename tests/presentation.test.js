@@ -35,6 +35,38 @@ test('smoke outside the camera is still aged and can reappear after turning', ()
   assert.equal(geometry.attributes.center.version, version);
 });
 
+test('combat particles recycle on expiry, capacity, gore changes, and reset', () => {
+  const actors = new ActorSystem(new THREE.Scene(), { quality: 'low' });
+  const position = { x: 0, y: 1, z: 0 }, velocity = { x: 0, y: 0, z: 0 };
+  const emit = (life, options) => actors._particle(position, velocity, 0xffffff, .03, life, options);
+  emit(.02, { blood: true });
+  const expired = actors.particles[0];
+  actors.update(.05);
+  assert.equal(actors.particles.length, 0);
+  emit(1, { spark: true });
+  assert.equal(actors.sparks[0], expired);
+  assert.equal(expired.blood, false);
+
+  for (let i = 1; i < actors.maxSparks; i++) emit(1, { spark: true });
+  emit(1, { spark: true });
+  assert.equal(actors.sparks.length, actors.maxSparks);
+  assert.equal(actors.sparks.at(-1), expired);
+  assert.equal(new Set(actors.sparks).size, actors.maxSparks);
+
+  emit(1, { blood: true });
+  const removed = actors.particles[0];
+  actors.setGore(false);
+  assert.equal(actors.particles.length, 0);
+  emit(1, {});
+  assert.equal(actors.particles[0], removed);
+  assert.equal(removed.blood, false);
+  actors.reset();
+  assert.equal(actors.particlePool.length, actors.maxSparks + 1);
+  assert.equal(actors.sparks.length + actors.particles.length, 0);
+  actors.dispose();
+  assert.equal(actors.particlePool.length, 0);
+});
+
 test('a multisample world pass defers its resolve only when a weapon pass follows', () => {
   for (const [samples, showWeapon, expected] of [
     [4, true, [['world', true], 'clear depth', ['weapon', false], 'present']],
