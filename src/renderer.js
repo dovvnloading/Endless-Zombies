@@ -95,6 +95,7 @@ export class RenderEngine {
     // Keep the color frustum outside the bunker. Shadow casters are culled
     // against each light's frustum, sharing only the bake camera's layer mask.
     this.shadowBakeCamera.position.y=512;
+    this.shadowBakeSetup=new THREE.Group();
     this.viewScene=new THREE.Scene();
     this.viewCamera=new THREE.PerspectiveCamera();this.viewCamera.layers.set(1);
     this.camera.userData.viewScene=this.viewScene;
@@ -191,10 +192,18 @@ export class RenderEngine {
     this.goggles.setWorn(this.goggles.worn);
   }
   bakeStaticShadows() {
-    const r=this.renderer, target=r.getRenderTarget();
+    const r=this.renderer, target=r.getRenderTarget(), cameraMask=this.camera.layers.mask;
     r.setRenderTarget(this.sceneTarget);
-    try{r.render(this.scene,this.shadowBakeCamera,deferResolve);}
-    finally{r.setRenderTarget(target);}
+    try{
+      r.render(this.scene,this.shadowBakeCamera,deferResolve);
+      // The next shadow pass reads the existing scene light state before
+      // setting up its own lights. Prime it for the world camera after the bake.
+      this.camera.layers.set(0);
+      r.compile(this.shadowBakeSetup,this.camera,this.scene);
+    }finally{
+      this.camera.layers.mask=cameraMask;
+      r.setRenderTarget(target);
+    }
   }
   prepareCombatEffects(actors, weapon, signal) {
     const r=this.renderer, target=r.getRenderTarget(), cameraMask=this.camera.layers.mask;
