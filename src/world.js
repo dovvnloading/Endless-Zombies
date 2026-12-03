@@ -910,9 +910,10 @@ export class BunkerWorld {
 
   _lighting() {
     const scene = this.scene;
-    scene.background = new THREE.Color(0x293b48);
-    scene.fog = new THREE.FogExp2(0x141e23, 0.029);
-    this.hemi = new THREE.HemisphereLight(0xb3c2ce, 0x756255, 0.34);
+    // Keep enough contrast for the torch and infrared illuminator to reveal unlit routes.
+    scene.background = new THREE.Color(0x04070a);
+    scene.fog = new THREE.FogExp2(0x060a0d, 0.039);
+    this.hemi = new THREE.HemisphereLight(0x889cb1, 0x201b19, 0.055);
     scene.add(this.hemi);
     // Moonlight enters through the broken roof and lands on the north track.
     this.moon = new THREE.SpotLight(0x93aeca, 16, 13, .29, .8, 2);

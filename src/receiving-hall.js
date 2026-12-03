@@ -683,10 +683,10 @@ export function lightReceivingHall(w) {
   booth.position.set(7.66,2.67,3.69);w.scene.add(booth);
   // Diffuse return from the lit concrete apron reaches the southern sleeper
   // ends and the porter's coat, outside the hard shadow of the crane girder.
-  const bounce=new THREE.PointLight(0xadc0ce,15,13,2);
+  const bounce=new THREE.PointLight(0xadc0ce,5,9,2);
   bounce.position.set(-1.9,3.65,9.25);w.scene.add(bounce);
-  // Broad spill from the broken roof, with a brighter band across the winch.
-  const sky=new THREE.SpotLight(0xaacada,560,33,.84,.79,2);
+  // A narrow pool of moonlight falls across the rails below the broken roof.
+  const sky=new THREE.SpotLight(0xaacada,128,19,.55,.79,2);
   sky.position.set(-3.2,11.4,8.4);sky.target.position.set(-.8,1.85,1.2);
   sky.castShadow=true;sky.shadow.mapSize.set(1024,1024);
   sky.shadow.camera.near=.65;sky.shadow.bias=-.00042;sky.shadow.normalBias=.025;
