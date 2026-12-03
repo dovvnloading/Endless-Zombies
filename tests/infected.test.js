@@ -154,12 +154,26 @@ test('wounds open at the impact, merge only on the same facing surface, and surv
   for(const gore of [true,false,true]){
     actors.reset();actors.setGore(gore);actors.update(.02,{enemies:[e]});
     const actor=actors.actors.get(e.id);
-    assert.deepEqual(actor.uniforms.lesions.value.slice(0,4),new Float32Array([first.x,first.y,first.z,first.radius]));
+    assert.deepEqual(actor.uniforms.lesionData.value.slice(0,8),
+      new Float32Array([first.x,first.y,first.z,first.radius,first.nx,first.ny,first.nz,first.bone+first.depth*.1]));
     assert.equal(actor.uniforms.showGore.value,Number(gore));
     assert.equal(actor.uniforms.lesionCount.value,2);
+    assert.equal(actor.uniforms.lesionData.value.length,16);
   }
   for(let j=0;j<MAX_WOUNDS+5;j++) recordGunWound(e,{...hit.contact,x:j*.3},22,'shotgun');
   assert.equal(e.wounds.length,MAX_WOUNDS);
+  actors.update(0,{enemies:[e]});
+  const actor=actors.actors.get(e.id);
+  const storage=actor.uniforms.lesionData.value.buffer;
+  assert.equal(actor.uniforms.lesionData.value.length,MAX_WOUNDS*8);
+  e.wounds.length=0;e.woundVersion++;
+  actors.update(0,{enemies:[e]});
+  assert.equal(actor.uniforms.lesionData.value.length,0);
+  assert.equal(actor.uniforms.lesionData.needsUpdate,false);
+  recordGunWound(e,hit.contact,22,'pistol');
+  actors.update(0,{enemies:[e]});
+  assert.equal(actor.uniforms.lesionData.value.length,8);
+  assert.equal(actor.uniforms.lesionData.value.buffer,storage);
   actors.dispose();
 });
 
