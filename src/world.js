@@ -1150,9 +1150,9 @@ export class BunkerWorld {
     }
   }
 
-  withPerformanceShaders(compile) {
+  withQualityShaders(quality, compile) {
     const wasLow = this.quality === 'low';
-    this.setShaderVariants(true);
+    this.setShaderVariants(quality === 'low');
     try { return compile(); }
     finally { this.setShaderVariants(wasLow); }
   }
