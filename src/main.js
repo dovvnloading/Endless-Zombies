@@ -23,6 +23,7 @@ for(const k of ['round','kills','time'])records[k]=Number.isFinite(Number(record
 let engine,world,actors,weaponView,audio,sim,THREE,flashlight,flashTarget;
 let mode='menu',ready=false,yaw=0,pitch=0,frameTime=0,last=performance.now(),hudTimer=0;
 let frameRequest=0,graphicsLost=false,settingsSave=0;
+let graphicsGeneration=0,graphicsRecovery;
 let damage=0,shake=0,hitTime=0,scoreTime=0,announcementTime=0,tutorialTime=0,reloadRounds=0;
 let isTouch=matchMedia('(pointer:coarse)').matches,mouseFireHeld=false,aiming=false,lockPending=false;
 let flashlightOn=true,menuAudio=false,renderTime=0,stepPhase=0,lookLast=null;
@@ -54,8 +55,22 @@ if(new URLSearchParams(window.location.search).get('debug')==='1'){
 }
 const canvas=byId('game');
 const tutorialMarkup=byId('tutorial').innerHTML;
-document.body.dataset.ready='false';document.body.dataset.mode=mode;
+document.body.dataset.mode=mode;
 document.body.classList.toggle('touch-ui',isTouch);
+setGraphicsPhase('loading');
+
+function setGraphicsPhase(phase){
+  const available=phase==='ready';
+  document.body.dataset.graphics=phase;
+  document.body.dataset.ready=String(available);
+  canvas.dataset.ready=String(available);
+  for(const id of ['start','resume','retry'])byId(id).disabled=!available;
+}
+
+function finishGraphicsRecovery(){
+  graphicsRecovery?.resolve();
+  graphicsRecovery=undefined;
+}
 
 function queueFrame(){
   if(ready&&!graphicsLost&&!document.hidden&&!frameRequest&&mode!=='error'&&(mode!=='menu'||menuAudio))frameRequest=requestAnimationFrame(frame);
@@ -144,7 +159,7 @@ function resumeRun(){
   frameSamples.length=0;lastDebug=last;frameTime=0;requestCapture();
 }
 function returnToMenu(){
-  if(!ready)return;
+  if(!ready||graphicsLost)return;
   audio.encounter?.stop();
   recordRun();setMode('menu');resetInput();releasePointer();sim.reset();actors.reset();weaponView.reset();audio.resetWeaponHandling();world.syncBarricades(sim.barricades);world.syncStations(sim.stationStates());
   damage=shake=hitTime=scoreTime=announcementTime=0;el.announcement.classList.remove('visible');
@@ -166,7 +181,8 @@ function gameOver(){
 }
 function showError(error){
   console.error('Dead Signal could not continue:',error);
-  ready=false;document.body.dataset.ready='false';setMode('error');resetInput();releasePointer();
+  ready=false;setGraphicsPhase('failed');setMode('error');resetInput();releasePointer();
+  finishGraphicsRecovery();
   if(sim)sim.pause(true);if(audio)audio.setPaused(true);
   for(const id of ['menu','hud','touch-controls','pause-screen','death-screen'])hide(id);
   byId('error-message').textContent=error?.message||'The game could not initialize. Reload the page, or try a current browser with hardware acceleration enabled.';
@@ -320,6 +336,7 @@ function prepareQuality(quality){
 let appliedSettings={};
 function updateTargetStatus(){
   const target=engine.effectiveTargets;
+  if(!target)return;
   byId('quality-status').textContent=target.limited
     ? `GPU limits applied · ${target.width} × ${target.height} · ${target.hdr?'HDR':'SDR'} · ${target.samples?`${target.samples}× MSAA`:'MSAA off'}`
     : '';
@@ -366,6 +383,10 @@ function bindSettings(){
       if(!choice.checked)return;
       const request=++qualityRequest;
       const quality=choice.value;
+      if(graphicsLost){
+        for(const input of choices)input.checked=input.value===settings.quality;
+        return;
+      }
       if(engine)updateTargetStatus();
       if(ready&&!graphicsLost&&shaderVariant(quality)!==shaderVariant(engine.quality)){
         const preparation=prepareQuality(quality);
@@ -374,7 +395,7 @@ function bindSettings(){
           status.textContent=`Preparing ${name} graphics…`;
           const prepared=await preparation.done;
           if(request!==qualityRequest)return;
-          if(!prepared){
+          if(!prepared||graphicsLost){
             status.textContent=graphicsLost?'':`${name} graphics could not be prepared.`;
             for(const input of choices)input.checked=input.value===settings.quality;
             return;
@@ -427,7 +448,7 @@ function bindUi(){
     if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dialog.close();
   }));
   byId('menu-audio').addEventListener('click',()=>{
-    if(!audio)return;menuAudio=!menuAudio;
+    if(!audio||graphicsLost)return;menuAudio=!menuAudio;
     if(menuAudio)void audio.unlock().then(()=>{if(menuAudio)audio.encounter?.prepareInterface();});
     audio.setPaused(!menuAudio);
     byId('menu-audio').setAttribute('aria-pressed',String(menuAudio));queueFrame();
@@ -500,7 +521,7 @@ function bindDesktop(){
   window.addEventListener('blur',()=>{if(mode==='playing')pauseRun();else resetInput();});
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden){if(mode==='playing')pauseRun();audio?.setPaused(true);}
-    else {if(mode==='menu')audio?.setPaused(!menuAudio);last=performance.now();queueFrame();}
+    else {if(mode==='menu'&&!graphicsLost)audio?.setPaused(!menuAudio);last=performance.now();queueFrame();}
   });
   window.addEventListener('resize',()=>{
     if(graphicsLost)return;
@@ -508,28 +529,44 @@ function bindDesktop(){
   });
   canvas.addEventListener('webglcontextlost',event=>{
     event.preventDefault();
+    if(mode==='error')return;
+    graphicsGeneration++;
+    if(!graphicsRecovery){
+      let resolve;
+      const promise=new Promise(done=>{resolve=done;});
+      graphicsRecovery={promise,resolve};
+    }
     graphicsLost=true;
     for(const job of qualityWarmups.values())job.controller.abort();
     qualityWarmups.clear();
     if(mode==='playing')pauseRun();
+    else {resetInput();releasePointer();audio?.setPaused(true);}
     if(frameRequest)cancelAnimationFrame(frameRequest);
     frameRequest=0;
+    setGraphicsPhase('lost');
     byId('error-message').textContent='The graphics device is reconnecting. Reload the page if the connection does not return.';
     hide('error-screen',false);
   });
   canvas.addEventListener('webglcontextrestored',()=>{
     // Three restores its GL state during this event. Rebuild from CPU assets
     // on the next frame, with live runs safely paused for manual resumption.
+    const generation=graphicsGeneration;
     requestAnimationFrame(()=>{
-      if(!engine||mode==='error')return;
+      if(!engine||mode==='error'||!graphicsLost||generation!==graphicsGeneration||engine.contextLost)return;
       try{
+        setGraphicsPhase('restoring');
+        byId('error-message').textContent='Restoring bunker graphics…';
         engine.readLimits();engine.resize();updateTargetStatus();
         world?.releaseShadowMaps();world?.setQuality(settings.quality);
-        graphicsLost=false;last=performance.now();
-        if(ready&&mode!=='menu'){
+        if(ready&&!engine.contextLost){
           bakeStaticShadows();engine.render(renderTime,damage*(settings.reducedMotion?.3:1));
         }
+        if(engine.contextLost)return;
+        graphicsLost=false;last=performance.now();
+        setGraphicsPhase(ready?'ready':'loading');
         hide('error-screen');queueFrame();
+        if(mode==='menu'&&menuAudio&&!document.hidden)audio?.setPaused(false);
+        finishGraphicsRecovery();
         if(ready&&settings.quality!=='low')prepareQuality('low');
       }catch(error){showError(error);}
     });
@@ -703,11 +740,18 @@ async function boot(){
     byId('load-status').textContent='Preparing bunker lighting and surfaces…';
     await texturesReady;
     THREE.DefaultLoadingManager.onLoad=undefined;
-    if(graphicsLost)await new Promise(resolve=>canvas.addEventListener('webglcontextrestored',()=>requestAnimationFrame(resolve),{once:true}));
-    const finishWarmup=actors.warmup(sim.player);
-    try{bakeStaticShadows();engine.render(0,0);}finally{finishWarmup();weaponView.setVisible(false);}
-    ready=true;document.body.dataset.ready='true';canvas.dataset.ready='true';
-    byId('start').disabled=false;byId('start-label').textContent='Enter the bunker';byId('load-status').textContent=isTouch?'SOLO SURVIVAL · TOUCH CONTROLS':'SOLO SURVIVAL · ENDLESS ROUNDS';
+    while(mode!=='error'){
+      if(graphicsLost||engine.contextLost){
+        await (graphicsRecovery?.promise??new Promise(resolve=>requestAnimationFrame(resolve)));
+        continue;
+      }
+      const finishWarmup=actors.warmup(sim.player);
+      try{bakeStaticShadows();engine.render(0,0);}finally{finishWarmup();weaponView.setVisible(false);}
+      if(!engine.contextLost)break;
+    }
+    if(mode==='error')return;
+    ready=true;setGraphicsPhase('ready');
+    byId('start-label').textContent='Enter the bunker';byId('load-status').textContent=isTouch?'SOLO SURVIVAL · TOUCH CONTROLS':'SOLO SURVIVAL · ENDLESS ROUNDS';
     if(debugReadout)debugReadout.textContent='Renderer ready';
     last=performance.now();queueFrame();
     if(settings.quality!=='low')prepareQuality('low');
