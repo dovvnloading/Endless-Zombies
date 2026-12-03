@@ -20,6 +20,70 @@ function advance(audio, weaponId, from, to, reloadRounds = 6) {
   }
 }
 
+test('transient routes reuse the envelope and reset old automation and connections', () => {
+  function node() {
+    return {
+      outputs: new Set(),
+      connect(destination) { this.outputs.add(destination); return destination; },
+      disconnect() { this.outputs.clear(); },
+    };
+  }
+  function parameter() {
+    return {
+      events: [],
+      cancelScheduledValues(at) { this.events = this.events.filter(([, time]) => time < at); },
+      setValueAtTime(value, time) { this.events.push([value, time]); },
+      linearRampToValueAtTime(value, time) { this.events.push([value, time]); },
+      exponentialRampToValueAtTime(value, time) { this.events.push([value, time]); },
+    };
+  }
+  function source() {
+    return Object.assign(node(), {
+      start(time) { this.startedAt = time; },
+      stop(time) { this.stoppedAt = time; },
+    });
+  }
+  const audio = new AudioEngine(), created = [];
+  audio.context = {
+    currentTime: 1,
+    createGain() {
+      const gain = Object.assign(node(), { gain: parameter() }); created.push(gain); return gain;
+    },
+    createStereoPanner() {
+      const panner = Object.assign(node(), { pan: parameter() }); created.push(panner); return panner;
+    },
+    close() { return Promise.resolve(); },
+  };
+  audio.effectsBus = node();
+  audio.reverb = node();
+  audio.maxVoices = 1;
+  const first = source(), noiseFilter = node();
+  audio._route(first, { volume: .2, duration: .4, delay: .2, pan: -.5, wet: .3 }, [noiseFilter]);
+  const oldEnd = first.onended;
+  const [gain, panner, send] = created;
+  assert.deepEqual([...panner.outputs], [audio.effectsBus, send]);
+  audio.context.currentTime = 1.1;
+  const second = source();
+  audio._route(second, { volume: .1, duration: .1, pan: .8, wet: 0 });
+  assert.deepEqual(created, [gain, panner, send]);
+  assert.deepEqual([...second.outputs], [gain]);
+  assert.deepEqual([...panner.outputs], [audio.effectsBus]);
+  assert.equal(panner.pan.value, .8);
+  assert.equal(first.outputs.size, 0);
+  assert.equal(noiseFilter.outputs.size, 0);
+  assert.equal(send.outputs.size, 0);
+  assert.equal(second.startedAt, 1.1);
+  assert.deepEqual(gain.gain.events.slice(0, 3), [[0, 1], [0, 1.1], [0, 1.1]]);
+  oldEnd();
+  assert.equal(audio.voices.size, 1, 'a delayed event from an old source cannot release a reused route');
+  second.onended();
+  assert.equal(audio.voices.size, 0);
+  assert.equal(audio.transientRoutes.length, 1);
+  audio.dispose();
+  assert.equal(gain.outputs.size, 0);
+  assert.equal(audio.transientRoutes.length, 0);
+});
+
 test('magazine foley follows authoritative phases once and never schedules future reload sounds', () => {
   for (const weaponId of ['pistol', 'smg']) {
     const { audio, cues, sounds } = harness();
