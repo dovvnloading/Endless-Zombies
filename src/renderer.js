@@ -103,7 +103,9 @@ export class RenderEngine {
     this.readLimits();
     this.setQuality(quality);
   }
+  get contextLost(){return this.renderer.getContext().isContextLost();}
   readLimits() {
+    if(this.contextLost)return;
     const gl=this.renderer.getContext(), viewport=gl.getParameter(gl.MAX_VIEWPORT_DIMS);
     const attachment=Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE),gl.getParameter(gl.MAX_RENDERBUFFER_SIZE));
     const hdr=this.renderer.extensions.has('EXT_color_buffer_float');
@@ -114,12 +116,16 @@ export class RenderEngine {
     this.sizeKey='';
   }
   resize() {
+    if(this.contextLost)return false;
     const w=positive(window.innerWidth),h=positive(window.innerHeight),dpr=positive(window.devicePixelRatio);
     const key=`${w}:${h}:${dpr}:${this.quality}`;
     if(this.sizeKey===key)return false;
     const {requestedScale,candidates}=planRenderTargets(w,h,dpr,this.quality,this.targetLimits,this.targetBudget);
     const allocated=candidates.find(candidate=>this.allocateTargets(candidate));
-    if(!allocated)throw new Error('The graphics device could not allocate a render target. Try a smaller window or reload the game.');
+    if(!allocated){
+      if(this.contextLost)return false;
+      throw new Error('The graphics device could not allocate a render target. Try a smaller window or reload the game.');
+    }
     this.effectiveTargets={...allocated,requestedScale,
       limited:allocated.scale<requestedScale||allocated.hdr!==this.targetLimits.hdr||
         (this.quality==='ultra'&&allocated.samples<4)};
@@ -229,8 +235,8 @@ export class RenderEngine {
       this.blurMaterial.uniforms.source.value=this.bloomA.texture;this.blurMaterial.uniforms.threshold.value=0;this.blurMaterial.uniforms.stepSize.value.set(0,1.8/this.bloomA.height);
       r.setRenderTarget(this.bloomB);r.render(this.postScene,this.postCamera);
     }
-    this.frameReady=true;
     this.present(time,damage);
+    this.frameReady=true;
   }
   present(time,damage=0) {
     const r=this.renderer;
