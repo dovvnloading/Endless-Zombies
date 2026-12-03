@@ -1,22 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three.module.js';
-import { BunkerWorld, createBunkerLayout } from '../src/world.js';
+import { BunkerWorld, BUNKER_LAYOUT_SEED, createBunkerLayout } from '../src/world.js';
 import { Simulation } from '../src/simulation.js';
 
 // Exercise the real station builder, sign canvas drawing and materials without
 // needing WebGL. Record text and weathering operations on each canvas.
-function stationWorld() {
+function withCanvas(run) {
   const previousDocument = globalThis.document;
   globalThis.document = { createElement(tag) {
     assert.equal(tag, 'canvas');
     const text = [], rectangles = [];
     return { text, rectangles, getContext() {
       return { fillRect(...args) { rectangles.push(args); }, strokeRect() {},
-        fillText(value) { text.push(value); } };
+        fillText(value) { text.push(value); }, translate() {},
+        drawImage(image) { text.push(image.text.at(-1)); } };
     } };
   } };
   try {
+    return run();
+  } finally {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
+}
+
+function stationWorld() {
+  return withCanvas(() => {
     const world = Object.create(BunkerWorld.prototype);
     world.collision = createBunkerLayout();
     world.mat = { green: new THREE.MeshBasicMaterial({ color: 0x87e8c0 }) };
@@ -27,10 +37,7 @@ function stationWorld() {
     world._stations();
     world.randomCalls = () => calls;
     return world;
-  } finally {
-    if (previousDocument === undefined) delete globalThis.document;
-    else globalThis.document = previousDocument;
-  }
+  });
 }
 
 function fixture() {
@@ -95,6 +102,35 @@ test('wall-buy signs share HUD action and prices; unchanged frames do not redraw
   sim.start(); sync();
   assert.equal(subtitle('smg'), '[ E ]  BUY MP40 · 1,200 PTS');
   assert.equal(subtitle('shotgun'), '[ E ]  BUY M97 · 1,800 PTS');
+});
+
+test('a resident station sign only uploads the changed subtitle band', () => {
+  const { sim, sign, subtitle, visit, sync } = fixture();
+  const mesh = sign('smg'), map = mesh.material.map, fullVersion = map.version;
+  map.onUpdate(map);
+  visit('smg'); assert.equal(sim.interact().ok, true);
+  withCanvas(sync);
+  const uploads = [];
+  const renderer = { copyTextureToTexture(offset, patch, target) { uploads.push({ offset, patch, target }); } };
+  mesh.onBeforeRender(renderer);
+  sync();
+  mesh.onBeforeRender(renderer);
+  assert.equal(subtitle('smg'), '[ E ]  REFILL MP40 AMMO · 400 PTS');
+  assert.equal(uploads.length, 1);
+  assert.equal(uploads[0].target, map);
+  assert.equal(uploads[0].patch.image.width, map.image.width);
+  assert.equal(uploads[0].patch.image.height, 84);
+  assert.equal(uploads[0].offset.y, 74);
+  assert.equal(map.version, fullVersion);
+});
+
+test('the baked surface tiles preserve the authored layout random stream', () => {
+  const grains = 256 * 256, scratches = 80 * 5, cracks = 4 * (2 + 6 * 2);
+  let seed = 1945;
+  for (let draw = 0; draw < 3 * (grains + scratches) + 2 * cracks; draw++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+  }
+  assert.equal(BUNKER_LAYOUT_SEED, seed);
 });
 
 test('power, upgrade, health and repair signs track availability and reset without recoloring shared props', () => {

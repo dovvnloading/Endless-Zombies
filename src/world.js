@@ -23,39 +23,12 @@ function seeded(seed = 1945) {
   };
 }
 
-function surfaceTexture(kind, rng) {
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 256;
-  const ctx = canvas.getContext('2d');
-  const img = ctx.createImageData(256, 256);
-  const base = kind === 'metal' ? [90, 94, 89] : kind === 'brick' ? [114, 107, 95] : [122, 125, 119];
-  for (let y = 0; y < 256; y++) {
-    for (let x = 0; x < 256; x++) {
-      const i = (y * 256 + x) * 4;
-      const grain = (rng() - 0.5) * 43;
-      const stain = Math.sin(x * 0.067 + Math.sin(y * 0.025) * 3) * Math.cos(y * 0.051) * 14;
-      const scratch = kind === 'metal' && y % 7 === 0 ? -13 : 0;
-      for (let c = 0; c < 3; c++) img.data[i + c] = clamp(base[c] + grain + stain + scratch, 0, 255);
-      img.data[i + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-  for (let i = 0; i < 80; i++) {
-    const x = rng() * 256, y = rng() * 256;
-    ctx.fillStyle = `rgba(18,23,20,${0.02 + rng() * 0.12})`;
-    ctx.fillRect(x, y, 2 + rng() * 25, 1 + rng() * 7);
-  }
-  if (kind !== 'metal') {
-    ctx.strokeStyle = 'rgba(19,23,21,0.24)';
-    ctx.lineWidth = 0.7;
-    for (let i = 0; i < 4; i++) {
-      let x = rng() * 256, y = rng() * 256;
-      ctx.beginPath(); ctx.moveTo(x, y);
-      for (let j = 0; j < 6; j++) { x += (rng() - 0.5) * 25; y += 3 + rng() * 9; ctx.lineTo(x, y); }
-      ctx.stroke();
-    }
-  }
-  const texture = new THREE.CanvasTexture(canvas);
+// The offline bake consumes the first 197,920 draws of the seed-1945 stream.
+// Enter the world layout at the same point so all authored geometry stays put.
+export const BUNKER_LAYOUT_SEED = 2030785977;
+
+function surfaceTexture(loader, url) {
+  const texture = loader.load(url.href);
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
@@ -130,7 +103,7 @@ export class BunkerWorld {
     this.quality = quality;
     this.gore = gore;
     this.puddles = [];
-    this.random = seeded();
+    this.random = seeded(BUNKER_LAYOUT_SEED);
     this.root = new THREE.Group();
     this.root.name = 'Dead Signal / Research Bunker 04';
     this.root.matrixAutoUpdate = false;
@@ -271,9 +244,10 @@ export class BunkerWorld {
   }
 
   _materials() {
-    const concrete = surfaceTexture('concrete', this.random);
-    const brick = surfaceTexture('brick', this.random);
-    const steel = surfaceTexture('metal', this.random);
+    const loader = new THREE.TextureLoader();
+    const concrete = surfaceTexture(loader, new URL('../assets/bunker-materials/concrete.webp', import.meta.url));
+    const brick = surfaceTexture(loader, new URL('../assets/bunker-materials/brick.webp', import.meta.url));
+    const steel = surfaceTexture(loader, new URL('../assets/bunker-materials/metal.webp', import.meta.url));
     const standard = (options) => new THREE.MeshStandardMaterial(options);
     this.mat = {
       masonry: standard({ color: 0x9b9c91, map: brick, bumpMap: brick, bumpScale: 0.045, roughness: 0.93 }),
@@ -641,27 +615,49 @@ export class BunkerWorld {
       1 + this.random() * 25, 1 + this.random() * 4,
     ]);
     const map = new THREE.CanvasTexture(canvas); map.colorSpace = THREE.SRGBColorSpace;
-    let previousTitle, previousSubtitle;
+    const subtitleY = 268, subtitleFontSize = 42;
+    const bandTop = subtitleY - subtitleFontSize, bandHeight = 2 * subtitleFontSize;
+    const bandScratches = dynamic ? scratches.filter(([, , y, , h]) => y + h > bandTop && y < bandTop + bandHeight) : null;
+    let previousTitle, previousSubtitle, resident = false, pendingPatch = false, patchTexture;
+    map.onUpdate = () => { resident = true; pendingPatch = false; };
+    const paint = (context, nextTitle, nextSubtitle, bandOnly = false) => {
+      if (!graffiti) {
+        context.fillStyle = '#171e1c'; context.fillRect(0, 0, 1024, 384);
+        context.strokeStyle = '#737265'; context.lineWidth = 9; context.strokeRect(14, 14, 996, 356);
+        context.strokeStyle = '#b5a778'; context.lineWidth = 2; context.strokeRect(26, 26, 972, 332);
+      }
+      context.textAlign = 'center'; context.textBaseline = 'middle';
+      if (!bandOnly) {
+        context.fillStyle = graffiti ? '#86362c' : '#d0c7a7';
+        context.font = `900 ${graffiti ? 138 : 114}px Arial, sans-serif`;
+        context.fillText(nextTitle, 512, 152, 920);
+      }
+      context.font = `bold ${subtitleFontSize}px Arial, sans-serif`;
+      context.fillStyle = graffiti ? '#86362c' : '#9b9f8d';
+      context.fillText(nextSubtitle, 512, subtitleY, 925);
+      for (const [alpha, sx, sy, sw, sh] of bandOnly ? bandScratches : scratches) {
+        context.fillStyle = `rgba(13,20,17,${alpha})`;
+        context.fillRect(sx, sy, sw, sh);
+      }
+    };
     const redraw = (nextTitle, nextSubtitle) => {
       if (nextTitle === previousTitle && nextSubtitle === previousSubtitle) return;
+      if (dynamic && resident && !graffiti && nextTitle === previousTitle) {
+        if (!patchTexture) {
+          const patch = document.createElement('canvas');
+          patch.width = canvas.width; patch.height = bandHeight;
+          patch.getContext('2d').translate(0, -bandTop);
+          patchTexture = new THREE.Texture(patch);
+        }
+        paint(patchTexture.image.getContext('2d'), nextTitle, nextSubtitle, true);
+        ctx.drawImage(patchTexture.image, 0, bandTop);
+        pendingPatch = true;
+      } else {
+        paint(ctx, nextTitle, nextSubtitle);
+        map.needsUpdate = true;
+        pendingPatch = false;
+      }
       previousTitle = nextTitle; previousSubtitle = nextSubtitle;
-      if (!graffiti) {
-        ctx.fillStyle = '#171e1c'; ctx.fillRect(0, 0, 1024, 384);
-        ctx.strokeStyle = '#737265'; ctx.lineWidth = 9; ctx.strokeRect(14, 14, 996, 356);
-        ctx.strokeStyle = '#b5a778'; ctx.lineWidth = 2; ctx.strokeRect(26, 26, 972, 332);
-      }
-      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillStyle = graffiti ? '#86362c' : '#d0c7a7';
-      ctx.font = `900 ${graffiti ? 138 : 114}px Arial, sans-serif`;
-      ctx.fillText(nextTitle, 512, 152, 920);
-      ctx.font = 'bold 42px Arial, sans-serif';
-      ctx.fillStyle = graffiti ? '#86362c' : '#9b9f8d';
-      ctx.fillText(nextSubtitle, 512, 268, 925);
-      for (const [alpha, sx, sy, sw, sh] of scratches) {
-        ctx.fillStyle = `rgba(13,20,17,${alpha})`;
-        ctx.fillRect(sx, sy, sw, sh);
-      }
-      map.needsUpdate = true;
     };
     redraw(title, subtitle);
     const mat = new THREE.MeshStandardMaterial({ map, roughness: 0.9, transparent: graffiti, emissive: 0x293b32, emissiveIntensity: 0.16, side: dynamic ? THREE.FrontSide : THREE.DoubleSide });
@@ -670,6 +666,12 @@ export class BunkerWorld {
     if (dynamic) {
       mesh.userData.dynamic = true;
       mesh.userData.redrawSign = redraw;
+      const patchOffset = new THREE.Vector2(0, canvas.height - bandTop - bandHeight);
+      mesh.onBeforeRender = renderer => {
+        if (!pendingPatch) return;
+        renderer.copyTextureToTexture(patchOffset, patchTexture, map);
+        pendingPatch = false;
+      };
     }
     return mesh;
   }
