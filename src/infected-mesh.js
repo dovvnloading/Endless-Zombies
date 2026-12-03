@@ -13,6 +13,27 @@ const shadowDistance=new THREE.MeshDistanceMaterial();
 shadowDepth.onBeforeCompile=rigidSkin;
 shadowDistance.onBeforeCompile=rigidSkin;
 
+class RigidInfectedMesh extends THREE.SkinnedMesh {
+  applyBoneTransform(index, vertex) {
+    // The rigid shader uses the same joint, with identity inverse bindings.
+    const joint = this.geometry.attributes.skinIndex.getX(index);
+    return vertex.applyMatrix4(this.skeleton.bones[joint].matrixWorld);
+  }
+}
+
+class InfectedSkeleton extends THREE.Skeleton {
+  dirty = true;
+
+  update() {
+    if (!this.dirty) return;
+    for (let i = 0; i < this.bones.length; i++) {
+      this.boneMatrices.set(this.bones[i].matrixWorld.elements, i * 16);
+    }
+    if (this.boneTexture) this.boneTexture.needsUpdate = true;
+    this.dirty = false;
+  }
+}
+
 export function loadInfectedSurfaces() {
   if(typeof Image==='undefined') return null;
   const url=new URL('../assets/infected-surfaces.png',import.meta.url);
@@ -178,21 +199,22 @@ function facets(bevelled) {
   return result;
 }
 const square=facets(false), bevel=facets(true);
-function bakeModel(model) {
+function bakeModel(model, gore) {
   const geometry=new THREE.BufferGeometry();
+  const cells=gore?model.cells:model.cells.filter(cell=>!cell.gore);
   let vertices=0,triIndices=0;
-  for(const c of model.cells) {
+  for(const c of cells) {
     const chamfer=Math.min(c.w,c.h,c.d)>=.082;
     vertices+=chamfer?96:24;triIndices+=chamfer?132:36;
   }
   const position=new Float32Array(vertices*3),normal=new Int8Array(vertices*3);
   const color=new Uint16Array(vertices*3),clean=new Uint16Array(vertices*3);
   const finish=new Float32Array(vertices*2),scars=new Float32Array(vertices*4);
-  const joints=new Uint8Array(vertices*4),weights=new Uint8Array(vertices*4);
+  const joints=new Uint8Array(vertices);
   const indices=vertices>65535?new Uint32Array(triIndices):new Uint16Array(triIndices),ranges=[];
   let vertex=0,index=0;
   const tint=new THREE.Color(),cleanTint=new THREE.Color();
-  for(const c of model.cells) {
+  for(const c of cells) {
     const begin=index, b=c.basis, small=Math.min(c.w,c.h,c.d);
     const edge=small>=.082 ? Math.min(.008,small*.08) : 0;
     tint.setHex(c.color); cleanTint.setHex(c.clean??c.color);
@@ -213,7 +235,7 @@ function bakeModel(model) {
         color[k]=tint.r*65535;color[k+1]=tint.g*65535;color[k+2]=tint.b*65535;
         clean[k]=cleanTint.r*65535;clean[k+1]=cleanTint.g*65535;clean[k+2]=cleanTint.b*65535;
         finish[vertex*2]=roughness;finish[vertex*2+1]=surface;scars.set(scar,vertex*4);
-        joints[vertex*4]=c.bone;weights[vertex*4]=255;vertex++;
+        joints[vertex++]=c.bone;
       }
       indices[index++]=first;indices[index++]=first+1;indices[index++]=first+2;
       if(face.points.length===4){indices[index++]=first;indices[index++]=first+2;indices[index++]=first+3;}
@@ -226,8 +248,7 @@ function bakeModel(model) {
   geometry.setAttribute('cleanTint',new THREE.BufferAttribute(clean,3,true));
   geometry.setAttribute('surfaceFinish',new THREE.BufferAttribute(finish,2));
   geometry.setAttribute('oldTrauma',new THREE.BufferAttribute(scars,4));
-  geometry.setAttribute('skinIndex',new THREE.BufferAttribute(joints,4));
-  geometry.setAttribute('skinWeight',new THREE.BufferAttribute(weights,4,true));
+  geometry.setAttribute('skinIndex',new THREE.BufferAttribute(joints,1));
   geometry.setIndex(new THREE.BufferAttribute(indices.slice(),1));
   const full=indices;
   function expose(gore,broken,lostHands) {
@@ -242,19 +263,20 @@ function bakeModel(model) {
   return {geometry,expose};
 }
 
-export function createInfectedActor(enemy,eyeMaterial,atlas) {
+export function createInfectedActor(enemy,eyeMaterial,atlas,gore=true) {
   const model=getAnatomy(enemy), bones={}, rig=new THREE.Group(), group=new THREE.Group();
   const skeletonBones=[];
   for(const part of model.bones){
     const b=new THREE.Bone(); b.position.set(part.x,part.y,part.z); b.name=part.name;
     (skeletonBones[part.parent]||rig).add(b);skeletonBones.push(b);bones[part.name]=b;
   }
-  const {geometry,expose}=bakeModel(model),{material,uniforms}=skinMaterial(model,atlas);
-  const mesh=new THREE.SkinnedMesh(geometry,material);
+  let baked=bakeModel(model,gore), hasGoreGeometry=gore;
+  const {material,uniforms}=skinMaterial(model,atlas);
+  const mesh=new RigidInfectedMesh(baked.geometry,material);
   mesh.customDepthMaterial=shadowDepth; mesh.customDistanceMaterial=shadowDistance;
   // Vertices are authored in individual bone space. Identity inverse binds
   // make those same coordinates available in the fragment shader for scars.
-  const skeleton=new THREE.Skeleton(skeletonBones,skeletonBones.map(()=>new THREE.Matrix4()));
+  const skeleton=new InfectedSkeleton(skeletonBones,skeletonBones.map(()=>new THREE.Matrix4()));
   mesh.bindMode=THREE.DetachedBindMode;mesh.bind(skeleton,new THREE.Matrix4());
   mesh.boundingSphere=new THREE.Sphere(new THREE.Vector3(0,.94,0),1.72);
   mesh.castShadow=true;mesh.receiveShadow=true;
@@ -265,9 +287,27 @@ export function createInfectedActor(enemy,eyeMaterial,atlas) {
   eyes.frustumCulled=false;eyes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   for(let i=0;i<model.eyes.length;i++) eyes.setColorAt(i,new THREE.Color(model.eyes[i].color).multiplyScalar(2.1));
   group.add(mesh,eyes);group.scale.setScalar(model.scale);
-  return {id:enemy.id,type:model.type,model,group,rig,mesh,eyes,bones,skeletonBones,uniforms,expose,
-    deathAge:-1,fallSign:model.side,fallLimit:undefined,deathPose:null,
-    dispose(){eyes.dispose();eyeGeometry.dispose();skeleton.dispose();geometry.dispose();material.dispose();}};
+  return {id:enemy.id,type:model.type,model,group,rig,mesh,eyes,bones,skeletonBones,uniforms,
+    deathAge:-1,fallSign:model.side,fallLimit:undefined,deathPose:null,poseDirty:true,
+    expose(gore,broken,lost){
+      if(gore&&!hasGoreGeometry){
+        const next=bakeModel(model,true);
+        baked.geometry.dispose();
+        baked=next;
+        mesh.geometry=baked.geometry;
+        mesh.boundingBox=null;
+        hasGoreGeometry=true;
+      }
+      baked.expose(gore,broken,lost);
+    },
+    dispose(){eyes.dispose();eyeGeometry.dispose();skeleton.dispose();baked.geometry.dispose();material.dispose();}};
+}
+
+export function syncInfectedHeadScale(actor,gore) {
+  const scale=gore&&actor.headshot ? .48 : 1;
+  if(actor.bones.head.scale.x===scale)return;
+  actor.bones.head.scale.setScalar(scale);
+  actor.poseDirty=true;
 }
 
 export function syncInfectedSurface(actor,enemy,gore) {
@@ -275,7 +315,7 @@ export function syncInfectedSurface(actor,enemy,gore) {
   const lost=enemy?.lostHands??actor.lostHands??0;
   if(actor.gore!==gore || actor.brokenGear!==broken || actor.lostHands!==lost){
     actor.expose(gore,broken,lost);actor.uniforms.showGore.value=Number(gore);
-    actor.bones.head.scale.setScalar(gore && actor.headshot ? .48 : 1);
+    syncInfectedHeadScale(actor,gore);
     actor.gore=gore;actor.brokenGear=broken;actor.lostHands=lost;
   }
   if(actor.woundVersion===version || !enemy) return;
@@ -296,12 +336,20 @@ export function syncInfectedSurface(actor,enemy,gore) {
 export function poseInfectedActor(actor,enemy,time) {
   const poses=sampleInfectedPose(actor.model,enemy,time);
   for(let j=0;j<poses.length;j++){
-    const p=poses[j], b=actor.skeletonBones[j];
-    b.position.set(p.x,p.y,p.z); b.rotation.set(p.rx,p.ry,p.rz);
+    const p=poses[j], {position,rotation}=actor.skeletonBones[j];
+    if(position.x!==p.x||position.y!==p.y||position.z!==p.z){
+      position.set(p.x,p.y,p.z);actor.poseDirty=true;
+    }
+    if(rotation.x!==p.rx||rotation.y!==p.ry||rotation.z!==p.rz){
+      rotation.set(p.rx,p.ry,p.rz);actor.poseDirty=true;
+    }
   }
 }
 export function finishInfectedPose(actor) {
+  if(!actor.poseDirty)return;
   actor.rig.updateMatrixWorld(true);
+  actor.poseDirty=false;
+  actor.mesh.skeleton.dirty=true;
   if(!actor.eyes.visible) return;
   for(let j=0;j<actor.model.eyes.length;j++) {
     const e=actor.model.eyes[j];
