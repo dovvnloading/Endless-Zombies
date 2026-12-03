@@ -180,8 +180,7 @@ function returnToMenu(){
 }
 function gameOver(){
   if(mode==='dead')return;
-  audio.encounter?.stop();
-  audio.encounter?.voice('signal-loss', .38);
+  audio.finishRun();
   setMode('dead');resetInput();releasePointer();weaponView.setVisible(false);updateLampStatus();
   engine.frameReady=false;
   hide('hud');hide('touch-controls');hide('pause-screen');hide('death-screen',false);el.announcement.classList.remove('visible');

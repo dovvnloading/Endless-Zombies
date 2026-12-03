@@ -81,6 +81,51 @@ test('surface, foot side and sprint gear follow the existing gait clock', () => 
   assert.deepEqual(sounds,['step-rail','gear','step-water-return']);
 });
 
+test('slow ambience controls do not follow display refresh or throttle footstep timing', () => {
+  const audio = new AudioEngine();
+  let writes = 0, steps = 0;
+  const param = { setTargetAtTime() { writes++; } };
+  audio.context = { currentTime: 0, state: 'running' };
+  audio.buffers = {};
+  audio.air = { gain: { gain: param } };
+  audio.wind = { filter: { frequency: param } };
+  audio.drones = [{ gain: { gain: param }, volume: .02 }];
+  audio._footstep = () => { steps++; };
+  for (let frame = 0; frame < 144; frame++) {
+    audio.context.currentTime = frame / 144;
+    audio.update(1 / 144, { threat: frame / 144, moving: true });
+  }
+  assert.ok(writes > 0 && writes <= 30 * 3);
+  assert.equal(steps, 2);
+});
+
+test('resuming during in-flight suspension restarts the audio context', async () => {
+  const audio = new AudioEngine();
+  let startSuspend, finishSuspend, resumed;
+  const started = new Promise(resolve => { startSuspend = resolve; });
+  const playbackResumed = new Promise(resolve => { resumed = resolve; });
+  const param = { cancelScheduledValues() {}, setTargetAtTime() {} };
+  const context = {
+    state: 'running', currentTime: 1,
+    suspend() {
+      startSuspend();
+      return new Promise(resolve => {
+        finishSuspend = () => { this.state = 'suspended'; resolve(); };
+      });
+    },
+    async resume() { this.state = 'running'; resumed(); },
+  };
+  audio.context = context;
+  audio.gameGate = { gain: param };
+  audio.setPaused(true);
+  await started;
+  audio.setPaused(false);
+  assert.equal(context.state, 'running');
+  finishSuspend();
+  await playbackResumed;
+  assert.equal(context.state, 'running');
+});
+
 test('pursuit gives steps to moving threats and never accumulates travel on a stationary attacker', () => {
   const sounds=[], audio=Object.assign(Object.create(EncounterAudio.prototype),{play(key){sounds.push(key);}});
   const enemy={id:4,type:'runner',x:0,z:0};

@@ -12,6 +12,8 @@ const randomBetween = (a, b) => a + Math.random() * (b - a);
 const impulseSteps = 4096;
 const impulseDecay = Float32Array.from({ length: impulseSteps + 1 },
   (_, i) => Math.pow(1 - i / impulseSteps, 3.7));
+const ambienceControlPeriod = 1 / 30;
+const deathToneDuration = 3.5;
 const MAGAZINE_CUES = Object.freeze([
   { progress: 0.24, type: 'remove' },
   { progress: 0.66, type: 'seat' },
@@ -79,6 +81,7 @@ export class AudioEngine {
       }
       await resumed;
       this._applyGain();
+      if (this.paused) this._schedulePause();
       return this.context.state === 'running';
     } catch (error) {
       // An unsupported device, rejected autoplay, or exhausted audio resource
@@ -263,6 +266,7 @@ export class AudioEngine {
 
   setPaused(paused) {
     clearTimeout(this.pauseTimer);
+    clearTimeout(this.deathTimer);
     this.paused = Boolean(paused);
     if (this.paused) this.encounter?.pause(); else this.encounter?.resume();
     if (this.paused) {
@@ -273,15 +277,38 @@ export class AudioEngine {
     const now = this.context.currentTime;
     this.gameGate.gain.cancelScheduledValues(now);
     this.gameGate.gain.setTargetAtTime(this.paused ? 0 : 1, now, 0.045);
-    if (this.paused && this.context.suspend) {
-      // Allow the pause gate's envelope to reach silence before suspending DSP.
-      this.pauseTimer = setTimeout(() => {
-        if (this.paused && this.context?.state === 'running') void this.context.suspend().catch(() => {});
-      }, 225);
-    } else if (!this.paused && this.context.state === 'suspended' && !this._unlocking) {
+    if (this.paused) {
+      this._schedulePause();
+    } else if (this.context.state === 'suspended' && !this._unlocking) {
       void this.context.resume().catch(() => {});
     }
     this.stepClock = 0.15;
+  }
+
+  _schedulePause() {
+    clearTimeout(this.pauseTimer);
+    const context = this.context;
+    if (!context?.suspend) return;
+    // Keep the pause fade and recover if Resume arrives while suspension is in flight.
+    this.pauseTimer = setTimeout(() => {
+      if (!this.paused || this.disposed || context.state !== 'running') return;
+      void context.suspend().then(() => {
+        if (!this.paused && !this.disposed && context.state === 'suspended') return context.resume();
+      }).catch(() => {});
+    }, 225);
+  }
+
+  finishRun() {
+    this.encounter?.stop();
+    if (!this._ready()) {
+      this.setPaused(true);
+      return;
+    }
+    const recording = this.encounter?.voice('signal-loss', .38);
+    const synthTail = deathToneDuration + .025 + this.reverb.buffer.duration;
+    const cueDuration = Math.max(synthTail, recording?.buffer?.duration ?? 0);
+    clearTimeout(this.deathTimer);
+    this.deathTimer = setTimeout(() => this.setPaused(true), cueDuration * 1000);
   }
 
   _ready() {
@@ -503,15 +530,18 @@ export class AudioEngine {
     const healthPressure = clamp((48 - Number(health)) / 48, 0, 1);
     this.unhealthy = healthPressure;
     const now = this.context.currentTime;
-    if (this.ambientDanger !== danger) {
-      this.air.gain.gain.setTargetAtTime(0.018 + danger * 0.025, now, 1.2);
-      this.wind.filter.frequency.setTargetAtTime(340 + danger * 240, now, 1.0);
-      this.ambientDanger = danger;
-    }
-    const droneLevel = 1 + danger * 0.6 + Math.min(round, 20) * 0.015;
-    if (this.droneLevel !== droneLevel) {
-      for (const drone of this.drones) drone.gain.gain.setTargetAtTime(drone.volume * droneLevel, now, 1.0);
-      this.droneLevel = droneLevel;
+    if ((this.nextAmbienceUpdate ?? 0) <= now) {
+      this.nextAmbienceUpdate = now + ambienceControlPeriod;
+      if (this.ambientDanger !== danger) {
+        this.air.gain.gain.setTargetAtTime(0.018 + danger * 0.025, now, 1.2);
+        this.wind.filter.frequency.setTargetAtTime(340 + danger * 240, now, 1.0);
+        this.ambientDanger = danger;
+      }
+      const droneLevel = 1 + danger * 0.6 + Math.min(round, 20) * 0.015;
+      if (this.droneLevel !== droneLevel) {
+        for (const drone of this.drones) drone.gain.gain.setTargetAtTime(drone.volume * droneLevel, now, 1.0);
+        this.droneLevel = droneLevel;
+      }
     }
     if (moving) {
       this.stepClock -= dt;
@@ -649,7 +679,7 @@ export class AudioEngine {
         break;
       case 'gameover':
         this._tone(92.5, { end: 27.5, type: 'sawtooth', cutoff: 240, volume: 0.08, attack: 0.08, duration: 3.2, wet: 1.4 });
-        this._tone(97.99, { end: 29.14, volume: 0.05, attack: 0.08, duration: 3.5, wet: 1.4 });
+        this._tone(97.99, { end: 29.14, volume: 0.05, attack: 0.08, duration: deathToneDuration, wet: 1.4 });
         break;
       case 'power':
         this._noise({ type: 'bandpass', frequency: 3800, endFrequency: 600, volume: 0.14, duration: 0.75, wet: 0.6 });
@@ -663,6 +693,7 @@ export class AudioEngine {
     if (this.disposed) return;
     this.disposed = true;
     clearTimeout(this.pauseTimer);
+    clearTimeout(this.deathTimer);
     this.encounter?.dispose();
     this.resetWeaponHandling();
     for (const voice of [...this.voices]) voice.finish();
