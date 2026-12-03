@@ -1054,7 +1054,7 @@ export class Simulation {
           links[i] |= 1 << k; links[next] |= 1 << (k + 1);
         }
       }
-      return { radius, grid, links, flow, queue: new Int32Array(size) };
+      return { radius, grid, links, flow, queue: new Int32Array(size), seeds: [], nextSeeds: [] };
     });
     // Preserve the normal-enemy grid view used by the regression suite.
     this._grid = this._navigation[0].grid; this._flow = this._navigation[0].flow;
@@ -1099,9 +1099,8 @@ export class Simulation {
     this._flowPosition = { x: this.player.x, z: this.player.z };
     this._flowTimer = 0.3;
     for (const nav of this._navigation) {
-      const { grid, links, flow, radius, queue } = nav;
-      flow.fill(-1);
-      let head = 0, tail = 0;
+      const { grid, links, flow, radius, queue, seeds, nextSeeds } = nav;
+      nextSeeds.length = 0;
       const reach = radius > 0.32 ? 1.55 : 1.25;
       // Seed attack-accessible positions rather than an arbitrary nearest cell
       // (which may lie through a wall or in a passage too narrow for a brute).
@@ -1113,10 +1112,10 @@ export class Simulation {
           if (!grid[i]) continue;
           const p = this._cellCenter(i);
           if (distance(p, this.player) >= reach || !this._lineOpen(p, this.player, 0.05)) continue;
-          flow[i] = 0; queue[tail++] = i;
+          nextSeeds.push(i);
         }
       }
-      if (!tail) {
+      if (!nextSeeds.length) {
         let closest = -1, best = Infinity;
         for (let i = 0; i < grid.length; i++) {
           if (!grid[i]) continue;
@@ -1124,7 +1123,18 @@ export class Simulation {
           if (d >= best || !this._lineOpen(p, this.player, 0.05)) continue;
           closest = i; best = d;
         }
-        if (closest >= 0) { flow[closest] = 0; queue[tail++] = closest; }
+        if (closest >= 0) nextSeeds.push(closest);
+      }
+      // Sub-cell motion can leave the attack-accessible roots unchanged.
+      // The static graph and ordered roots determine the same field.
+      if (seeds.length === nextSeeds.length && nextSeeds.every((seed, i) => seed === seeds[i])) continue;
+      nav.seeds = nextSeeds;
+      nav.nextSeeds = seeds;
+      flow.fill(-1);
+      let head = 0, tail = 0;
+      for (const seed of nextSeeds) {
+        flow[seed] = 0;
+        queue[tail++] = seed;
       }
       while (head < tail) {
         const current = queue[head++];
