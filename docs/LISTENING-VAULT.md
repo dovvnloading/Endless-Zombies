@@ -44,6 +44,16 @@ The first round-six run captured 6.48 seconds of stereo, 48 kHz post-compressor 
 
 ## Asset record
 
+### Patient 117 presentation pass
+
+The west lathe carries a photograph of a wax impression and the time of the patient's last breath. The east lathe holds the second strip, cut eight minutes later in a sealed room. Copper pipes connect the desks to the receiver. A semaphore above each cutter rises to horizontal when its cylinder is ready. At playback the same face from the intake card registers in strips inside the bell. The two listening chairs retain their dust figures.
+
+The bell uses dark oxide in the throat, burnished outer gores, two hoops and sixty instanced rivets. The photograph and the curved apparition share one individually generated 768 × 768 image, [patient-117.jpg](../assets/vault/patient-117.jpg). The additional apparition draw runs only during playback. Reduced motion keeps a steady impression and suppresses the expanding pressure fronts.
+
+In a visible browser fixture, winding both machines moved their signals independently and enabled playback. The round-six High capture showed the face with 13 live contacts. At 844 × 390, the Performance preset with reduced motion showed the face with 21 contacts. Both returned to an empty bell and lowered flags when playback expired. The sampled High playback frames after the first 350 ms measured 16.7 ms median and 16.9 ms at the 99th percentile. The longest interval during the initial 350 ms was 50 ms, including the fixture's repositioning and audio resume. These are short samples on the desktop RTX 3060 Ti.
+
+The landscape review revealed that the compact HUD hid route directions. These cues now occupy the sector line while a cut is ready or playback is active. The console reads “Playing · Patient 117” during the hold. Fresh pursuit calls stop for affected infected, their stride holds mid-step, and pausing then resuming continues the recording at its previous sample offset. Headphone reproduction and a physical phone remain outside this measurement.
+
 Each final image has its own built-in ImageGen generation and standalone texture in [the vault asset directory](../assets/vault). The acoustic chart is the rear-wall research exhibit. The faces above the seats are formed by the particle shader.
 
 **wax.jpg**

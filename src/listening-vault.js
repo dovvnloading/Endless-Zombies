@@ -5,7 +5,7 @@ import { VaultParticles } from './vault-particles.js';
 
 const tau=Math.PI*2;
 export const vaultLamps=[
-  {x:-3.8,y:7.2,z:-76.2,target:[0,4.4,-85.0],color:0xffcf99,intensity:390,range:24},
+  {x:-4.9,y:7.4,z:-79.1,target:[1.3,4.6,-85.0],color:0xffd0a4,intensity:295,range:21},
   {x:-12,y:4.1,z:-75.7,target:[-12,1.25,-78.7],color:0xffc88d,intensity:82,range:13},
   {x:11.7,y:4.2,z:-88.5,target:[12,1.3,-91.7],color:0xc4e5dd,intensity:90,range:13},
   {x:2.7,y:6.7,z:-97.6,target:[0,3.4,-103.7],color:0xffce9c,intensity:225,range:16},
@@ -14,17 +14,27 @@ export const vaultLamps=[
 
 export function vaultMaterials() {
   const loader=new THREE.TextureLoader();
-  function finish(name,roughness,metalness,glow) {
+  function load(name) {
     const url=new URL('../assets/vault/'+name+'.jpg',import.meta.url);
     url.search=new URL(import.meta.url).search;
     const map=loader.load(url.href);
     map.colorSpace=THREE.SRGBColorSpace; map.anisotropy=4;
+    return map;
+  }
+  function finish(name,roughness,metalness,glow) {
+    const map=load(name);
     map.wrapS=map.wrapT=THREE.MirroredRepeatWrapping;
     return new THREE.MeshStandardMaterial({map,bumpMap:map,bumpScale:.012,roughness,metalness,
       emissiveMap:map,emissive:glow,side:THREE.DoubleSide});
   }
+  const bronze=finish('bronze',.56,.27,0x695544);
+  const bell=bronze.clone();
+  bell.vertexColors=true;
+  bell.emissive.setHex(0x1a1008);
+  const impression=load('patient-117');
+  const intakePhoto=new THREE.MeshStandardMaterial({map:impression,roughness:.88,emissiveMap:impression,emissive:0x51483d});
   return {wax:finish('wax',.43,.14,0x312421), paper:finish('traces',.92,0,0x544a3e),
-    bronze:finish('bronze',.56,.27,0x695544), felt:finish('felt',.98,0,0x464453),
+    bronze,bell,impression,intakePhoto,felt:finish('felt',.98,0,0x464453),
     chart:finish('sound-figures',.91,0,0x726959)};
 }
 
@@ -97,20 +107,41 @@ function receiver(w) {
     const r=(.26+.48*t+3.24*t**2.85)*(1+.048*t*Math.cos(angle*12));
     return [r*Math.cos(angle),3.75+.96*t+r*Math.sin(angle),-90.2+6.5*t+.18*t**4*Math.cos(angle*12)];
   }
-  const positions=[],uv=[],indices=[],segments=96,rows=20;
+  const positions=[],uv=[],colors=[],indices=[],segments=96,rows=20;
   for(let j=0;j<=rows;j++)for(let i=0;i<=segments;i++){
     const t=j/rows,angle=i*tau/segments;
     positions.push(...point(t,angle));
     uv.push(.5+.495*t*Math.cos(angle),.5+.495*t*Math.sin(angle));
+    // The interior is dark with accumulated oxide. The rolled lip is burnished by hand.
+    const seam=(1+Math.cos(angle*12))*.5;
+    const depth=.035+.965*t**4.6;
+    const patina=depth*(.78+.22*seam);
+    colors.push(patina,patina*(.85+.1*t),patina*(.69+.26*t));
     if(j && i){const k=j*(segments+1)+i;indices.push(k-1,k-segments-2,k,k,k-segments-2,k-segments-1);}
   }
   const g=new THREE.BufferGeometry();
   g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  g.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
   g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(indices);g.computeVertexNormals();
-  w._mesh(g,v.bronze,0,0,0);
+  w._mesh(g,v.bell,0,0,0);
   const tube=(pts,r,mat)=>w._mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map(p=>new THREE.Vector3(...p))),Math.max(12,pts.length),r,6,false),mat,0,0,0);
   tube(Array.from({length:97},(_,i)=>point(1,i*tau/96)),.071,a.brass);
   for(let i=0;i<12;i++)tube(Array.from({length:12},(_,j)=>point(j/11,i*tau/12)),.035,a.oxide);
+  for(const t of [.73,.91]){
+    const hoop=Array.from({length:97},(_,i)=>{
+      const [x,y,z]=point(t,i*tau/96);
+      return [x,y,z+.047];
+    });
+    tube(hoop,.03,a.brass);
+  }
+  // Rivet heads follow the twelve actual gores. They share a single draw.
+  const heads=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(.058,0),a.brass,60);
+  const matrix=new THREE.Matrix4();
+  for(let seam=0;seam<12;seam++)for(let row=0;row<5;row++){
+    const [x,y,z]=point(.66+row*.078,seam*tau/12+.026);
+    heads.setMatrixAt(seam*5+row,matrix.makeTranslation(x,y,z+.034));
+  }
+  heads.computeBoundingSphere();w.root.add(heads);
   // The stepped shell collider follows the surface and leaves the mouth hollow.
   for(let j=0;j<10;j++)for(let i=0;i<36;i++){
     const p=point(j/10,i*tau/36), q=point((j+1)/10,(i+1)*tau/36);
@@ -145,7 +176,6 @@ function cuttingDesk(w,station) {
   }
   const drum=w._mesh(new THREE.CylinderGeometry(.33,.33,1.74,32),v.wax,x-.20,1.83,z);
   drum.rotation.z=Math.PI/2; drum.userData.dynamic=true;
-  w.cuttingDrums.push({id:station.id,mesh:drum});
   for(const dx of [-1.06,.67])w._mesh(new THREE.CylinderGeometry(.354,.354,.08,28),a.brass,x+dx,1.83,z).rotation.z=Math.PI/2;
   w._boxSurface(x-.2,1.83,z,1.83,.63,.65,0,'steel');
   w._pipe([x-1.25,1.55,z+.51],[x+.88,1.55,z+.51],.064,a.worn);
@@ -157,6 +187,38 @@ function cuttingDesk(w,station) {
   for(let i=0;i<4;i++)w._box(x-1.2+i*.72,.67,z+.83,.61,.72,.055,a.cast);
   w._coverBox(x,2.75,z-.56,2.72,.9,.13,a.timber);
   w._stationIndicator(station.id,x+1.47,1.43,z+.61,.18,.12,.12);
+  const west=station.id==='westCut', side=west?-1:1;
+  w._sign(west?'117  /  03.11':'117  /  03.19',west?'LAST BREATH  ·  ORIGINAL CUT':'SECOND TAKE  ·  ROOM SEALED',x+.35,.81,z+.87,2.14,.53);
+  w._box(x-1.17,.79,z+.865,.73,.81,.06,a.dial);
+  sheet(w,x-1.17,.80,z+.90,.66,.71,west?v.intakePhoto:v.paper);
+  w._box(x-1.17,1.15,z+.922,.22,.065,.046,a.worn);
+  // The signal sits above the racks. Its arm changes angle as well as color.
+  const poleX=x-side*1.38;
+  w._pipe([poleX,1.34,z-.6],[poleX,4.82,z-.6],.068,a.iron);
+  disc(w,poleX,4.78,z-.6,.39,.13,a.cast);
+  rim(w,poleX,4.78,z-.515,.36,.035,a.brass);
+  const arm=new THREE.Group();
+  arm.position.set(poleX,4.78,z-.45);
+  const blade=new THREE.Mesh(new THREE.BoxGeometry(.94,.155,.08),a.ochre);
+  blade.position.x=-side*.45;
+  const tip=new THREE.Mesh(new THREE.BoxGeometry(.24,.16,.09),w.mat.coldGlass);
+  tip.position.x=-side*.79;
+  arm.add(blade,tip);arm.rotation.z=side*.98;
+  w.root.add(arm);
+  w.cuttingDrums.push({id:station.id,mesh:drum,signal:arm,side});
+  // Each cutter feeds its own copper line into the receiver. The pipes rise
+  // behind the desks and leave the middle crossover open at combat height.
+  const top=west?6.22:6.79;
+  const path=[[x+side*1.52,1.4,z-.52],[x+side*1.52,top-.65,z-.52],
+    [x+side*1.03,top,z-.52],[side*6.5,top,z-.52],
+    [side*5.1,top-.42,-88.8],[side*3.8,5.35,-90.55],[side*.56,3.77,-90.55]];
+  const pipe=new THREE.CatmullRomCurve3(path.map(p=>new THREE.Vector3(...p)),false,'centripetal');
+  w._mesh(new THREE.TubeGeometry(pipe,54,.105,8,false),a.brass,0,0,0);
+  for(const t of [.13,.37,.57,.79,.96]){
+    const p=pipe.getPoint(t),tangent=pipe.getTangent(t);
+    const collar=w._mesh(new THREE.CylinderGeometry(.143,.143,.095,10),a.oxide,p.x,p.y,p.z);
+    collar.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),tangent);
+  }
 }
 
 function galleries(w) {
@@ -267,6 +329,6 @@ export function assembleVault(w){
   w.vault=vaultMaterials();
   buildListeningVault(w);
   w._flushBatches([]);w._mergeStaticMeshes();
-  w.vaultParticles=new VaultParticles(vault);
+  w.vaultParticles=new VaultParticles(vault,w.vault.impression);
   w.vaultGroup=vault; w.root=bunker;
 }

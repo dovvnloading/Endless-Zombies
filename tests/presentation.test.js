@@ -6,6 +6,22 @@ import { BunkerWorld, createBunkerLayout } from '../src/world.js';
 import { ActorSystem, WeaponView } from '../src/actors.js';
 import { PointerOwners } from '../src/input-state.js';
 import { GoggleMount } from '../src/goggles.js';
+import { VaultParticles } from '../src/vault-particles.js';
+
+test('the archive preserves its patient impression and timing with reduced motion', () => {
+  const art=new VaultParticles(new THREE.Group(),new THREE.Texture());
+  art.quality('low');
+  art.update(.1,false,{westCut:true});
+  assert.equal(art.impression.visible,false);
+  art.update(.1,true,{pulse:3.4});
+  assert.equal(art.points.geometry.drawRange.count,450);
+  assert.equal(art.impression.visible,true);
+  assert.equal(art.impression.material.uniforms.remaining.value,3.4);
+  assert.equal(art.uniforms.still.value,1);
+  assert.equal(art.uniforms.clock.value,.1);
+  art.update(.1,true,{pulse:0});
+  assert.equal(art.impression.visible,false);
+});
 
 test('the goggle mount reverses in place and powers the tube only at the eye', () => {
   const mount=new GoggleMount();

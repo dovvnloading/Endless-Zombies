@@ -79,10 +79,21 @@ export class EncounterAudio {
     if (this.running) {
       this.paused = false;
       void this.music.play().catch(() => {});
+      const tail=this.pausedPlayback;
+      if(tail){
+        this.pausedPlayback=null;
+        this.voice('vault-playback',tail.level,tail.position,0,false,1,tail.offset);
+      }
     }
   }
   pause() {
     this.paused = true;
+    const take=this.playbackVoice;
+    if(take){
+      const offset=this.context.currentTime-take.startedAt;
+      this.pausedPlayback=offset<take.source.buffer.duration ? {offset,level:take.level,position:take.position} : null;
+      this.playbackVoice=null;
+    }
     this.radio.pause();
     this.music.pause();
     this.playbackDuck.gain.cancelScheduledValues(this.context.currentTime);
@@ -96,6 +107,7 @@ export class EncounterAudio {
   stop() {
     this.running = false;
     this.pause();
+    this.pausedPlayback=null;
     this.radio.reset();
     this.nextCue.clear();
     this.musicGain.gain.cancelScheduledValues(this.context.currentTime);
@@ -105,11 +117,13 @@ export class EncounterAudio {
     if (!this.running || this.paused) return;
     return this.voice(key, level, position, cooldown, loop, rate);
   }
-  voice(key, level, position, cooldown = 0, loop = false, rate = 1) {
+  voice(key, level, position, cooldown = 0, loop = false, rate = 1, resumeOffset = null) {
     const buffer = this.buffers.get(key), now = this.context.currentTime;
     // Reserve one voice for the once-per-wave archive release.
     const limit = key === 'vault-playback' ? 20 : 19;
-    if (!buffer || this.active.size >= limit || now < (this.nextCue.get(key) || 0)) return;
+    if (!buffer || this.active.size >= limit || (resumeOffset===null && now < (this.nextCue.get(key) || 0))) return;
+    const offset=resumeOffset ?? 0;
+    const sourceLevel=level;
     const source = this.context.createBufferSource(), gain = this.context.createGain();
     source.buffer = buffer;
     source.loop = loop;
@@ -125,13 +139,18 @@ export class EncounterAudio {
     if (pan) gain.connect(pan).connect(this.sceneBus); else gain.connect(this.sceneBus);
     this.active.add(source);
     this.nextCue.set(key, now + cooldown);
-    source.onended = () => { this.active.delete(source); source.disconnect(); gain.disconnect(); pan?.disconnect(); };
-    source.start();
+    source.onended = () => {
+      this.active.delete(source);
+      if(this.playbackVoice?.source===source)this.playbackVoice=null;
+      source.disconnect(); gain.disconnect(); pan?.disconnect();
+    };
+    source.start(0,offset);
     if (key === 'vault-playback') {
+      this.playbackVoice={source,level:sourceLevel,position,startedAt:now-offset};
       const duck = this.playbackDuck.gain;
       duck.cancelScheduledValues(now);
       duck.setTargetAtTime(.32, now, .065);
-      duck.setTargetAtTime(1, now + Math.min(5, buffer.duration), .42);
+      duck.setTargetAtTime(1, now + Math.max(0,Math.min(5, buffer.duration)-offset), .42);
     }
     return source;
   }
@@ -145,7 +164,7 @@ export class EncounterAudio {
     if (this.age > 1.2 && !this.answered) this.answered = !!this.play('duct-answer', .25, { x: -4, z: 6 });
     let closest, distance = Infinity, nearby = 0;
     for (const enemy of enemies) {
-      if (enemy.dead) continue;
+      if (enemy.dead || enemy.listening) continue;
       const d = Math.hypot(enemy.x - player.x, enemy.z - player.z);
       if (d < distance) { closest = enemy; distance = d; }
       if (d < 12) nearby++;

@@ -31,6 +31,24 @@ test('archive playback takes its reserved voice and lowers only the music envelo
   assert.equal(audio.voice('vault-playback',.72),undefined);
 });
 
+test('pausing a wax recording resumes at the same groove and a new run clears it', () => {
+  const starts=[], envelope={cancelScheduledValues(){},setTargetAtTime(){},setValueAtTime(){}};
+  const context={currentTime:10,createGain:()=>({gain:{},connect(){},disconnect(){}}),
+    createBufferSource:()=>({playbackRate:{},connect(){},disconnect(){},stop(){},start(when,offset){starts.push(offset);}})};
+  const audio=Object.assign(Object.create(EncounterAudio.prototype),{
+    context,running:true,buffers:new Map([['vault-playback',{duration:5.4}]]),
+    active:new Set(),nextCue:new Map(),playbackDuck:{gain:envelope},musicGain:{gain:envelope},
+    music:{pause(){},play:()=>Promise.resolve()},radio:{pause(){},reset(){}},ambience:{stop(){}},
+  });
+  const first=audio.play('vault-playback',.72,{x:0,z:-82},.2);
+  context.currentTime=11.5;audio.pause();context.currentTime=40;audio.resume();
+  first.onended();
+  context.currentTime=40.25;audio.pause();audio.resume();
+  assert.deepEqual(starts,[0,1.5,1.75]);
+  audio.stop();audio.running=true;audio.resume();
+  assert.equal(starts.length,3);
+});
+
 test('distinct materials, supplies and enemy types reach their recorded cues', () => {
   const heard = [], audio = { play(key) { heard.push(key); } };
   function check(event, keys) {

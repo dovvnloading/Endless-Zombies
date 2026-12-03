@@ -29,3 +29,9 @@
   .hud-location:has(#nv-cell:not([hidden])){display:flex;flex-direction:column;gap:5px;font-size:0;letter-spacing:0}
   .hud-location .signal-dot,.hud-location #power-status,.hud-location #lamp-status{display:none}
 }
+@media(max-width:900px){
+  .hud-location.has-vault-cue{display:flex;flex:1;min-width:0;flex-direction:column;gap:4px;padding:0 6px}
+  .hud-location.has-vault-cue #sector-name{font:9px/1.4 var(--mono);letter-spacing:.7px;color:#ecdfb9;text-align:center}
+  .hud-location.has-vault-cue :is(.signal-dot,#power-status,#lamp-status),
+  .hud-location.has-vault-cue:has(#nv-cell[hidden]) #nv-status{display:none}
+}

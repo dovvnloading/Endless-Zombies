@@ -142,19 +142,25 @@ test('the master needle needs both different cylinders, freezes local attacks, a
   }
   assert.equal(visit('playback').ok,false);
   assert.equal(visit('eastCut').ok,true);
+  const sector=()=>BunkerWorld.prototype.locationLabel(sim.player.z,sim.vault);
+  assert.match(sector(),/FIND WEST LATHE/);
   assert.equal(visit('eastCut').ok,false);
   assert.equal(visit('playback').ok,false);
   assert.equal(visit('westCut').ok,true);
+  assert.match(sector(),/RELEASE MASTER NEEDLE/);
   assert.equal(visit('playback').ok,true);
+  assert.match(sector(),/DEAD HELD · 5s/);
+  assert.equal(sim.nearestStation().prompt,'PLAYING · PATIENT 117');
   assert.equal(visit('playback').ok,false);
   assert.equal(events.filter(e=>e.type==='vaultact').length,3);
   const local=sim._spawnEnemy(),outside=sim._spawnEnemy();
-  Object.assign(local,{x:sim.player.x+.3,z:sim.player.z,y:0,arrival:0,attackTimer:0});
+  Object.assign(local,{x:sim.player.x+.3,z:sim.player.z,y:0,arrival:0,attackTimer:0,motion:.81});
   Object.assign(outside,{x:-10,z:-60,y:0,arrival:0});
   const pose=local.poseTime,outerPose=outside.poseTime;
   sim.pause(true);sim.update(.25);assert.equal(sim.vault.pulse,5);
   sim.pause(false);sim.update(.25);
   assert.equal(local.poseTime,pose);assert.ok(outside.poseTime>outerPose);
+  assert.equal(local.motion,.81);assert.equal(local.listening,true);assert.equal(outside.listening,false);
   assert.equal(sim.player.health,100);
   advance(sim,4.76);assert.ok(sim.vault.pulse===0);
   sim.round=2;assert.equal(visit('westCut').ok,true);
