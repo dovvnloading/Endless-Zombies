@@ -283,7 +283,7 @@ export function createInfectedActor(enemy,eyeMaterial,atlas,gore=true) {
   // cubes need independent geometry identities to keep their VAOs stable.
   const eyeGeometry=cube.clone();
   const eyes=new THREE.InstancedMesh(eyeGeometry,eyeMaterial,model.eyes.length);
-  eyes.frustumCulled=false;eyes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  eyes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   for(let i=0;i<model.eyes.length;i++) eyes.setColorAt(i,new THREE.Color(model.eyes[i].color).multiplyScalar(2.1));
   group.add(mesh,eyes);group.scale.setScalar(model.scale);
   return {id:enemy.id,type:model.type,model,group,rig,mesh,eyes,bones,skeletonBones,uniforms,
@@ -360,5 +360,8 @@ export function finishInfectedPose(actor) {
     dummy.position.set(e.x,e.y,e.z);dummy.scale.set(e.w,e.h,e.d);dummy.updateMatrix();
     actor.eyes.setMatrixAt(j,matrix.multiplyMatrices(actor.skeletonBones[e.bone].matrixWorld,dummy.matrix));
   }
+  // Update the bound with the same final pose used by the eye instances.
+  // The renderer can reject it before allocating or uploading instance buffers.
+  actor.eyes.computeBoundingSphere();
   actor.eyes.instanceMatrix.needsUpdate=true;
 }
