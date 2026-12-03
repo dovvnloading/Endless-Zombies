@@ -1,4 +1,5 @@
 import * as THREE from '../vendor/three.module.js';
+import { assetUrl } from './asset-url.js';
 import { clockwork, disc, rim, sheet, strut } from './receiving-hall.js';
 import { VAULT, vaultStations } from './vault-layout.js';
 import { VaultParticles } from './vault-particles.js';
@@ -15,8 +16,7 @@ export const vaultLamps=[
 export function vaultMaterials() {
   const loader=new THREE.TextureLoader();
   function load(name) {
-    const url=new URL('../assets/vault/'+name+'.jpg',import.meta.url);
-    url.search=new URL(import.meta.url).search;
+    const url=assetUrl('vault/'+name+'.jpg');
     const map=loader.load(url.href);
     map.colorSpace=THREE.SRGBColorSpace; map.anisotropy=4;
     return map;

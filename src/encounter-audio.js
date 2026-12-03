@@ -1,12 +1,11 @@
 import { RadioChannel, radioCues } from './radio.js';
 import { BunkerAmbience, productionEffects, playProductionEvent, roomBeds } from './sound-design.js';
+import { assetUrl } from './asset-url.js';
 const effects = ['duct-answer', 'shambler-breath', 'runner-inhale', 'brute-call', 'breach', 'wet-impact', 'contactor', 'carrier-bed',
   'board-knock', 'board-strain', 'attack-bark', 'attack-rasp', ...productionEffects, 'crawler-drag', 'kennel-snarl', 'mutant-strain'];
 
 function asset(name) {
-  const url = new URL('../assets/audio/' + name, import.meta.url);
-  url.search = new URL(import.meta.url).search;
-  return url.href;
+  return assetUrl('audio/' + name).href;
 }
 
 export class EncounterAudio {
@@ -14,6 +13,7 @@ export class EncounterAudio {
     this.context = context;
     this.buffers = new Map();
     this.pending = new Map();
+    this.requestedBeds = new Set();
     this.active = new Set();
     this.sceneBus = context.createGain();
     this.sceneBus.connect(output);
@@ -34,7 +34,7 @@ export class EncounterAudio {
     speech.connect(output);
     this.radio = new RadioChannel(context, speech, musicDuck, this.buffers, this.sceneBus);
   }
-  start() {
+  start(paused = false) {
     this.stop();
     this.running = true;
     this.audible = false;
@@ -47,16 +47,20 @@ export class EncounterAudio {
     this.age = 0;
     this.radio.request('opening');
     this.music.currentTime = 0;
-    this.resume();
+    if (!paused) this.resume();
     if (!this.loading) {
-      this.loading = Promise.all(Object.keys(radioCues).map(key => this.load('radio-' + key)))
-        .then(() => { this.radioReady = true; });
+      const lines = Object.keys(radioCues).map(key => 'radio-' + key);
+      let remaining = lines.length;
       const firstContact = ['carrier-bed', 'bunker-air', 'report-pistol', 'step-stone', 'step-stone-return', 'lamp', 'duct-answer'];
-      const queue = [...new Set([...firstContact, ...effects, ...roomBeds.filter(bed => bed.key !== 'generator-drive').map(bed => bed.key)])];
+      const queue = [...new Set([...lines, ...firstContact, ...effects])];
       const worker = async () => {
-        while (queue.length) await this.load(queue.shift());
+        while (queue.length) {
+          const key = queue.shift();
+          await this.load(key);
+          if (key.startsWith('radio-') && --remaining === 0) this.radioReady = true;
+        }
       };
-      this.effectsReady = Promise.all(Array.from({ length: 5 }, worker));
+      this.loading = Promise.all(Array.from({ length: 5 }, worker));
     }
   }
   prepareInterface() {
@@ -158,6 +162,7 @@ export class EncounterAudio {
     if (!this.running || this.paused) return;
     this.player = player;
     this.age += dt;
+    this.loadNearbyBeds(player);
     this.ambience.update(player, this.powered, this.age);
     if (this.radioReady && this.age > .45) this.radio.update();
     if (!this.bed) this.bed = this.play('carrier-bed', .08, null, 0, true);
@@ -198,6 +203,14 @@ export class EncounterAudio {
     gait.travel %= stride;
     const foot = { crawler: 'crawler-drag', k9: 'runner', mutant: 'brute' }[enemy.type] || enemy.type;
     this.play(foot, enemy.type === 'brute' ? .52 : .36, enemy, .30, false, .93 + Math.random() * .14);
+  }
+  loadNearbyBeds(player) {
+    for (const bed of roomBeds) {
+      if (!bed.reach || (bed.key === 'generator-drive' && !this.powered) || this.requestedBeds.has(bed.key)) continue;
+      if (Math.hypot(bed.x - player.x, bed.z - player.z) > bed.reach * 2) continue;
+      this.requestedBeds.add(bed.key);
+      void this.load(bed.key);
+    }
   }
   event(event) {
     if (!this.running || this.paused) return;

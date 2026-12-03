@@ -1,6 +1,7 @@
-// Stage the static game with a shared revision on every local runtime URL.
+// Cache staged runtime URLs by their served contents and dependency URLs.
 // Uses Node built-ins only; source files remain unchanged.
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -15,8 +16,10 @@ export function versionUrl(value, revision) {
   const queryAt = beforeHash.indexOf('?');
   const pathname = queryAt < 0 ? beforeHash : beforeHash.slice(0, queryAt);
   if (!pathname || pathname.endsWith('/')) return value;
+  const next = typeof revision === 'function' ? revision(pathname) : revision;
+  if (!next) return value;
   const params = new URLSearchParams(queryAt < 0 ? '' : beforeHash.slice(queryAt + 1));
-  params.set('v', revision);
+  params.set('v', next);
   return `${pathname}?${params.toString()}${hash}`;
 }
 
@@ -25,7 +28,8 @@ export function rewriteModule(source, revision) {
   return source
     .replace(/(^\s*(?:import|export)\s+[^;'"\n]*(?:\n[^;'"\n]*)*?\bfrom\s*)(['"])(\.\.?\/[^'"]+)\2/gm, replace)
     .replace(/(^\s*import\s*)(['"])(\.\.?\/[^'"]+)\2/gm, replace)
-    .replace(/(\bimport\s*\(\s*)(['"])(\.\.?\/[^'"]+)\2/g, replace);
+    .replace(/(\bimport\s*\(\s*)(['"])(\.\.?\/[^'"]+)\2/g, replace)
+    .replace(/(\bnew URL\(\s*)(['"])(\.\.?\/[^'"]+)\2(?=\s*,\s*import\.meta\.url\s*\))/g, replace);
 }
 
 export function rewriteCss(source, revision) {
@@ -38,8 +42,8 @@ export function rewriteCss(source, revision) {
     .replace(/(@import\s*)(['"])([^'"]+)\2/g, (_, prefix, quote, value) => `${prefix}${quote}${versionUrl(value, revision)}${quote}`);
 }
 
-export function rewriteHtml(source, revision) {
-  const versioned = source.replace(/\b(src|href)\s*=\s*(['"])(.*?)\2/g, (_, name, quote, value) => `${name}=${quote}${versionUrl(value, revision)}${quote}`);
+export function rewriteHtml(source, revision, resolve = revision) {
+  const versioned = source.replace(/\b(src|href)\s*=\s*(['"])(.*?)\2/g, (_, name, quote, value) => `${name}=${quote}${versionUrl(value, resolve)}${quote}`);
   const clean = versioned.replace(/<meta\s+name=['"]build-revision['"][^>]*>\s*/gi, '');
   return clean.replace(/<\/head>/i, `<meta name="build-revision" content="${revision}"></head>`);
 }
@@ -65,11 +69,35 @@ export function buildSite({ sourceRoot = projectRoot, destination, revision = pr
     if (fs.existsSync(from)) fs.cpSync(from, path.join(destination, item), { recursive: true, dereference: true });
   }
   const files = walk(destination);
-  for (const file of files) {
+  const staged = new Set(files), revisions = new Map(), pending = new Set();
+  function stage(file) {
+    if (revisions.has(file)) return revisions.get(file);
+    if (!staged.has(file)) return undefined;
+    if (pending.has(file)) throw new Error(`Circular runtime URL dependency at ${path.relative(destination, file)}`);
+    pending.add(file);
     const extension = path.extname(file).toLowerCase();
-    const transform = extension === '.js' || extension === '.mjs' ? rewriteModule : extension === '.css' ? rewriteCss : extension === '.html' ? rewriteHtml : null;
-    if (transform) fs.writeFileSync(file, transform(fs.readFileSync(file, 'utf8'), version));
+    const resolve = value => stage(path.resolve(path.dirname(file), value));
+    let bytes = fs.readFileSync(file);
+    if (extension === '.js' || extension === '.mjs' || extension === '.css' || extension === '.html') {
+      let source = bytes.toString('utf8');
+      if (file === path.join(destination, 'src', 'asset-url.js')) {
+        const assetsRoot = path.join(destination, 'assets');
+        const assets = files.filter(asset => asset.startsWith(assetsRoot + path.sep));
+        const versions = Object.fromEntries(assets.map(asset => [path.relative(assetsRoot, asset).split(path.sep).join('/'), stage(asset)]));
+        source = source.replace('/* asset revisions */ {}', JSON.stringify(versions));
+      }
+      if (extension === '.html') source = rewriteHtml(source, version, resolve);
+      else if (extension === '.css') source = rewriteCss(source, resolve);
+      else source = rewriteModule(source, resolve);
+      bytes = Buffer.from(source);
+      fs.writeFileSync(file, bytes);
+    }
+    const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 12);
+    revisions.set(file, hash);
+    pending.delete(file);
+    return hash;
   }
+  for (const file of files) stage(file);
   return { revision: version, destination, files: files.length, bytes: files.reduce((sum, file) => sum + fs.statSync(file).size, 0) };
 }
 

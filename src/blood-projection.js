@@ -16,6 +16,30 @@ function clipEdge(vertices, axis, bound, sign) {
   return result;
 }
 
+export function indexBloodReceivers(boxes) {
+  const cells = new Map(), cell = coordinate => Math.floor(coordinate / 4);
+  for (const [index, box] of boxes.entries()) {
+    for (let ix = cell(box.x-box.sx/2); ix <= cell(box.x+box.sx/2); ix++)
+      for (let iz = cell(box.z-box.sz/2); iz <= cell(box.z+box.sz/2); iz++) {
+        const key = ix + ',' + iz;
+        if (!cells.has(key)) cells.set(key, []);
+        cells.get(key).push(index);
+      }
+  }
+  return (nx, ny, nz, s, t, d, extentS, extentT) => {
+    const x = ny ? s : nz ? nz*s : nx*d;
+    const z = ny ? -t : nz ? nz*d : -nx*s;
+    const rx = nx ? .19 : extentS;
+    const rz = ny ? extentT : nz ? .19 : extentS;
+    const candidates = new Set();
+    for (let ix = cell(x-rx); ix <= cell(x+rx); ix++)
+      for (let iz = cell(z-rz); iz <= cell(z+rz); iz++)
+        for (const index of cells.get(ix + ',' + iz) || []) candidates.add(index);
+    // Preserve authored receiver order for overlapping, transparent triangles.
+    return [...candidates].sort((a, b) => a - b).map(index => boxes[index]);
+  };
+}
+
 export function projectBlood(boxes, output, type, x, y, z, width, height, normal, roll, mirror) {
   const [nx, ny, nz] = normal;
   // s and t point right and up along the receiver. d points towards its viewer.
@@ -36,7 +60,8 @@ export function projectBlood(boxes, output, type, x, y, z, width, height, normal
     const v = .5 + (-(px-s)*sin+(py-t)*cos)/height;
     output.uvs.push((type%4 + (mirror ? 1-u : u))/4,(2-Math.floor(type/4)+v)/3);
   };
-  for (const box of boxes) {
+  const candidates = typeof boxes === 'function' ? boxes(nx, ny, nz, s, t, d, extentS, extentT) : boxes;
+  for (const box of candidates) {
     const depth = nx*box.x + ny*box.y + nz*box.z + (ny ? box.sy : nx ? box.sx : box.sz)/2;
     if (depth < d-.19 || depth > d+.17) continue;
     const centerS = ny ? box.x : nz ? nz*box.x : -nx*box.z;

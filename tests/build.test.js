@@ -24,6 +24,8 @@ test('staged release versions the complete module graph and local assets without
     'src/renderer.js': "import * as THREE from '../vendor/three.module.js';\nimport './effects.js';\nexport { value } from './math.js';\n",
     'src/effects.js': "import * as THREE from '../vendor/three.module.js';\n",
     'src/math.js': 'export const value = 1;\n',
+    'src/asset-url.js': 'export const revisions = /* asset revisions */ {};\n',
+    'src/texture.js': "export const icon = new URL('../assets/ui/relay-seal.png', import.meta.url);\n",
     'vendor/three.module.js': 'export const REVISION = "fixture";\n',
     'assets/font.woff': 'font fixture',
     'notes.txt': 'This is not a runtime file.',
@@ -36,16 +38,18 @@ test('staged release versions the complete module graph and local assets without
     assert.equal(built.revision, 'abcdef123456');
     const read = name => fs.readFileSync(path.join(built.destination, name), 'utf8');
     const html = read('index.html');
-    assert.match(html, /src="\.\/src\/main\.js\?v=abcdef123456"/);
-    assert.match(html, /href="\.\/styles\.css\?v=abcdef123456"/);
-    assert.match(html, /href="\.\/favicon\.ico\?v=abcdef123456"/);
-    assert.match(html, /href="\.\/assets\/ui\/relay-seal\.png\?v=abcdef123456"/);
+    assert.match(html, /src="\.\/src\/main\.js\?v=[a-f\d]{12}"/);
+    assert.match(html, /href="\.\/styles\.css\?v=[a-f\d]{12}"/);
+    assert.match(html, /href="\.\/favicon\.ico\?v=[a-f\d]{12}"/);
+    const iconRevision = html.match(/relay-seal\.png\?v=([a-f\d]{12})/)[1];
+    assert.ok(read('src/texture.js').includes(`relay-seal.png?v=${iconRevision}`));
+    assert.ok(read('src/asset-url.js').includes(`"ui/relay-seal.png":"${iconRevision}"`));
     assert.equal(read('favicon.ico'), originals['favicon.ico']);
     assert.equal(read('assets/ui/relay-seal.png'), originals['assets/ui/relay-seal.png']);
     assert.match(html, /name="build-revision" content="abcdef123456"/);
     assert.ok(html.includes('href="./"'));
     assert.ok(html.includes('href="https://github.com/example/game"'));
-    assert.ok(read('styles.css').includes("url('./assets/font.woff?v=abcdef123456')"));
+    assert.match(read('styles.css'), /url\('\.\/assets\/font\.woff\?v=[a-f\d]{12}'\)/);
     assert.ok(read('styles.css').includes(dataUrl), 'inline SVG data must remain byte-for-byte intact');
     assert.ok(read('styles.css').includes('url(https://example.com/image.png)'));
     const vendorUrls = new Set();
@@ -53,7 +57,7 @@ test('staged release versions the complete module graph and local assets without
       const code = read(name);
       for (const match of code.matchAll(/['"]((?:\.\/|\.\.\/)[^'"]+)['"]/g)) {
         const url = new URL(match[1], `https://example.com/game/${name}`);
-        assert.equal(url.searchParams.get('v'), built.revision, `${name} has an unversioned module`);
+        assert.match(url.searchParams.get('v') ?? '', /^[a-f\d]{12}$/, `${name} has an unversioned module`);
         const relative = url.pathname.replace('/game/', '');
         assert.ok(fs.existsSync(path.join(built.destination, relative)), `${name} points to a missing staged module`);
         if (url.pathname.endsWith('/vendor/three.module.js')) vendorUrls.add(url.href);
@@ -62,9 +66,15 @@ test('staged release versions the complete module graph and local assets without
     assert.equal(vendorUrls.size, 1, 'all Three.js callers must resolve to one shared module URL');
     assert.ok(!fs.existsSync(path.join(built.destination, 'notes.txt')));
     for (const [name, contents] of Object.entries(originals)) assert.equal(fs.readFileSync(path.join(fixture, name), 'utf8'), contents, `${name} source changed`);
+    const mainUrl = () => read('index.html').match(/src="(\.\/src\/main\.js\?v=[a-f\d]{12})"/)[1];
+    const firstMain = mainUrl(), firstEffects = read('src/effects.js');
     const local = buildSite({ sourceRoot: fixture, revision: '' });
     assert.equal(local.revision, 'local');
-    assert.match(read('index.html'), /main\.js\?v=local/);
+    assert.equal(mainUrl(), firstMain, 'a new release ID alone keeps the same runtime cache keys');
+    fs.writeFileSync(path.join(fixture, 'src/math.js'), 'export const value = 2;\n');
+    buildSite({ sourceRoot: fixture, revision: 'another-release' });
+    assert.notEqual(mainUrl(), firstMain, 'a transitive module edit changes its entry point URL');
+    assert.equal(read('src/effects.js'), firstEffects, 'unrelated modules keep their dependency URLs');
   } finally { fs.rmSync(fixture, { recursive: true, force: true }); }
 });
 

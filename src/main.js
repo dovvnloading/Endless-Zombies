@@ -3,6 +3,8 @@ import { DragLook, PointerOwners } from './input-state.js';
 const byId = id => document.getElementById(id);
 const hide = (id, hidden=true) => byId(id).classList.toggle('hidden', hidden);
 const clamp = (x,a,b) => Math.min(b,Math.max(a,x));
+function setText(node,value){const text=String(value);if(node.textContent!==text)node.textContent=text;}
+function setStyle(node,property,value){if(node.style.getPropertyValue(property)!==value)node.style.setProperty(property,value);}
 // Preferences and records belong to this game only; blocked storage falls back safely.
 function readSaved(key, fallback) {
   try { const value = window.localStorage.getItem(key); return value ? JSON.parse(value) : fallback; }
@@ -20,7 +22,7 @@ if(!records||typeof records!=='object')records={round:0,kills:0,time:0};
 for(const k of ['round','kills','time'])records[k]=Number.isFinite(Number(records[k]))?Math.max(0,Number(records[k])):0;
 let engine,world,actors,weaponView,audio,sim,THREE,flashlight,flashTarget;
 let mode='menu',ready=false,yaw=0,pitch=0,frameTime=0,last=performance.now(),hudTimer=0;
-let frameRequest=0;
+let frameRequest=0,graphicsLost=false,settingsSave=0;
 let damage=0,shake=0,hitTime=0,scoreTime=0,announcementTime=0,tutorialTime=0,reloadRounds=0;
 let isTouch=matchMedia('(pointer:coarse)').matches,mouseFireHeld=false,aiming=false,lockPending=false;
 let flashlightOn=true,menuAudio=false,renderTime=0,stepPhase=0,lookLast=null;
@@ -45,22 +47,18 @@ let shotDirection,shotOrigin,dragFallback=false,captureEpoch=0;
 const pointers=new PointerOwners();
 const dragLook=new DragLook();
 let debugReadout=null,lastDebug=0;
+const frameSamples=[];
 if(new URLSearchParams(window.location.search).get('debug')==='1'){
   debugReadout=document.createElement('output');debugReadout.id='debug-readout';debugReadout.className='instrument';
   debugReadout.textContent='Initializing diagnostics…';document.body.append(debugReadout);
 }
 const canvas=byId('game');
 const tutorialMarkup=byId('tutorial').innerHTML;
-const menuEnemies=[
-  {id:-101,type:'shambler',x:7.4,z:2.5,yaw:.1,health:100,dead:false,hitFlash:0},
-  {id:-102,type:'shambler',x:-5.8,z:-7.2,yaw:.3,health:100,dead:false,hitFlash:0},
-  {id:-103,type:'runner',x:11.5,z:-10,yaw:-.2,health:100,dead:false,hitFlash:0},
-];
 document.body.dataset.ready='false';document.body.dataset.mode=mode;
 document.body.classList.toggle('touch-ui',isTouch);
 
 function queueFrame(){
-  if(ready&&!document.hidden&&!frameRequest&&mode!=='error'&&(mode!=='menu'||menuAudio))frameRequest=requestAnimationFrame(frame);
+  if(ready&&!graphicsLost&&!document.hidden&&!frameRequest&&mode!=='error'&&(mode!=='menu'||menuAudio))frameRequest=requestAnimationFrame(frame);
 }
 function setMode(value){
   mode=value;document.body.dataset.mode=value;canvas.dataset.mode=value;
@@ -89,12 +87,10 @@ function requestCapture(){
 function direction(){
   // The authoritative ray follows the displayed center of the camera,
   // including view shake, instead of diverging from the crosshair.
-  engine.camera.updateMatrixWorld(true);
   return engine.camera.getWorldDirection(shotDirection);
 }
 function shoot(){
   if(!ready||mode!=='playing')return false;
-  engine.camera.updateMatrixWorld(true);
   engine.camera.getWorldPosition(shotOrigin);
   const fired=sim.shoot({origin:shotOrigin,direction:direction(),aiming:aiming&&!sim.reloadTimer});
   if(!fired&&sim.weapon.ammo===0&&sim.weapon.reserve>0&&!sim.reloadTimer)sim.reload();
@@ -111,14 +107,18 @@ function applyLook(dx,dy){
 }
 
 function startRun(){
-  if(!ready)return;
+  if(!ready||graphicsLost)return;
   // These calls stay in the user activation so browsers can unlock sound/capture.
-  void audio.unlock();audio.setPaused(false);audio.setMuted(false);
-  if(audio.encounter){
-    audio.encounter.radio.onCaption=text=>{byId('radio-caption').textContent=text;};
-    audio.encounter.gore=settings.gore;audio.encounter.start();
-  }
+  const unlocked=audio.unlock();
+  audio.setPaused(false);audio.setMuted(false);
   actors.reset();weaponView.reset();audio.resetWeaponHandling();sim.start();setMode('playing');resetInput();
+  const player=sim.player;
+  const startAudio=()=>{
+    if(!audio.encounter||sim.player!==player||(mode!=='playing'&&mode!=='paused'))return;
+    audio.encounter.radio.onCaption=text=>{byId('radio-caption').textContent=text;};
+    audio.encounter.gore=settings.gore;audio.encounter.start(mode==='paused');
+  };
+  if(audio.encounter)startAudio();else void unlocked.then(startAudio);
   world.syncBarricades(sim.barricades);world.syncStations(sim.stationStates());engine.camera.fov=76;
   yaw=sim.player.yaw;pitch=0;damage=shake=hitTime=scoreTime=0;stepPhase=0;flashlightOn=true;
   hide('menu');hide('menu-shade');hide('pause-screen');hide('death-screen');hide('error-screen');hide('hud',false);
@@ -126,6 +126,7 @@ function startRun(){
   byId('tutorial').innerHTML=tutorialMarkup;byId('tutorial').classList.remove('faded');tutorialTime=18;
   document.body.classList.remove('low-health','aiming');weaponView.setVisible(true);
   updateLampStatus(true);updateCamera(0);updateHud();last=performance.now();
+  frameSamples.length=0;lastDebug=last;frameTime=0;
   announce('KALTVAR / CONTAINMENT LOST','STAY ALIVE.','Find supplies. Restore the generator. Outlast the signal.',3);
   requestCapture();
 }
@@ -137,9 +138,10 @@ function pauseRun(){
   updateHud();byId('resume').focus({preventScroll:true});
 }
 function resumeRun(){
-  if(!ready||mode!=='paused'||document.querySelector('dialog[open]'))return;
+  if(!ready||graphicsLost||mode!=='paused'||document.querySelector('dialog[open]'))return;
   void audio.unlock();audio.setPaused(false);setMode('playing');sim.pause(false);resetInput();
-  hide('pause-screen');hide('touch-controls',!isTouch);last=performance.now();requestCapture();
+  hide('pause-screen');hide('touch-controls',!isTouch);last=performance.now();
+  frameSamples.length=0;lastDebug=last;frameTime=0;requestCapture();
 }
 function returnToMenu(){
   if(!ready)return;
@@ -156,6 +158,7 @@ function gameOver(){
   audio.encounter?.stop();
   audio.encounter?.voice('signal-loss', .38);
   setMode('dead');resetInput();releasePointer();weaponView.setVisible(false);updateLampStatus();
+  engine.frameReady=false;
   hide('hud');hide('touch-controls');hide('pause-screen');hide('death-screen',false);el.announcement.classList.remove('visible');
   byId('death-round').textContent=String(Math.max(1,sim.round)).padStart(2,'0');
   byId('death-kills').textContent=sim.kills.toLocaleString('en-US');byId('death-time').textContent=formatTime(sim.elapsed);
@@ -235,23 +238,24 @@ function updateHud(){
     else if(s.cellRecovering)opticsStatus='RECHARGING · 10% TO START';
     else opticsStatus=(isTouch?'NV':'[N]')+(s.cellPercent<100?' READY · RECHARGING':' NIGHT VISION READY');
   }
-  byId('nv-status').textContent=opticsStatus;
+  setText(byId('nv-status'),opticsStatus);
   const meter=byId('nv-cell'),touchNV=byId('touch-nv');
   meter.hidden=!s.nightVisionUnlocked;
   meter.classList.toggle('low',s.cellPercent<=20);
-  meter.style.setProperty('--charge',s.cellPercent+'%');
-  byId('nv-percent').textContent=s.cellPercent+'%';
+  setStyle(meter,'--charge',s.cellPercent+'%');
+  setText(byId('nv-percent'),s.cellPercent+'%');
   touchNV.classList.toggle('earned',s.nightVisionUnlocked);
   touchNV.dataset.cell=s.nightVisionUnlocked?s.cellPercent+'%':'';
-  touchNV.setAttribute('aria-label',s.nightVisionUnlocked?'Toggle night vision, battery '+s.cellPercent+' percent':'Toggle night vision');
-  el['round-value'].textContent=String(Math.max(1,s.round)).padStart(2,'0');
-  el['wave-status'].textContent=s.phase==='intermission'?`${s.round?'NEXT WAVE':'FIRST CONTACT'} IN ${Math.ceil(s.intermission)}s`:`${s.remaining} ${sim.vault.pulse>0?'CONTACTS':'STILL MOVING'}`;
-  el['health-value'].textContent=Math.ceil(s.health);el['health-bar'].style.setProperty('--level',`${clamp(s.health/s.maxHealth*100,0,100)}%`);
-  el['stamina-bar'].style.setProperty('--level',`${s.stamina}%`);byId('stamina-label').textContent=s.stamina<22?'RECOVERING':s.sprinting?'SPRINTING':isTouch?'PUSH TO SPRINT':'SHIFT TO SPRINT';
-  el['points-value'].textContent=Math.floor(s.points).toLocaleString('en-US');el['kill-value'].textContent=`${s.kills} ELIMINATED`;
-  el['ammo-value'].textContent=s.ammo;el['ammo-value'].style.color=s.ammo===0?'#dc704d':'';el['reserve-value'].textContent=s.reserve;
-  el['weapon-name'].textContent=s.weaponName;el['weapon-tier'].textContent=s.upgraded?'OVERCLOCKED':sim.weapon.subtitle;
-  el['grenade-value'].textContent=s.grenades;el['power-status'].textContent=s.power?'POWER ONLINE':'POWER OFFLINE';
+  const opticsLabel=s.nightVisionUnlocked?'Toggle night vision, battery '+s.cellPercent+' percent':'Toggle night vision';
+  if(touchNV.getAttribute('aria-label')!==opticsLabel)touchNV.setAttribute('aria-label',opticsLabel);
+  setText(el['round-value'],String(Math.max(1,s.round)).padStart(2,'0'));
+  setText(el['wave-status'],s.phase==='intermission'?`${s.round?'NEXT WAVE':'FIRST CONTACT'} IN ${Math.ceil(s.intermission)}s`:`${s.remaining} ${sim.vault.pulse>0?'CONTACTS':'STILL MOVING'}`);
+  setText(el['health-value'],Math.ceil(s.health));setStyle(el['health-bar'],'--level',`${clamp(s.health/s.maxHealth*100,0,100)}%`);
+  setStyle(el['stamina-bar'],'--level',`${s.stamina}%`);setText(byId('stamina-label'),s.stamina<22?'RECOVERING':s.sprinting?'SPRINTING':isTouch?'PUSH TO SPRINT':'SHIFT TO SPRINT');
+  setText(el['points-value'],Math.floor(s.points).toLocaleString('en-US'));setText(el['kill-value'],`${s.kills} ELIMINATED`);
+  setText(el['ammo-value'],s.ammo);el['ammo-value'].style.color=s.ammo===0?'#dc704d':'';setText(el['reserve-value'],s.reserve);
+  setText(el['weapon-name'],s.weaponName);setText(el['weapon-tier'],s.upgraded?'OVERCLOCKED':sim.weapon.subtitle);
+  setText(el['grenade-value'],s.grenades);setText(el['power-status'],s.power?'POWER ONLINE':'POWER OFFLINE');
   el['power-status'].dataset.online=String(s.power);
   document.body.classList.toggle('low-health',s.health<35);
   const station=s.station;
@@ -259,15 +263,15 @@ function updateHud(){
     (sim.vault.pulse>0||sim.vault.playedRound===Math.max(1,s.round)||(station.type==='cutter'&&!station.enabled));
   el.interaction.classList.toggle('hidden',!station||mode!=='playing'||archiveLocked);
   if(station){
-    byId('interact-key').textContent=isTouch?'USE':'E';
-    el['interaction-title'].textContent=station.prompt;
-    el['interaction-cost'].textContent=station.integrity!==undefined
+    setText(byId('interact-key'),isTouch?'USE':'E');
+    setText(el['interaction-title'],station.prompt);
+    setText(el['interaction-cost'],station.integrity!==undefined
       ? `${station.integrity}/${station.maxIntegrity} PLANKS · ${station.repairCooldown>0?'REPAIRING':station.enabled?'+25 SALVAGE':'SECURE'}`
-      : !station.enabled?'STATUS CONFIRMED':station.cost?`${station.cost.toLocaleString('en-US')} SALVAGE${station.affordable?'':' · INSUFFICIENT FUNDS'}`:'FREE';
+      : !station.enabled?'STATUS CONFIRMED':station.cost?`${station.cost.toLocaleString('en-US')} SALVAGE${station.affordable?'':' · INSUFFICIENT FUNDS'}`:'FREE');
     el.interaction.classList.toggle('unaffordable',!station.affordable);
   }
   el['reload-indicator'].classList.toggle('hidden',!s.reloading);
-  el['reload-indicator'].querySelector('i').style.setProperty('--level',`${s.reloadProgress*100}%`);
+  setStyle(el['reload-indicator'].querySelector('i'),'--level',`${s.reloadProgress*100}%`);
   document.body.dataset.round=String(s.round);document.body.dataset.health=String(Math.ceil(s.health));
 }
 
@@ -282,17 +286,8 @@ function updateCamera(dt){
   engine.camera.fov+=(targetFov-engine.camera.fov)*Math.min(1,dt*11);
   engine.camera.updateProjectionMatrix();
 }
-function menuCamera(){
-  engine.camera.position.set(4.8,2.4,14.8);
-  engine.camera.lookAt(.7,2.65,-9.5);engine.camera.fov=70;engine.camera.updateProjectionMatrix();
-}
-
-function applySettings(){
-  queueFrame();
-  document.body.classList.toggle('reduced-motion',!!settings.reducedMotion);
-  engine?.setQuality(settings.quality);engine?.setBrightness(settings.brightness);engine?.setReducedMotion(settings.reducedMotion);
-  world?.setQuality(settings.quality);world?.setGore?.(settings.gore);
-  if (world?.fireLight.shadow.needsUpdate) {
+function bakeStaticShadows(){
+  if(engine.renderer.shadowMap.enabled&&world.hasPendingStaticShadows()){
     const camera = engine.camera, previousMask = camera.layers.mask;
     const previousTarget = engine.renderer.getRenderTarget();
     try {
@@ -304,19 +299,41 @@ function applySettings(){
       engine.renderer.setRenderTarget(previousTarget);
     }
   }
-  audio?.setVolume(settings.volume);
-  if(audio?.encounter)audio.encounter.gore=settings.gore;
-  if(actors && actors.quality!==settings.quality)actors.setQuality(settings.quality);
-  if(flashlight)syncLamp();
-  actors?.setGore(settings.gore);actors?.setReducedMotion?.(settings.reducedMotion);weaponView?.setReducedMotion(settings.reducedMotion);
-  if(settings.reducedMotion)shake=0;
+}
+let appliedSettings={};
+function applySettings(){
+  const changed=key=>settings[key]!==appliedSettings[key];
+  if(changed('quality')&&engine){
+    engine.setQuality(settings.quality);world?.setQuality(settings.quality);actors?.setQuality(settings.quality);
+  }
+  if(changed('brightness'))engine?.setBrightness(settings.brightness);
+  if(changed('reducedMotion')){
+    document.body.classList.toggle('reduced-motion',!!settings.reducedMotion);
+    engine?.setReducedMotion(settings.reducedMotion);
+    actors?.setReducedMotion(settings.reducedMotion);weaponView?.setReducedMotion(settings.reducedMotion);
+    if(settings.reducedMotion)shake=0;
+  }
+  if(changed('gore')){
+    world?.setGore(settings.gore);actors?.setGore(settings.gore);
+    if(audio?.encounter)audio.encounter.gore=settings.gore;
+  }
+  if(changed('volume'))audio?.setVolume(settings.volume);
+  if(engine&&(changed('gore')||changed('reducedMotion')))engine.frameReady=false;
+  if(flashlight&&changed('reducedMotion'))syncLamp();
+  appliedSettings={...settings};
+  queueFrame();
+}
+function saveSettings(){
+  clearTimeout(settingsSave);settingsSave=0;
   writeSaved('dead-signal-settings',settings);
 }
 function bindSettings(){
   const apply=()=>{
     applySettings();
+    clearTimeout(settingsSave);settingsSave=setTimeout(saveSettings,200);
     if(mode==='menu' && menuAudio)audio?.event({type:'ui'});
   };
+  window.addEventListener('pagehide',()=>{if(settingsSave)saveSettings();});
   for(const choice of byId('quality').querySelectorAll('input')){
     choice.checked=choice.value===settings.quality;
     choice.addEventListener('change',()=>{
@@ -366,8 +383,9 @@ function bindUi(){
     if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dialog.close();
   }));
   byId('menu-audio').addEventListener('click',()=>{
-    if(!audio)return;menuAudio=!menuAudio;void audio.unlock();audio.setPaused(!menuAudio);
-    if(menuAudio && audio.encounter)audio.encounter.prepareInterface();
+    if(!audio)return;menuAudio=!menuAudio;
+    if(menuAudio)void audio.unlock().then(()=>{if(menuAudio)audio.encounter?.prepareInterface();});
+    audio.setPaused(!menuAudio);
     byId('menu-audio').setAttribute('aria-pressed',String(menuAudio));queueFrame();
   });
 }
@@ -440,8 +458,34 @@ function bindDesktop(){
     if(document.hidden){if(mode==='playing')pauseRun();audio?.setPaused(true);}
     else {if(mode==='menu')audio?.setPaused(!menuAudio);last=performance.now();queueFrame();}
   });
-  window.addEventListener('resize',()=>{engine?.resize();queueFrame();});
-  canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();showError(new Error('The graphics device lost its WebGL context. Close other GPU-heavy tabs and reload the game.'));});
+  window.addEventListener('resize',()=>{
+    if(graphicsLost)return;
+    try{engine?.resize();queueFrame();}catch(error){showError(error);}
+  });
+  canvas.addEventListener('webglcontextlost',event=>{
+    event.preventDefault();
+    graphicsLost=true;
+    if(mode==='playing')pauseRun();
+    if(frameRequest)cancelAnimationFrame(frameRequest);
+    frameRequest=0;
+    byId('error-message').textContent='The graphics device is reconnecting. Reload the page if the connection does not return.';
+    hide('error-screen',false);
+  });
+  canvas.addEventListener('webglcontextrestored',()=>{
+    // Three restores its GL state during this event. Rebuild from CPU assets
+    // on the next frame, with live runs safely paused for manual resumption.
+    requestAnimationFrame(()=>{
+      if(!engine||mode==='error')return;
+      try{
+        engine.readLimits();engine.resize();world?.releaseShadowMaps();world?.setQuality(settings.quality);
+        graphicsLost=false;last=performance.now();
+        if(ready&&mode!=='menu'){
+          bakeStaticShadows();engine.render(renderTime,damage*(settings.reducedMotion?.3:1));
+        }
+        hide('error-screen');queueFrame();
+      }catch(error){showError(error);}
+    });
+  });
 }
 
 function toggleFlashlight(){
@@ -490,18 +534,21 @@ function syncLamp(){
 }
 
 function bindTouch(){
-  const pad=byId('move-pad'),look=byId('look-pad');
+  const pad=byId('move-pad'),look=byId('look-pad'),thumb=byId('move-thumb');
+  let rect;
+  window.addEventListener('resize',()=>{rect=null;});
   function move(event){
     if(!pointers.owns('move-pad',event.pointerId)||mode!=='playing')return;
-    const rect=pad.getBoundingClientRect(),dx=event.clientX-rect.left-rect.width/2,dy=event.clientY-rect.top-rect.height/2;
+    rect??=pad.getBoundingClientRect();
+    const dx=event.clientX-rect.left-rect.width/2,dy=event.clientY-rect.top-rect.height/2;
     const travel=rect.width*.30,scale=travel/Math.max(travel,Math.hypot(dx,dy));
     touch.strafe=dx*scale/travel;touch.forward=-dy*scale/travel;
-    byId('move-thumb').style.transform=`translate(${dx*scale}px,${dy*scale}px)`;
+    thumb.style.transform=`translate(${dx*scale}px,${dy*scale}px)`;
   }
-  pad.addEventListener('pointerdown',event=>{if(mode!=='playing'||!pointers.capture('move-pad',event.pointerId,pad))return;event.preventDefault();move(event);});
+  pad.addEventListener('pointerdown',event=>{if(mode!=='playing'||!pointers.capture('move-pad',event.pointerId,pad))return;event.preventDefault();rect=null;move(event);});
   pad.addEventListener('pointermove',move);
   for(const type of ['pointerup','pointercancel','lostpointercapture'])pad.addEventListener(type,event=>{
-    if(pointers.release('move-pad',event.pointerId)){touch.forward=touch.strafe=0;byId('move-thumb').style.transform='';}
+    if(pointers.release('move-pad',event.pointerId)){touch.forward=touch.strafe=0;thumb.style.transform='';rect=null;}
   });
   look.addEventListener('pointerdown',event=>{if(mode!=='playing'||!pointers.capture('look-pad',event.pointerId,look))return;event.preventDefault();lookLast={x:event.clientX,y:event.clientY};});
   look.addEventListener('pointermove',event=>{
@@ -518,7 +565,7 @@ function bindTouch(){
 
 function frame(now){
   frameRequest=0;
-  if(mode==='error'||document.hidden)return;
+  if(mode==='error'||graphicsLost||document.hidden)return;
   const realDt=Math.max(0,(now-last)/1000),dt=Math.min(.1,realDt);last=now;
   try{
     // The illustrated terminal only needs a frame callback while its audio runs.
@@ -527,6 +574,7 @@ function frame(now){
       return;
     }
     frameTime=frameTime?frameTime+(realDt-frameTime)*.05:realDt;
+    if(debugReadout&&mode==='playing')frameSamples.push(realDt*1000);
     const advanceVisuals=mode==='playing';if(advanceVisuals)renderTime+=dt;
     if(mode==='playing'){
       const forward=(keys.has('KeyW')||keys.has('ArrowUp')?1:0)-(keys.has('KeyS')||keys.has('ArrowDown')?1:0)+touch.forward;
@@ -552,23 +600,32 @@ function frame(now){
         audio.encounter?.update(dt,sim.player,sim.enemies,sim.phase==='wave');
         let nearest=40;for(const e of sim.enemies)if(!e.dead)nearest=Math.min(nearest,Math.hypot(e.x-sim.player.x,e.z-sim.player.z));
         audio.update(dt,{health:sim.player.health,round:sim.round,threat:clamp(1-nearest/14,0,1),moving:Math.hypot(sim.player.x-previousX,sim.player.z-previousZ)>.0001,sprinting:sim.player.sprinting,stamina:sim.player.stamina,surface:()=>world.footSurface(sim.player.x,sim.player.z)});
-        hudTimer-=dt;if(hudTimer<=0){updateHud();hudTimer=.08;}
+        hudTimer-=dt;if(hudTimer<=0){updateHud();world.syncStations(sim.stationStates());hudTimer=.08;}
         tutorialTime-=dt;if(tutorialTime<=0)byId('tutorial').classList.add('faded');
         announcementTime-=dt;if(announcementTime<=0)el.announcement.classList.remove('visible');
         hitTime=Math.max(0,hitTime-dt);scoreTime=Math.max(0,scoreTime-dt);damage=Math.max(0,damage-dt*.75);shake=Math.max(0,shake-dt*3);
       }
     }else if(mode==='dead')damage=Math.max(.22,damage-dt*.2);
     const visualDt=advanceVisuals?dt:0;
-    world.syncBarricades(sim.barricades);
-    world.syncStations(sim.stationStates());
-    world.update(visualDt,renderTime,sim.power,settings.reducedMotion,engine.camera.position.z,sim.vault);
-    actors.update(visualDt,{enemies:sim.enemies,projectiles:sim.projectiles,pickups:sim.pickups,player:sim.player,time:renderTime},engine.camera);
-    el.hitmarker.style.opacity=String(clamp(hitTime/.12,0,1));el['score-pop'].style.opacity=String(clamp(scoreTime/.25,0,1));
-    el['damage-flash'].style.opacity=String(damage*(settings.reducedMotion?.06:.18));
-    engine.renderer.info.reset();engine.render(renderTime,damage*(settings.reducedMotion?.3:1));
+    const redraw=mode==='playing'||!engine.frameReady;
+    if(redraw){
+      world.syncBarricades(sim.barricades);
+      world.update(visualDt,renderTime,sim.power,settings.reducedMotion,engine.camera.position.z,sim.vault);
+      actors.update(visualDt,{enemies:sim.enemies,projectiles:sim.projectiles,pickups:sim.pickups,player:sim.player,time:renderTime},engine.camera);
+      bakeStaticShadows();
+    }
+    setStyle(el.hitmarker,'opacity',String(clamp(hitTime/.12,0,1)));setStyle(el['score-pop'],'opacity',String(clamp(scoreTime/.25,0,1)));
+    setStyle(el['damage-flash'],'opacity',String(damage*(settings.reducedMotion?.06:.18)));
+    engine.renderer.info.reset();
+    const hurt=damage*(settings.reducedMotion?.3:1);
+    if(redraw)engine.render(renderTime,hurt);else engine.present(renderTime,hurt);
     if(debugReadout&&now-lastDebug>=1000){
       const info=engine.renderer.info.render,alive=sim.enemies.filter(enemy=>!enemy.dead).length;
-      debugReadout.textContent=`${Math.round(1/Math.max(.001,frameTime))} FPS · ${info.calls} draws · ${info.triangles.toLocaleString('en-US')} tris · ${alive} active enemies · ${mode.toUpperCase()}`;
+      const sorted=frameSamples.sort((a,b)=>a-b);
+      const percentile=p=>sorted[Math.ceil(sorted.length*p)-1]?.toFixed(1);
+      const timing=sorted.length?`${Math.round(1/Math.max(.001,frameTime))} FPS · p95 ${percentile(.95)} ms · p99 ${percentile(.99)} ms · `:'';
+      debugReadout.textContent=`${timing}${info.calls} draws · ${info.triangles.toLocaleString('en-US')} tris · ${alive} active enemies · ${mode.toUpperCase()}`;
+      frameSamples.length=0;
       lastDebug=now;
     }
     if(mode==='playing'||(mode==='dead'&&damage>.22))queueFrame();
@@ -586,15 +643,21 @@ async function boot(){
     engine.renderer.info.autoReset=false;
     await new Promise(resolve=>requestAnimationFrame(resolve));
     byId('load-status').textContent='Constructing Kaltvar research bunker…';
-    world=new BunkerWorld(engine.scene,{quality:settings.quality});
-    audio=new AudioEngine();sim=new Simulation({onEvent:onGameEvent});sim.setWorld(world.collision);
-    actors=new ActorSystem(engine.scene,{quality:settings.quality,gore:settings.gore,simulation:sim});weaponView=new WeaponView(engine.camera);weaponView.setVisible(false);
+    const texturesReady=new Promise(resolve=>{THREE.DefaultLoadingManager.onLoad=resolve;});
+    world=new BunkerWorld(engine.scene,{quality:settings.quality,gore:settings.gore});
+    audio=new AudioEngine();sim=new Simulation({onEvent:onGameEvent,world:world.collision});
+    actors=new ActorSystem(engine.scene,{quality:settings.quality,gore:settings.gore,simulation:sim});weaponView=new WeaponView(engine.camera,engine.viewScene);
     shotDirection=new THREE.Vector3();shotOrigin=new THREE.Vector3();
     flashlight=new THREE.SpotLight(0xdce8db);flashlight.position.set(.09,-.06,.05);flashlight.castShadow=false;
     flashTarget=new THREE.Object3D();flashTarget.position.set(0,-.75,-25);engine.camera.add(flashlight,flashTarget);flashlight.target=flashTarget;flashlight.intensity=0;
-    applySettings();audio.setPaused(true);menuCamera();world.syncStations(sim.stationStates());world.update(0,0,false,settings.reducedMotion);
-    actors.update(0,{enemies:menuEnemies,player:engine.camera.position,time:0},engine.camera);
-    engine.render(0,0);
+    appliedSettings={};applySettings();audio.setPaused(true);
+    yaw=sim.player.yaw;updateCamera(0);world.syncStations(sim.stationStates());world.update(0,0,false,settings.reducedMotion);
+    byId('load-status').textContent='Preparing bunker lighting and surfaces…';
+    await texturesReady;
+    THREE.DefaultLoadingManager.onLoad=undefined;
+    if(graphicsLost)await new Promise(resolve=>canvas.addEventListener('webglcontextrestored',()=>requestAnimationFrame(resolve),{once:true}));
+    const finishWarmup=actors.warmup(sim.player);
+    try{bakeStaticShadows();engine.render(0,0);}finally{finishWarmup();weaponView.setVisible(false);}
     ready=true;document.body.dataset.ready='true';canvas.dataset.ready='true';
     byId('start').disabled=false;byId('start-label').textContent='Enter the bunker';byId('load-status').textContent=isTouch?'SOLO SURVIVAL · TOUCH CONTROLS':'SOLO SURVIVAL · ENDLESS ROUNDS';
     if(debugReadout)debugReadout.textContent='Renderer ready';

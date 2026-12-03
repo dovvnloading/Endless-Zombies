@@ -125,14 +125,15 @@ export function createBunkerLayout() {
 }
 
 export class BunkerWorld {
-  constructor(scene, { quality = 'high' } = {}) {
+  constructor(scene, { quality = 'high', gore = true } = {}) {
     this.scene = scene;
     this.quality = quality;
-    this.gore = true;
+    this.gore = gore;
     this.puddles = [];
     this.random = seeded();
     this.root = new THREE.Group();
     this.root.name = 'Dead Signal / Research Bunker 04';
+    this.root.matrixAutoUpdate = false;
     scene.add(this.root);
     this.batches = new Map();
     this.lights = [];
@@ -156,13 +157,41 @@ export class BunkerWorld {
     this._flushBatches(decalReceivers);
     this._lighting();
     this._atmosphere();
-    this.aftermath = buildAftermath(decalReceivers);
-    this.root.add(this.aftermath);
+    this.decalReceivers = decalReceivers;
+    this.setGore(gore);
     this._mergeStaticMeshes();
     assembleVault(this);
+    this._separateMaterialVariants();
+    const goreMaterials = new Set([this.mat.blood, this.mat.goreBone,
+      this.instancedMaterials.get(this.mat.blood), this.instancedMaterials.get(this.mat.goreBone)].filter(Boolean));
+    this.goreMeshes = [];
+    this.root.traverse(object => {
+      if (object.isMesh && goreMaterials.has(object.material)) {
+        this.goreMeshes.push(object); object.visible = this.gore;
+      }
+    });
     // Layer 2 contains the stationary geometry used to bake local-light shadows.
     this.root.traverse(object => { if (!object.userData.dynamic && !object.userData.dynamicShadow) object.layers.enable(2); });
     this.setQuality(quality);
+  }
+
+  _separateMaterialVariants() {
+    const regular = new Set();
+    this.root.traverse(object => {
+      if (object.isMesh && !object.isInstancedMesh) regular.add(object.material);
+    });
+    this.instancedMaterials = new Map();
+    this.root.traverse(object => {
+      if (!object.isInstancedMesh || !regular.has(object.material)) return;
+      const original = object.material;
+      if (!this.instancedMaterials.has(original)) {
+        const variant = original.clone();
+        variant.onBeforeCompile = original.onBeforeCompile;
+        variant.customProgramCacheKey = original.customProgramCacheKey;
+        this.instancedMaterials.set(original, variant);
+      }
+      object.material = this.instancedMaterials.get(original);
+    });
   }
 
   _mergeStaticMeshes() {
@@ -174,7 +203,7 @@ export class BunkerWorld {
       if (!mesh.isMesh || mesh.isInstancedMesh || mesh.isSkinnedMesh || Array.isArray(mesh.material)) continue;
       if (mesh.material.transparent || mesh.material.isShaderMaterial || mesh.userData.dynamic) continue;
       if (mesh.geometry.morphAttributes.position || mesh.geometry.attributes.skinIndex) continue;
-      const key = `${mesh.material.uuid}/${mesh.castShadow}/${mesh.receiveShadow}/${mesh.renderOrder}`;
+      const key = `${mesh.material.uuid}/${mesh.castShadow}/${mesh.receiveShadow}/${mesh.renderOrder}/${this.locationLabel(mesh.position.z)}`;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(mesh);
       eligible++;
@@ -184,16 +213,18 @@ export class BunkerWorld {
       if (meshes.length < 2) continue;
       const geometries = meshes.map((mesh) => {
         mesh.updateMatrix();
-        const geometry = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+        const geometry = mesh.geometry.clone();
         geometry.applyMatrix4(mesh.matrix);
         if (!geometry.attributes.normal) geometry.computeVertexNormals();
         return geometry;
       });
       const vertexCount = geometries.reduce((count, geometry) => count + geometry.attributes.position.count, 0);
+      const indexCount = geometries.reduce((count, geometry) => count + (geometry.index?.count ?? geometry.attributes.position.count), 0);
+      const indices = new (vertexCount > 65535 ? Uint32Array : Uint16Array)(indexCount);
       const positions = new Float32Array(vertexCount * 3);
       const normals = new Float32Array(vertexCount * 3);
       const uvs = new Float32Array(vertexCount * 2);
-      let offset = 0;
+      let offset = 0, indexOffset = 0;
       for (const geometry of geometries) {
         const position = geometry.attributes.position;
         const normal = geometry.attributes.normal;
@@ -208,16 +239,23 @@ export class BunkerWorld {
           normals[target * 3 + 2] = normal.getZ(i);
           if (uv) { uvs[target * 2] = uv.getX(i); uvs[target * 2 + 1] = uv.getY(i); }
         }
+        if (geometry.index) {
+          for (const index of geometry.index.array) indices[indexOffset++] = offset + index;
+        } else {
+          for (let i = 0; i < position.count; i++) indices[indexOffset++] = offset + i;
+        }
         offset += position.count;
         geometry.dispose();
       }
       const geometry = new THREE.BufferGeometry();
+      geometry.setIndex(new THREE.BufferAttribute(indices, 1));
       geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
       geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
       geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
       geometry.computeBoundingBox(); geometry.computeBoundingSphere();
       const first = meshes[0];
       const combined = new THREE.Mesh(geometry, first.material);
+      combined.matrixAutoUpdate = false;
       combined.name = `Static geometry / ${meshes.length} merged meshes`;
       combined.castShadow = first.castShadow;
       combined.receiveShadow = first.receiveShadow;
@@ -315,20 +353,29 @@ export class BunkerWorld {
     for (const [material, cells] of this.batches) {
       if (material.isMeshStandardMaterial && material !== this.mat.blood && material !== this.mat.goreBone)
         for (const cell of cells) if (!cell.rotation && cell.y-cell.sy/2 < 5) decalReceivers.push(cell);
-      const mesh = new THREE.InstancedMesh(BOX, material, cells.length);
-      mesh.name = `Voxel batch / ${cells.length} cells`;
-      cells.forEach((c, i) => {
-        dummy.position.set(c.x, c.y, c.z);
-        dummy.scale.set(c.sx, c.sy, c.sz);
-        dummy.rotation.set(0, c.rotation, 0);
-        dummy.updateMatrix();
-        mesh.setMatrixAt(i, dummy.matrix);
-        color.setRGB(c.tint, c.tint, c.tint);
-        mesh.setColorAt(i, color);
-      });
-      mesh.castShadow = true; mesh.receiveShadow = true;
-      mesh.computeBoundingSphere();
-      this.root.add(mesh); this.instances.push(mesh);
+      const sectors = new Map();
+      for (const cell of cells) {
+        const sector = this.locationLabel(cell.z);
+        if (!sectors.has(sector)) sectors.set(sector, []);
+        sectors.get(sector).push(cell);
+      }
+      for (const batch of sectors.values()) {
+        const mesh = new THREE.InstancedMesh(BOX.clone(), material, batch.length);
+        mesh.name = `Voxel batch / ${batch.length} cells`;
+        mesh.matrixAutoUpdate = false;
+        batch.forEach((c, i) => {
+          dummy.position.set(c.x, c.y, c.z);
+          dummy.scale.set(c.sx, c.sy, c.sz);
+          dummy.rotation.set(0, c.rotation, 0);
+          dummy.updateMatrix();
+          mesh.setMatrixAt(i, dummy.matrix);
+          color.setRGB(c.tint, c.tint, c.tint);
+          mesh.setColorAt(i, color);
+        });
+        mesh.castShadow = true; mesh.receiveShadow = true;
+        mesh.computeBoundingSphere();
+        this.root.add(mesh); this.instances.push(mesh);
+      }
     }
     this.batches.clear();
   }
@@ -981,7 +1028,7 @@ export class BunkerWorld {
   }
 
   update(dt, time, power = false, reducedMotion = false, viewZ = 0, vaultState = null) {
-    dt = Math.max(0, Math.min(Number(dt) || 0, 0.05));
+    dt = Math.max(0, Math.min(Number(dt) || 0, 0.1));
     time = Number(time) || 0;
     updateWaterworksLights(this,viewZ);
     this.vaultGroup.visible=viewZ < -38;
@@ -1008,14 +1055,13 @@ export class BunkerWorld {
       p.light.intensity = p.intensity * powered * pulse;
       if (p.glow) p.glow.material.opacity = 0.45 * Math.min(powered, 1.3);
     }
-    for (let i = 0; i < this.dustCount; i++) {
+    for (let i = 0; dt > 0 && i < this.dustCount; i++) {
       const j = i * 3;
       this.dustPositions[j] += Math.sin(time * 0.3 + i) * dt * 0.045 * motion;
       this.dustPositions[j + 1] += this.dustSpeeds[i] * dt * motion;
       if (this.dustPositions[j + 1] > 9) this.dustPositions[j + 1] = 0.1;
     }
-    this.dust.geometry.attributes.position.needsUpdate = true;
-    for (let i = 0; i < this.emberCount; i++) {
+    for (let i = 0; dt > 0 && i < this.emberCount; i++) {
       const j = i * 3, phase = this.emberSeeds[i * 2], speed = this.emberSeeds[i * 2 + 1];
       this.emberPositions[j] += Math.sin(time * 1.7 + phase) * dt * 0.18 * motion;
       this.emberPositions[j + 1] += speed * dt * motion;
@@ -1026,7 +1072,10 @@ export class BunkerWorld {
         this.emberPositions[j + 2] = -15.03;
       }
     }
-    this.embers.geometry.attributes.position.needsUpdate = true;
+    if (dt > 0) for (const [points, count] of [[this.dust, this.dustCount], [this.embers, this.emberCount]]) {
+      const attribute = points.geometry.attributes.position;
+      attribute.clearUpdateRanges(); attribute.addUpdateRange(0, count * 3); attribute.needsUpdate = true;
+    }
     this.flameSeed.forEach((seed, i) => {
       const height = 0.15 + (0.5 + 0.5 * Math.sin(time * 8 * motion + seed.phase)) * 0.65;
       dummy.position.set(seed.x, 0.88 + height * 0.5, seed.z);
@@ -1043,7 +1092,32 @@ export class BunkerWorld {
     // Bone-colored medical equipment keeps its independent, visible material.
     this.mat.blood.visible = this.gore;
     this.mat.goreBone.visible = this.gore;
+    for (const material of [this.mat.blood, this.mat.goreBone]) {
+      const variant = this.instancedMaterials?.get(material);
+      if (variant) variant.visible = this.gore;
+    }
+    for (const mesh of this.goreMeshes || []) mesh.visible = this.gore;
+    if (this.gore && !this.aftermath) {
+      this.aftermath = buildAftermath(this.decalReceivers);
+      this.root.add(this.aftermath);
+      this.decalReceivers = null;
+    }
     if (this.aftermath) this.aftermath.visible = this.gore;
+  }
+
+  shadowLights() {
+    return [this.fireLight, ...this.practicals.map(p => p.light), this.moon, this.receivingSkylight].filter(Boolean);
+  }
+
+  hasPendingStaticShadows() {
+    return this.shadowLights().some(light => light.castShadow && !light.shadow.autoUpdate && light.shadow.needsUpdate);
+  }
+
+  releaseShadowMaps() {
+    for (const {shadow} of this.shadowLights()) {
+      shadow.map?.dispose(); shadow.mapPass?.dispose();
+      shadow.map = null; shadow.mapPass = null;
+    }
   }
 
   setQuality(quality = 'high') {
@@ -1066,7 +1140,17 @@ export class BunkerWorld {
       light.shadow.needsUpdate = !low && !light.shadow.map;
     }
     if (this.moon) this.moon.castShadow = !low;
-    if (this.receivingSkylight) this.receivingSkylight.castShadow = !low;
+    if (this.receivingSkylight) {
+      this.receivingSkylight.castShadow = !low;
+      this.receivingSkylight.shadow.needsUpdate = !low && !this.receivingSkylight.shadow.map;
+    }
+    if (low) this.releaseShadowMaps();
+    for (const material of [this.receiving.print, this.receiving.poster, this.receiving.archive]) {
+      for (const variant of [material, this.instancedMaterials.get(material)].filter(Boolean)) {
+        const bumpMap = low ? null : variant.map;
+        if (variant.bumpMap !== bumpMap) { variant.bumpMap = bumpMap; variant.needsUpdate = true; }
+      }
+    }
     if (this.shafts) this.shafts.forEach((s, i) => { s.visible = !low || i === 0; });
   }
 }

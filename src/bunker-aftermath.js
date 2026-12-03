@@ -1,6 +1,7 @@
 import * as THREE from '../vendor/three.module.js';
-import { projectBlood } from './blood-projection.js';
+import { indexBloodReceivers, projectBlood } from './blood-projection.js';
 import { buildRouteRemains } from './route-remains.js';
+import { assetUrl } from './asset-url.js';
 
 // All painted transfers share one atlas and one draw. Dimensions are the full
 // transfer including its transparent margin. The spill is placed against each
@@ -13,8 +14,9 @@ export function buildAftermath(receivers) {
   root.name = 'Aftermath / triage, freight line and cable gallery';
   const positions = [], normals = [], uvs = [];
   const output = { positions, normals, uvs };
+  const candidates = indexBloodReceivers(receivers);
   function stamp(type, x, y, z, width, height, normal, roll, mirror = false) {
-    projectBlood(receivers,output,type,x,y,z,width,height,normal,roll,mirror);
+    projectBlood(candidates,output,type,x,y,z,width,height,normal,roll,mirror);
   }
   const floor = (type,x,z,width,depth,angle=0,mirror=false,level=.057) =>
     stamp(type,x,level,z,width,depth,[0,1,0],angle,mirror);
@@ -166,8 +168,7 @@ export function buildAftermath(receivers) {
   geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));
   const loader = new THREE.TextureLoader();
   function loadAtlas(filename) {
-    const url = new URL('../assets/'+filename,import.meta.url);
-    url.search = new URL(import.meta.url).search;
+    const url = assetUrl(filename);
     const texture = loader.load(url.href);
     texture.anisotropy = 8;
     return texture;

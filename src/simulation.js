@@ -114,6 +114,36 @@ function footprintBlocked(a, b, box, radius) {
 const NAV_STEPS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]];
 const ENEMY_RADII = [0.32, 0.47];
 const GRENADE_RADIUS = 0.12;
+const COLLISION_CELL_SIZE = 4;
+
+function* cellsIn(minX, maxX, minZ, maxZ) {
+  if (![minX, maxX, minZ, maxZ].every(Number.isFinite)) return;
+  for (let x = Math.floor(minX / COLLISION_CELL_SIZE); x <= Math.floor(maxX / COLLISION_CELL_SIZE); x++)
+    for (let z = Math.floor(minZ / COLLISION_CELL_SIZE); z <= Math.floor(maxZ / COLLISION_CELL_SIZE); z++) {
+      const key = x + ',' + z;
+      yield key;
+    }
+}
+
+function indexBox(cells, box, pad = 0) {
+  for (const key of cellsIn(box.minX - pad, box.maxX + pad, box.minZ - pad, box.maxZ + pad)) {
+    if (!cells.has(key)) cells.set(key, []);
+    cells.get(key).push(box);
+  }
+}
+
+function* nearbyBoxes(cells, a, b, radius = 0) {
+  const minX = Math.min(a.x, b.x) - radius, maxX = Math.max(a.x, b.x) + radius;
+  const minZ = Math.min(a.z, b.z) - radius, maxZ = Math.max(a.z, b.z) + radius;
+  const seen = Math.floor(minX / COLLISION_CELL_SIZE) === Math.floor(maxX / COLLISION_CELL_SIZE) &&
+    Math.floor(minZ / COLLISION_CELL_SIZE) === Math.floor(maxZ / COLLISION_CELL_SIZE) ? null : new Set();
+  for (const key of cellsIn(minX, maxX, minZ, maxZ))
+    for (const box of cells.get(key) || []) {
+      if (seen?.has(box)) continue;
+      seen?.add(box);
+      yield box;
+    }
+}
 
 // Sweep the grenade's conservative box-shaped clearance envelope through
 // static geometry. Return the entering face and normalized impact time.
@@ -139,11 +169,11 @@ function sweepBox(origin, delta, box, radius, detectOverlap = false) {
 }
 
 export class Simulation {
-  constructor({ random = Math.random, onEvent = () => {} } = {}) {
+  constructor({ random = Math.random, onEvent = () => {}, world = DEFAULT_WORLD } = {}) {
     this.random = random;
     this.onEvent = onEvent;
     this._serial = 0;
-    this.setWorld(DEFAULT_WORLD);
+    this.setWorld(world);
     this.reset();
   }
 
@@ -160,22 +190,36 @@ export class Simulation {
       playerStart: { x: (bounds.minX + bounds.maxX) / 2, z: bounds.maxZ - 4, yaw: 0, ...(world.playerStart || {}) },
     };
     this.generators = this.world.stations.filter(s => s.type === 'generator' || s.type === 'power');
-    // Local broad phase for short particle and grenade sweeps. Overlapping cells share surfaces.
-    this.surfaceCells = new Map();
-    for (const box of [...this.world.obstacles, ...this.world.shotObstacles]) {
-      if (box.movementOnly) continue;
-      const pad = box.rotation ? Math.max(box.maxX-box.minX, box.maxZ-box.minZ)*Math.abs(Math.sin(box.rotation)) : 0;
-      for (let x = Math.floor((box.minX-pad)/4); x <= Math.floor((box.maxX+pad)/4); x++)
-        for (let z = Math.floor((box.minZ-pad)/4); z <= Math.floor((box.maxZ+pad)/4); z++) {
-          const key = x + ',' + z;
-          if (!this.surfaceCells.has(key)) this.surfaceCells.set(key, []);
-          this.surfaceCells.get(key).push(box);
-        }
-    }
+    this._indexCollision();
     this._buildNavigation();
     this._resetBarricades();
     if (this.player && this.phase === 'menu') this._placePlayer();
     return this;
+  }
+
+  _indexCollision() {
+    const { obstacles, shotObstacles } = this.world;
+    this.indexedObstacles = obstacles;
+    this.indexedShotObstacles = shotObstacles;
+    this.indexedObstacleCount = obstacles.length;
+    this.indexedShotObstacleCount = shotObstacles.length;
+    this.movementCells = new Map();
+    for (const box of obstacles) indexBox(this.movementCells, box);
+    this.surfaceCells = new Map();
+    this.surfaceOrder = new Map();
+    for (const box of [...obstacles, ...shotObstacles]) {
+      if (box.movementOnly) continue;
+      const rotationPad = box.rotation ? Math.max(box.maxX-box.minX, box.maxZ-box.minZ)*Math.abs(Math.sin(box.rotation)) : 0;
+      const radiusPad = box.radius ? Math.max(0, box.radius - Math.min(box.maxX-box.minX, box.maxZ-box.minZ) / 2) : 0;
+      this.surfaceOrder.set(box, this.surfaceOrder.size);
+      indexBox(this.surfaceCells, box, Math.max(rotationPad, radiusPad));
+    }
+  }
+
+  _ensureCollisionIndex() {
+    const { obstacles, shotObstacles } = this.world;
+    if (obstacles !== this.indexedObstacles || obstacles.length !== this.indexedObstacleCount ||
+        shotObstacles !== this.indexedShotObstacles || shotObstacles.length !== this.indexedShotObstacleCount) this._indexCollision();
   }
 
   _surfaceActive(box) {
@@ -183,19 +227,53 @@ export class Simulation {
       this.barricades.some(b => b.id === box.barrierId && box.plankIndex < b.integrity));
   }
 
-  sweepEnvironment(p, d, radius, detectOverlap = false) {
-    let first = null;
-    const minX = Math.floor((Math.min(p.x,p.x+d.x)-radius)/4), maxX = Math.floor((Math.max(p.x,p.x+d.x)+radius)/4);
-    const minZ = Math.floor((Math.min(p.z,p.z+d.z)-radius)/4), maxZ = Math.floor((Math.max(p.z,p.z+d.z)+radius)/4);
-    for (let x = minX; x <= maxX; x++) for (let z = minZ; z <= maxZ; z++) {
-      const boxes = this.surfaceCells.get(x + ',' + z);
-      if (!boxes) continue;
-      for (const box of boxes) {
-        if (p.y + Math.max(0,d.y) + radius < (box.minY ?? 0) ||
-            p.y + Math.min(0,d.y) - radius > (box.maxY ?? 4) || !this._surfaceActive(box)) continue;
-        const hit = box.radius ? cylinderHit(p,d,box,radius,1) : sweepBox(p,d,box,radius,detectOverlap);
-        if (hit && (!first || hit.t < first.t)) first = hit;
+  _raycastWorld(origin, ray, range) {
+    const size = COLLISION_CELL_SIZE;
+    let x = Math.floor(origin.x / size), z = Math.floor(origin.z / size);
+    const stepX = Math.sign(ray.x), stepZ = Math.sign(ray.z);
+    const strideX = stepX ? size / Math.abs(ray.x) : Infinity;
+    const strideZ = stepZ ? size / Math.abs(ray.z) : Infinity;
+    let crossX = stepX ? ((x + Number(stepX > 0)) * size - origin.x) / ray.x : Infinity;
+    let crossZ = stepZ ? ((z + Number(stepZ > 0)) * size - origin.z) / ray.z : Infinity;
+    let nearest = range, obstacle = null;
+    const seen = new Set();
+    const visit = (ix, iz) => {
+      for (const box of this.surfaceCells.get(ix + ',' + iz) || []) {
+        if (seen.has(box)) continue;
+        seen.add(box);
+        if (!this._surfaceActive(box)) continue;
+        const hit = surfaceRay(origin, ray, box, nearest);
+        if (hit < nearest || (obstacle && hit === nearest && this.surfaceOrder.get(box) < this.surfaceOrder.get(obstacle))) {
+          nearest = hit; obstacle = box;
+        }
       }
+    };
+    visit(x, z);
+    while (Math.min(crossX, crossZ) <= nearest) {
+      if (crossX === crossZ) {
+        // The exact corner may belong to a third cell on a mixed-sign ray.
+        visit(x + Number(stepX > 0), z + Number(stepZ > 0));
+        x += stepX; z += stepZ; crossX += strideX; crossZ += strideZ;
+      } else if (crossX < crossZ) {
+        x += stepX; crossX += strideX;
+      } else {
+        z += stepZ; crossZ += strideZ;
+      }
+      visit(x, z);
+    }
+    return { nearest, obstacle };
+  }
+
+  sweepEnvironment(p, d, radius, detectOverlap = false) {
+    this._ensureCollisionIndex();
+    let first = null;
+    const end = { x:p.x+d.x, z:p.z+d.z };
+    // A rotated box expands along its local axes for the swept sphere.
+    for (const box of nearbyBoxes(this.surfaceCells, p, end, radius * Math.SQRT2)) {
+      if (p.y + Math.max(0,d.y) + radius < (box.minY ?? 0) ||
+          p.y + Math.min(0,d.y) - radius > (box.maxY ?? 4) || !this._surfaceActive(box)) continue;
+      const hit = box.radius ? cylinderHit(p,d,box,radius,1) : sweepBox(p,d,box,radius,detectOverlap);
+      if (hit && (!first || hit.t < first.t)) first = hit;
     }
     return first;
   }
@@ -580,19 +658,14 @@ export class Simulation {
     origin = origin || { x: this.player.x, y: this.player.y, z: this.player.z };
     direction = this._normal(direction || this._lookDirection());
     if (!direction) return false;
+    this._ensureCollisionIndex();
     weapon.ammo--; this.shotCooldown = weapon.interval; this.shotsFired++;
     const spread = aiming ? weapon.aimSpread : weapon.spread;
     const traces = [], shotCache = new Map(); let shotConnected = false;
-    // The same integrity count controls visible planks and their ray blockers.
-    // Resolve dynamic surfaces once per shot, not once per shotgun pellet.
-    const obstacles = [...this.world.obstacles, ...this.world.shotObstacles].filter(o => this._surfaceActive(o));
     for (let pellet = 0; pellet < weapon.pellets; pellet++) {
       const ray = this._spread(direction, spread);
-      let nearest = weapon.range, hitEnemy = null, contact = null, worldHit = null;
-      for (const obstacle of obstacles) {
-        const hit = surfaceRay(origin, ray, obstacle, nearest);
-        if (hit < nearest) { nearest = hit; worldHit = obstacle; }
-      }
+      const worldHit = this._raycastWorld(origin, ray, weapon.range);
+      let nearest = worldHit.nearest, hitEnemy = null, contact = null;
       for (const enemy of this.enemies) {
         if (enemy.dead) continue;
         const hit = intersectInfected(enemy,origin,ray,nearest,shotCache);
@@ -607,7 +680,7 @@ export class Simulation {
         this._damageEnemy(hitEnemy, weapon.damage * (weapon.upgraded ? 1.85 : 1) * locationScale * falloff, { headshot, position, direction: ray, source: weapon.id, contact });
       }
       traces.push({ origin: { ...origin }, end: position, hit: !!hitEnemy, headshot,
-        impact: hitEnemy ? 'enemy' : worldHit ? 'world' : 'range', material: !hitEnemy && worldHit ? worldHit.soundMaterial || 'masonry' : null, enemyId: hitEnemy?.id ?? null, region:contact?.region });
+        impact: hitEnemy ? 'enemy' : worldHit.obstacle ? 'world' : 'range', material: !hitEnemy && worldHit.obstacle ? worldHit.obstacle.soundMaterial || 'masonry' : null, enemyId: hitEnemy?.id ?? null, region:contact?.region });
     }
     if (shotConnected) this.shotsHit++;
     this._emit('shoot', { weapon: weapon.id, weaponId: weapon.id, upgraded: weapon.upgraded, origin: { ...origin }, direction: { ...direction }, aiming, traces, hits: traces.filter(t => t.hit), endPoint: traces[0].end, ammo: weapon.ammo });
@@ -755,8 +828,9 @@ export class Simulation {
   }
 
   _blastClear(origin, target) {
+    this._ensureCollisionIndex();
     const direction = { x: target.x - origin.x, y: target.y - origin.y, z: target.z - origin.z };
-    return ![...this.world.obstacles, ...this.world.shotObstacles].some(o => this._surfaceActive(o) && surfaceRay(origin, direction, o, 1) < 1);
+    return !this._raycastWorld(origin, direction, 1).obstacle;
   }
 
   _explode(grenade) {
@@ -919,7 +993,9 @@ export class Simulation {
   _walkable(x, z, radius = 0.34) {
     const b = this.world.bounds;
     if (x < b.minX + radius || x > b.maxX - radius || z < b.minZ + radius || z > b.maxZ - radius) return false;
-    for (const o of this.world.obstacles) {
+    this._ensureCollisionIndex();
+    const p = { x, z };
+    for (const o of nearbyBoxes(this.movementCells, p, p, radius)) {
       const cx = clamp(x, o.minX, o.maxX), cz = clamp(z, o.minZ, o.maxZ);
       if ((x - cx) ** 2 + (z - cz) ** 2 < radius * radius) return false;
     }
@@ -938,14 +1014,19 @@ export class Simulation {
   _lineOpen(a, b, radius = 0) {
     const length = distance(a, b);
     if (length < 0.001) return true;
+    this._ensureCollisionIndex();
     const direction = { x: (b.x - a.x) / length, y: 0, z: (b.z - a.z) / length };
     const origin = { x: a.x, y: 1, z: a.z };
-    return !this.world.obstacles.some(o => rayBox(origin, direction, { minX: o.minX - radius, maxX: o.maxX + radius, minZ: o.minZ - radius, maxZ: o.maxZ + radius, minY: -1, maxY: 10 }, length) < length);
+    for (const o of nearbyBoxes(this.movementCells, a, b, radius))
+      if (rayBox(origin, direction, { minX: o.minX - radius, maxX: o.maxX + radius, minZ: o.minZ - radius, maxZ: o.maxZ + radius, minY: -1, maxY: 10 }, length) < length) return false;
+    return true;
   }
 
   _pathOpen(a, b, radius) {
-    return this._walkable(a.x, a.z, radius) && this._walkable(b.x, b.z, radius) &&
-      !this.world.obstacles.some(o => footprintBlocked(a, b, o, radius));
+    if (!this._walkable(a.x, a.z, radius) || !this._walkable(b.x, b.z, radius)) return false;
+    for (const box of nearbyBoxes(this.movementCells, a, b, radius))
+      if (footprintBlocked(a, b, box, radius)) return false;
+    return true;
   }
 
   _buildNavigation() {
@@ -973,7 +1054,7 @@ export class Simulation {
           links[i] |= 1 << k; links[next] |= 1 << (k + 1);
         }
       }
-      return { radius, grid, links, flow };
+      return { radius, grid, links, flow, queue: new Int32Array(size) };
     });
     // Preserve the normal-enemy grid view used by the regression suite.
     this._grid = this._navigation[0].grid; this._flow = this._navigation[0].flow;
@@ -1018,23 +1099,33 @@ export class Simulation {
     this._flowPosition = { x: this.player.x, z: this.player.z };
     this._flowTimer = 0.3;
     for (const nav of this._navigation) {
-      const { grid, links, flow, radius } = nav;
+      const { grid, links, flow, radius, queue } = nav;
       flow.fill(-1);
-      const queue = new Int32Array(grid.length);
       let head = 0, tail = 0;
       const reach = radius > 0.32 ? 1.55 : 1.25;
       // Seed attack-accessible positions rather than an arbitrary nearest cell
       // (which may lie through a wall or in a passage too narrow for a brute).
-      let closest = -1, best = Infinity;
-      for (let i = 0; i < grid.length; i++) {
-        if (!grid[i]) continue;
-        const p = this._cellCenter(i), d = distance(p, this.player);
-        if (d >= reach && d >= best) continue;
-        if (!this._lineOpen(p, this.player, 0.05)) continue;
-        if (d < best) { closest = i; best = d; }
-        if (d < reach) { flow[i] = 0; queue[tail++] = i; }
+      const first = this._cell(this.player.x - reach, this.player.z - reach);
+      const last = this._cell(this.player.x + reach, this.player.z + reach);
+      for (let row = Math.floor(first / this._gridWidth); row <= Math.floor(last / this._gridWidth); row++) {
+        for (let col = first % this._gridWidth; col <= last % this._gridWidth; col++) {
+          const i = row * this._gridWidth + col;
+          if (!grid[i]) continue;
+          const p = this._cellCenter(i);
+          if (distance(p, this.player) >= reach || !this._lineOpen(p, this.player, 0.05)) continue;
+          flow[i] = 0; queue[tail++] = i;
+        }
       }
-      if (!tail && closest >= 0) { flow[closest] = 0; queue[tail++] = closest; }
+      if (!tail) {
+        let closest = -1, best = Infinity;
+        for (let i = 0; i < grid.length; i++) {
+          if (!grid[i]) continue;
+          const p = this._cellCenter(i), d = distance(p, this.player);
+          if (d >= best || !this._lineOpen(p, this.player, 0.05)) continue;
+          closest = i; best = d;
+        }
+        if (closest >= 0) { flow[closest] = 0; queue[tail++] = closest; }
+      }
       while (head < tail) {
         const current = queue[head++];
         for (let k = 0; k < NAV_STEPS.length; k++) {

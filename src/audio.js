@@ -62,9 +62,16 @@ export class AudioEngine {
           : null;
         if (!AudioContextType) return false;
         this.context = new AudioContextType({ latencyHint: 'interactive' });
+      }
+      // Claim user activation immediately. Let input dispatch and the game's
+      // Start transition finish before synthesizing the shared audio buffers.
+      const resumed = this.context.state === 'suspended' ? this.context.resume().catch(() => {}) : null;
+      if (!this.buffers) {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        if (this.disposed) return false;
         this._buildGraph();
       }
-      if (this.context.state === 'suspended') await this.context.resume();
+      await resumed;
       this._applyGain();
       return this.context.state === 'running';
     } catch (error) {
@@ -245,6 +252,7 @@ export class AudioEngine {
   }
 
   setPaused(paused) {
+    clearTimeout(this.pauseTimer);
     this.paused = Boolean(paused);
     if (this.paused) this.encounter?.pause(); else this.encounter?.resume();
     if (this.paused) {
@@ -255,11 +263,19 @@ export class AudioEngine {
     const now = this.context.currentTime;
     this.gameGate.gain.cancelScheduledValues(now);
     this.gameGate.gain.setTargetAtTime(this.paused ? 0 : 1, now, 0.045);
+    if (this.paused && this.context.suspend) {
+      // Allow the pause gate's envelope to reach silence before suspending DSP.
+      this.pauseTimer = setTimeout(() => {
+        if (this.paused && this.context?.state === 'running') void this.context.suspend().catch(() => {});
+      }, 225);
+    } else if (!this.paused && this.context.state === 'suspended' && !this._unlocking) {
+      void this.context.resume().catch(() => {});
+    }
     this.stepClock = 0.15;
   }
 
   _ready() {
-    return this.context && this.context.state === 'running' && !this.paused && !this.disposed;
+    return this.buffers && this.context?.state === 'running' && !this.paused && !this.muted && this.volume > 0 && !this.disposed;
   }
 
   resetWeaponHandling() {
@@ -476,10 +492,15 @@ export class AudioEngine {
     const healthPressure = clamp((48 - Number(health)) / 48, 0, 1);
     this.unhealthy = healthPressure;
     const now = this.context.currentTime;
-    this.air.gain.gain.setTargetAtTime(0.018 + danger * 0.025, now, 1.2);
-    this.wind.filter.frequency.setTargetAtTime(340 + danger * 240, now, 1.0);
-    for (const drone of this.drones) {
-      drone.gain.gain.setTargetAtTime(drone.volume * (1 + danger * 0.6 + Math.min(round, 20) * 0.015), now, 1.0);
+    if (this.ambientDanger !== danger) {
+      this.air.gain.gain.setTargetAtTime(0.018 + danger * 0.025, now, 1.2);
+      this.wind.filter.frequency.setTargetAtTime(340 + danger * 240, now, 1.0);
+      this.ambientDanger = danger;
+    }
+    const droneLevel = 1 + danger * 0.6 + Math.min(round, 20) * 0.015;
+    if (this.droneLevel !== droneLevel) {
+      for (const drone of this.drones) drone.gain.gain.setTargetAtTime(drone.volume * droneLevel, now, 1.0);
+      this.droneLevel = droneLevel;
     }
     if (moving) {
       this.stepClock -= dt;
@@ -630,6 +651,7 @@ export class AudioEngine {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    clearTimeout(this.pauseTimer);
     this.encounter?.stop();
     this.resetWeaponHandling();
     for (const voice of [...this.voices]) voice.finish();

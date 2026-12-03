@@ -13,6 +13,7 @@ test('the archive preserves its patient impression and timing with reduced motio
   art.quality('low');
   art.update(.1,false,{westCut:true});
   assert.equal(art.impression.visible,false);
+  assert.equal(art.points.geometry.drawRange.count,300);
   art.update(.1,true,{pulse:3.4});
   assert.equal(art.points.geometry.drawRange.count,450);
   assert.equal(art.impression.visible,true);
@@ -21,6 +22,7 @@ test('the archive preserves its patient impression and timing with reduced motio
   assert.equal(art.uniforms.clock.value,.1);
   art.update(.1,true,{pulse:0});
   assert.equal(art.impression.visible,false);
+  assert.equal(art.points.geometry.drawRange.count,300);
 });
 
 test('the goggle mount reverses in place and powers the tube only at the eye', () => {

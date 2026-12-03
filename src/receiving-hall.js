@@ -650,7 +650,7 @@ export function buildReceivingHall(w) {
 export function lightReceivingHall(w) {
   const dome=new THREE.Mesh(new THREE.SphereGeometry(118,48,18,0,tau,0,Math.PI*.54),
     new THREE.MeshBasicMaterial({map:w.receiving.skyMap,color:0x94a5b9,side:THREE.BackSide,fog:false,depthWrite:false}));
-  dome.name='Clouds above Kaltvar';dome.rotation.y=-1.87;dome.renderOrder=-10;w.scene.add(dome);
+  dome.name='Clouds above Kaltvar';dome.rotation.y=-1.87;dome.renderOrder=100;w.scene.add(dome);
   const southernSpots=[];
   for(const f of lamps) {
     const light=new THREE.SpotLight(f.color,f.power,f.reach,.94,.7,2);
