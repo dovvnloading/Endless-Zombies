@@ -37,6 +37,7 @@ test('pausing a wax recording resumes at the same groove and a new run clears it
     createBufferSource:()=>({playbackRate:{},connect(){},disconnect(){},stop(){},start(when,offset){starts.push(offset);}})};
   const audio=Object.assign(Object.create(EncounterAudio.prototype),{
     context,running:true,buffers:new Map([['vault-playback',{duration:5.4}]]),
+    pending:new Map(),requestedBeds:new Map(),
     active:new Set(),nextCue:new Map(),playbackDuck:{gain:envelope},musicGain:{gain:envelope},
     music:{pause(){},play:()=>Promise.resolve()},radio:{pause(){},reset(){}},ambience:{stop(){}},
   });

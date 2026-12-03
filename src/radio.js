@@ -11,12 +11,13 @@ export const radioCues = {
 };
 
 export class RadioChannel {
-  constructor(context, output, musicDuck, buffers, sceneDuck) {
+  constructor(context, output, musicDuck, buffers, sceneDuck, isLoading) {
     this.context = context;
     this.output = output;
     this.musicDuck = musicDuck;
     this.sceneDuck = sceneDuck;
     this.buffers = buffers;
+    this.isLoading = isLoading;
     this.reset();
   }
   reset() {
@@ -52,8 +53,8 @@ export class RadioChannel {
   }
   update() {
     if (!this.current) {
+      if (!this.queue.length || this.isLoading?.(this.queue[0])) return;
       this.current = this.queue.shift();
-      if (!this.current) return;
       this.offset = 0;
     }
     const now = this.context.currentTime, cue = radioCues[this.current];

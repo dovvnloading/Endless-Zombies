@@ -654,7 +654,7 @@ export class AudioEngine {
     if (this.disposed) return;
     this.disposed = true;
     clearTimeout(this.pauseTimer);
-    this.encounter?.stop();
+    this.encounter?.dispose();
     this.resetWeaponHandling();
     for (const voice of [...this.voices]) voice.finish();
     this.transientRoutes.length = 0;

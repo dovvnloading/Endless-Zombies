@@ -1,8 +1,14 @@
 import { RadioChannel, radioCues } from './radio.js';
-import { BunkerAmbience, productionEffects, playProductionEvent, roomBeds } from './sound-design.js';
+import { BunkerAmbience, productionEffects, playProductionEvent, roomBedTail, roomBeds } from './sound-design.js';
 import { assetUrl } from './asset-url.js';
 const effects = ['duct-answer', 'shambler-breath', 'runner-inhale', 'brute-call', 'breach', 'wet-impact', 'contactor', 'carrier-bed',
   'board-knock', 'board-strain', 'attack-bark', 'attack-rasp', ...productionEffects, 'crawler-drag', 'kennel-snarl', 'mutant-strain'];
+const firstContact = ['radio-opening', 'report-pistol', 'step-stone', 'step-stone-return', 'lamp',
+  'carrier-bed', 'bunker-air', 'duct-answer', 'attack-bark', 'attack-rasp'];
+const openingCues = new Set(firstContact);
+const interfaceEffects = ['selector', 'manual-paper'];
+const runEffects = [...new Set([...firstContact, ...Object.keys(radioCues).map(key => 'radio-' + key), ...effects])];
+const decodeConcurrency = 5;
 
 function asset(name) {
   return assetUrl('audio/' + name).href;
@@ -13,7 +19,8 @@ export class EncounterAudio {
     this.context = context;
     this.buffers = new Map();
     this.pending = new Map();
-    this.requestedBeds = new Set();
+    this.activeDecodes = 0;
+    this.requestedBeds = new Map();
     this.active = new Set();
     this.sceneBus = context.createGain();
     this.sceneBus.connect(output);
@@ -32,9 +39,11 @@ export class EncounterAudio {
     const speech = context.createGain();
     speech.gain.value = .80;
     speech.connect(output);
-    this.radio = new RadioChannel(context, speech, musicDuck, this.buffers, this.sceneBus);
+    this.radio = new RadioChannel(context, speech, musicDuck, this.buffers, this.sceneBus,
+      key => this.pending.has('radio-' + key));
   }
   start(paused = false) {
+    if (this.disposed) return;
     this.stop();
     this.running = true;
     this.audible = false;
@@ -48,35 +57,54 @@ export class EncounterAudio {
     this.radio.request('opening');
     this.music.currentTime = 0;
     if (!paused) this.resume();
-    if (!this.loading) {
-      const lines = Object.keys(radioCues).map(key => 'radio-' + key);
-      let remaining = lines.length;
-      const firstContact = ['carrier-bed', 'bunker-air', 'report-pistol', 'step-stone', 'step-stone-return', 'lamp', 'duct-answer'];
-      const queue = [...new Set([...lines, ...firstContact, ...effects])];
-      const worker = async () => {
-        while (queue.length) {
-          const key = queue.shift();
-          await this.load(key);
-          if (key.startsWith('radio-') && --remaining === 0) this.radioReady = true;
-        }
-      };
-      this.loading = Promise.all(Array.from({ length: 5 }, worker));
-    }
+    for (const key of runEffects) this.load(key, openingCues.has(key));
   }
   prepareInterface() {
-    this.interfaceLoading ??= Promise.all(['selector', 'manual-paper'].map(key => this.load(key)));
+    this.interfaceLoading ??= Promise.all(interfaceEffects.map(key => this.load(key, true)));
   }
-  load(key) {
-    if (this.buffers.has(key)) return Promise.resolve();
-    if (!this.pending.has(key)) {
-      this.pending.set(key, this.decode(key).finally(() => this.pending.delete(key)));
+  load(key, priority = false) {
+    if (this.disposed || this.buffers.has(key)) return Promise.resolve();
+    const existing = this.pending.get(key);
+    if (existing) {
+      existing.priority ||= priority;
+      return existing.done;
     }
-    return this.pending.get(key);
+    const request = { controller: new AbortController(), priority, started: false };
+    request.done = new Promise(resolve => { request.finish = resolve; });
+    this.pending.set(key, request);
+    this.drainLoads();
+    return request.done;
   }
-  async decode(key) {
+  drainLoads() {
+    if (this.activeDecodes >= decodeConcurrency) return;
+    for (const priority of [true, false]) {
+      for (const [key, request] of this.pending) {
+        if (request.started || request.priority !== priority) continue;
+        request.started = true;
+        this.activeDecodes++;
+        void this.decode(key, request.controller.signal).finally(() => {
+          if (this.pending.get(key) === request) this.pending.delete(key);
+          request.finish();
+          this.activeDecodes--;
+          this.drainLoads();
+        });
+        if (this.activeDecodes >= decodeConcurrency) return;
+      }
+    }
+  }
+  cancelLoad(key, request) {
+    this.pending.delete(key);
+    request.controller.abort();
+    request.finish();
+  }
+  async decode(key, signal) {
     try {
-      const response = await fetch(asset(key + '.ogg'));
-      if (response.ok) this.buffers.set(key, await this.context.decodeAudioData(await response.arrayBuffer()));
+      const response = await fetch(asset(key + '.ogg'), { signal });
+      if (!response.ok) return;
+      const data = await response.arrayBuffer();
+      if (signal.aborted) return;
+      const buffer = await this.context.decodeAudioData(data);
+      if (!signal.aborted) this.buffers.set(key, buffer);
     } catch { /* Synthesized feedback remains available if a recording fails to load. */ }
   }
   resume() {
@@ -116,6 +144,19 @@ export class EncounterAudio {
     this.nextCue.clear();
     this.musicGain.gain.cancelScheduledValues(this.context.currentTime);
     this.musicGain.gain.setValueAtTime(0, this.context.currentTime);
+    for (const [key, request] of this.pending) {
+      if (!interfaceEffects.includes(key)) this.cancelLoad(key, request);
+    }
+    for (const bed of roomBeds) {
+      if (bed.reach) this.buffers.delete(bed.key);
+    }
+    this.requestedBeds.clear();
+  }
+  dispose() {
+    this.disposed = true;
+    this.stop();
+    for (const [key, request] of this.pending) this.cancelLoad(key, request);
+    this.buffers.clear();
   }
   play(key, level, position, cooldown = 0, loop = false, rate = 1) {
     if (!this.running || this.paused) return;
@@ -164,7 +205,7 @@ export class EncounterAudio {
     this.age += dt;
     this.loadNearbyBeds(player);
     this.ambience.update(player, this.powered, this.age);
-    if (this.radioReady && this.age > .45) this.radio.update();
+    if (this.age > .45) this.radio?.update();
     if (!this.bed) this.bed = this.play('carrier-bed', .08, null, 0, true);
     if (this.age > 1.2 && !this.answered) this.answered = !!this.play('duct-answer', .25, { x: -4, z: 6 });
     let closest, distance = Infinity, nearby = 0;
@@ -206,11 +247,27 @@ export class EncounterAudio {
   }
   loadNearbyBeds(player) {
     for (const bed of roomBeds) {
-      if (!bed.reach || (bed.key === 'generator-drive' && !this.powered) || this.requestedBeds.has(bed.key)) continue;
-      if (Math.hypot(bed.x - player.x, bed.z - player.z) > bed.reach * 2) continue;
-      this.requestedBeds.add(bed.key);
-      void this.load(bed.key);
+      const { key, reach } = bed;
+      if (!reach || (key === 'generator-drive' && !this.powered)) continue;
+      const near = Math.hypot(bed.x - player.x, bed.z - player.z) <= reach * 2;
+      if (near) {
+        this.requestBed(key);
+        continue;
+      }
+      if (!this.requestedBeds.has(key)) continue;
+      const outsideSince = this.requestedBeds.get(key) ?? this.age;
+      this.requestedBeds.set(key, outsideSince);
+      if (this.age - outsideSince < roomBedTail || this.ambience.voices.has(key)) continue;
+      const request = this.pending.get(key);
+      if (request) this.cancelLoad(key, request);
+      this.buffers.delete(key);
+      this.requestedBeds.delete(key);
     }
+  }
+  requestBed(key) {
+    const firstRequest = !this.requestedBeds.has(key);
+    this.requestedBeds.set(key, null);
+    if (firstRequest) void this.load(key, true);
   }
   event(event) {
     if (!this.running || this.paused) return;
@@ -218,7 +275,7 @@ export class EncounterAudio {
     if (event.type === 'creaturetell') this.play(event.creature === 'k9' ? 'kennel-snarl' : 'mutant-strain', .71, event, .20);
     if (event.type === 'power') {
       this.radio.request('power');
-      if (!this.powered) void this.load('generator-drive');
+      if (!this.powered) this.requestBed('generator-drive');
       this.powered = true;
     }
     if (event.type === 'spawn' && event.enemy?.type === 'brute') this.radio.request('brute');

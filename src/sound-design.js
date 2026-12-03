@@ -14,6 +14,8 @@ export const roomBeds = [
   { key: 'furnace-draft', x: 7, z: -13.9, reach: 16, level: .36 },
   { key: 'generator-drive', x: -14, z: -16, reach: 19, level: .34 },
 ];
+const roomBedFade = .28;
+export const roomBedTail = roomBedFade * 5;
 
 export class BunkerAmbience {
   constructor(context, output, buffers) {
@@ -48,13 +50,13 @@ export class BunkerAmbience {
       }
       const now = this.context.currentTime;
       if (voice.lastGain !== gain) {
-        voice.level.gain.setTargetAtTime(gain, now, .28);
+        voice.level.gain.setTargetAtTime(gain, now, roomBedFade);
         voice.lastGain = gain;
         voice.silentSince = gain === 0 ? age : undefined;
       }
       // After five envelope time constants the inaudible room can stop.
       // The global room clock restores its phase if the player returns.
-      if (voice.silentSince !== undefined && age - voice.silentSince >= .28 * 5) {
+      if (voice.silentSince !== undefined && age - voice.silentSince >= roomBedTail) {
         this.stopVoice(voice);
         this.voices.delete(bed.key);
         continue;
