@@ -62,6 +62,7 @@ export class VaultParticles {
     const geometry=new THREE.BufferGeometry();
     geometry.setAttribute('position',new THREE.BufferAttribute(seeds,3));
     geometry.setAttribute('family',new THREE.BufferAttribute(families,1));
+    geometry.setIndex(new THREE.BufferAttribute(new Uint16Array(count),1).setUsage(THREE.DynamicDrawUsage));
     const material=new THREE.ShaderMaterial({
       uniforms:{clock:{value:0},pulse:{value:0},cuts:{value:new THREE.Vector2()},density:{value:1},still:{value:0}},
       transparent:true,depthWrite:false,
@@ -140,12 +141,28 @@ export class VaultParticles {
     this.impression=createImpression(impressionMap);
     parent.add(this.impression);
     this.uniforms=material.uniforms;
+    this.quality('ultra');
   }
-  quality(level){this.points.geometry.setDrawRange(0,level==='low'?450:level==='high'?1350:2100);}
+  quality(level){
+    this.pointBudget=level==='low'?450:level==='high'?1350:2100;
+    this.syncDrawRange(this.uniforms.pulse.value>0);
+  }
+  syncDrawRange(playing){
+    const {geometry}=this.points;
+    let count=0;
+    for(let i=0;i<this.pointBudget;i++){
+      if(playing||i%6<4)geometry.index.array[count++]=i;
+    }
+    geometry.index.clearUpdateRanges();
+    geometry.index.addUpdateRange(0,count);
+    geometry.index.needsUpdate=true;
+    geometry.setDrawRange(0,count);
+  }
   update(dt,reduced,state){
     if(!reduced)this.uniforms.clock.value+=dt;
     this.uniforms.density.value=reduced?.48:1;
     const remaining=state?.pulse||0;
+    if((remaining>0)!==(this.uniforms.pulse.value>0))this.syncDrawRange(remaining>0);
     this.uniforms.pulse.value=remaining;
     this.uniforms.still.value=Number(reduced);
     this.impression.visible=remaining>0;

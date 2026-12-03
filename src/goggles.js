@@ -37,21 +37,23 @@ uniform float viewAspect;
 uniform vec2 lensLayout;
 uniform bool steadyOptics;
 
-vec3 throughEyepiece(vec2 uv, vec3 unaided) {
+vec3 throughEyepiece(vec2 uv) {
   float seated=smoothstep(0.,1.,mountPosition);
   vec2 p=uv-.5;
   p.x*=viewAspect;
   p.y-=(1.-seated)*${mountLift.toFixed(2)};
   vec2 ocular=vec2(sqrt(p.x*p.x+.00016)-lensLayout.x,p.y);
   float radius=length(ocular)/lensLayout.y;
-  float angle=atan(ocular.y,ocular.x);
   float lens=1.-smoothstep(.985,1.013,radius);
   float seatedShade=smoothstep(.55,.865,mountPosition);
-  vec3 outside=mix(unaided,vec3(.003,.004,.004),seatedShade);
+  vec3 outside=vec3(.003,.004,.004);
+  if(lens<1. && seatedShade<1.) outside=mix(unaidedView(uv),outside,seatedShade);
   if(radius>1.18) return outside;
+  float angle=atan(ocular.y,ocular.x);
 
   // A stepped retaining ring and a corrugated rubber skirt catch a grazing
   // highlight from above. Only the outermost glass bends the image.
+  if(lens<1.){
   float grazing=.26+.74*max(0.,dot(ocular/max(length(ocular),.001),vec2(-.46,.89)));
   float beadOffset=(radius-1.031)/.009;
   float metalOffset=(radius-1.064)/.013;
@@ -62,6 +64,7 @@ vec3 throughEyepiece(vec2 uv, vec3 unaided) {
   vec3 rubber=vec3(.015,.019,.018)+grazing*vec3(.058,.067,.063)*
     (bead+1.62*metal*(1.-slot)+.34*folds);
   outside=mix(outside,rubber,1.-smoothstep(1.146,1.18,radius));
+  }
   if(lens<=0.) return outside;
 
   float rim=smoothstep(.61,1.,radius);

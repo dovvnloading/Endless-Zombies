@@ -47,21 +47,35 @@ export class BunkerAmbience {
         this.voices.set(bed.key, voice);
       }
       const now = this.context.currentTime;
-      voice.level.gain.setTargetAtTime(gain, now, .28);
+      if (voice.lastGain !== gain) {
+        voice.level.gain.setTargetAtTime(gain, now, .28);
+        voice.lastGain = gain;
+        voice.silentSince = gain === 0 ? age : undefined;
+      }
+      // After five envelope time constants the inaudible room can stop.
+      // The global room clock restores its phase if the player returns.
+      if (voice.silentSince !== undefined && age - voice.silentSince >= .28 * 5) {
+        this.stopVoice(voice);
+        this.voices.delete(bed.key);
+        continue;
+      }
       if (voice.pan && bed.reach) {
         const side = (dx * Math.cos(player.yaw) - dz * Math.sin(player.yaw)) / Math.max(distance, 1);
-        voice.pan.pan.setTargetAtTime(side * .76, now, .13);
+        const pan = side * .76;
+        if (voice.lastPan !== pan) { voice.pan.pan.setTargetAtTime(pan, now, .13); voice.lastPan = pan; }
       }
     }
   }
 
+  stopVoice({source, level, pan}) {
+    source.stop();
+    source.disconnect();
+    level.disconnect();
+    pan?.disconnect();
+  }
+
   stop() {
-    for (const {source, level, pan} of this.voices.values()) {
-      source.stop();
-      source.disconnect();
-      level.disconnect();
-      pan?.disconnect();
-    }
+    for (const voice of this.voices.values()) this.stopVoice(voice);
     this.voices.clear();
   }
 }

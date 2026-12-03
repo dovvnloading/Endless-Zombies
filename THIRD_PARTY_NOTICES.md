@@ -13,6 +13,8 @@
 
 The vendored library is served from this repository; the game does not import it from a CDN. Its MIT notice is retained independently of the original game code's AGPL-3.0 license.
 
+Dead Signal extends the vendored renderer to defer an intermediate render-target resolve and to wait for the specific shader programs requested by asynchronous compilation.
+
 ## Original game assets and code
 
 The freight hall in `src/receiving-hall.js` uses original modeled equipment. The surface swatches, cloud panorama, safety poster and archive prints under `assets/receiving/` were generated for Dead Signal with OpenAI image generation. The works plates and track diagram were lettered and drawn for the hall.

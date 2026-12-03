@@ -3,10 +3,19 @@ import { getAnatomy } from './infected-anatomy.js';
 import { MAX_WOUNDS, sampleInfectedPose } from './infected-motion.js';
 
 const cube=new THREE.BoxGeometry(1,1,1), dummy=new THREE.Object3D(), matrix=new THREE.Matrix4();
+function rigidSkin(shader) {
+  shader.vertexShader=shader.vertexShader.replace('#include <skinbase_vertex>','mat4 boneMatX=getBoneMatrix(skinIndex.x);')
+    .replace('#include <skinnormal_vertex>','objectNormal=mat3(boneMatX)*objectNormal;')
+    .replace('#include <skinning_vertex>','transformed=(boneMatX*vec4(transformed,1.)).xyz;');
+}
+const shadowDepth=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking});
+const shadowDistance=new THREE.MeshDistanceMaterial();
+shadowDepth.onBeforeCompile=rigidSkin;
+shadowDistance.onBeforeCompile=rigidSkin;
+
 export function loadInfectedSurfaces() {
   if(typeof Image==='undefined') return null;
   const url=new URL('../assets/infected-surfaces.png',import.meta.url);
-  url.search=new URL(import.meta.url).search;
   const map=new THREE.TextureLoader().load(url.href);
   map.anisotropy=2;
   return map;
@@ -103,16 +112,14 @@ function skinMaterial(model,atlas) {
   const material=new THREE.MeshStandardMaterial({ vertexColors:true,roughness:1,metalness:.035 });
   const uniforms={
     tissueAtlas:{value:atlas},decayStage:{value:model.rot},showGore:{value:1},lesionCount:{value:0},
-    lesions:{value:Array.from({length:MAX_WOUNDS},()=>new THREE.Vector4())},
-    lesionFaces:{value:Array.from({length:MAX_WOUNDS},()=>new THREE.Vector4())},
+    lesions:{value:new Float32Array(MAX_WOUNDS*4),needsUpdate:false},
+    lesionFaces:{value:new Float32Array(MAX_WOUNDS*4),needsUpdate:false},
   };
   material.onBeforeCompile=shader=>{
     Object.assign(shader.uniforms,uniforms);
     // Every voxel is rigidly attached to one joint. Fetch exactly one transform per vertex.
-    shader.vertexShader=shader.vertexShader.replace('#include <skinbase_vertex>','mat4 boneMatX=getBoneMatrix(skinIndex.x);')
-      .replace('#include <skinnormal_vertex>','objectNormal=mat3(boneMatX)*objectNormal;')
-      .replace('#include <skinning_vertex>','transformed=(boneMatX*vec4(transformed,1.)).xyz;')
-      .replace('#include <common>',`#include <common>
+    rigidSkin(shader);
+    shader.vertexShader=shader.vertexShader.replace('#include <common>',`#include <common>
       attribute vec2 surfaceFinish; attribute vec3 cleanTint; attribute vec4 oldTrauma; varying vec4 vOld;
       varying vec3 vTissue; varying vec3 vPlane; varying vec3 vFinish; varying vec3 vClean;`)
       .replace('#include <begin_vertex>',`#include <begin_vertex>
@@ -244,19 +251,23 @@ export function createInfectedActor(enemy,eyeMaterial,atlas) {
   }
   const {geometry,expose}=bakeModel(model),{material,uniforms}=skinMaterial(model,atlas);
   const mesh=new THREE.SkinnedMesh(geometry,material);
+  mesh.customDepthMaterial=shadowDepth; mesh.customDistanceMaterial=shadowDistance;
   // Vertices are authored in individual bone space. Identity inverse binds
   // make those same coordinates available in the fragment shader for scars.
   const skeleton=new THREE.Skeleton(skeletonBones,skeletonBones.map(()=>new THREE.Matrix4()));
   mesh.bindMode=THREE.DetachedBindMode;mesh.bind(skeleton,new THREE.Matrix4());
   mesh.boundingSphere=new THREE.Sphere(new THREE.Vector3(0,.94,0),1.72);
   mesh.castShadow=true;mesh.receiveShadow=true;
-  const eyes=new THREE.InstancedMesh(cube,eyeMaterial,model.eyes.length);
+  // Three r160 shares instance bindings by geometry/program, so these tiny
+  // cubes need independent geometry identities to keep their VAOs stable.
+  const eyeGeometry=cube.clone();
+  const eyes=new THREE.InstancedMesh(eyeGeometry,eyeMaterial,model.eyes.length);
   eyes.frustumCulled=false;eyes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   for(let i=0;i<model.eyes.length;i++) eyes.setColorAt(i,new THREE.Color(model.eyes[i].color).multiplyScalar(2.1));
   group.add(mesh,eyes);group.scale.setScalar(model.scale);
   return {id:enemy.id,type:model.type,model,group,rig,mesh,eyes,bones,skeletonBones,uniforms,expose,
     deathAge:-1,fallSign:model.side,fallLimit:undefined,deathPose:null,
-    dispose(){eyes.dispose();skeleton.dispose();geometry.dispose();material.dispose();}};
+    dispose(){eyes.dispose();eyeGeometry.dispose();skeleton.dispose();geometry.dispose();material.dispose();}};
 }
 
 export function syncInfectedSurface(actor,enemy,gore) {
@@ -270,10 +281,14 @@ export function syncInfectedSurface(actor,enemy,gore) {
   if(actor.woundVersion===version || !enemy) return;
   const wounds=enemy.wounds||[], u=actor.uniforms;
   u.lesionCount.value=wounds.length;
+  // Clean actors never read these arrays. Wounded materials always submit
+  // theirs because a different actor can overwrite the shared program state.
+  u.lesions.needsUpdate=u.lesionFaces.needsUpdate=wounds.length>0;
   for(let j=0;j<wounds.length;j++){
     const w=wounds[j];
-    u.lesions.value[j].set(w.x,w.y,w.z,w.radius);
-    u.lesionFaces.value[j].set(w.nx,w.ny,w.nz,w.bone+w.depth*.1);
+    const offset=j*4, a=u.lesions.value, b=u.lesionFaces.value;
+    a[offset]=w.x; a[offset+1]=w.y; a[offset+2]=w.z; a[offset+3]=w.radius;
+    b[offset]=w.nx; b[offset+1]=w.ny; b[offset+2]=w.nz; b[offset+3]=w.bone+w.depth*.1;
   }
   actor.woundVersion=version;
 }

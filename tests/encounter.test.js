@@ -18,6 +18,7 @@ test('looking and returning to the starting pixel never fires a shot', () => {
 test('one combat score rises with nearby enemies and falls at wave clear', () => {
   const gains = [];
   const audio = Object.assign(Object.create(EncounterAudio.prototype), {
+    loadNearbyBeds() {},
     ambience: { update() {} }, running: true, age: 2, answered: true, bed: true, audible: false,
     context: { currentTime: 1 }, nextCue: new Map(), play() {},
     musicGain: { gain: { setTargetAtTime(level) { gains.push(level); } } },

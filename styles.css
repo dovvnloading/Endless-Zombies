@@ -648,8 +648,10 @@ body[data-mode="paused"] #hud { visibility: hidden; }
   inset: 0;
   pointer-events: none;
   z-index: 2;
-  background: url('./assets/ui/damage-edges.webp') center / 100% 100% no-repeat;
   opacity: 0;
+}
+body:is([data-mode="playing"], [data-mode="paused"], [data-mode="dead"]) #damage-flash {
+  background: url('./assets/ui/damage-edges.webp') center / 100% 100% no-repeat;
 }
 
 .overlay, .modal {

@@ -1,17 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { projectBlood } from '../src/blood-projection.js';
+import { indexBloodReceivers, projectBlood } from '../src/blood-projection.js';
 
 const buffer=()=>({positions:[],normals:[],uvs:[]});
 const near=(actual,expected)=>assert.ok(Math.abs(actual-expected)<1e-6,`expected ${expected}, got ${actual}`);
 
 test('a single floor transfer follows a tile and a raised rail while preserving its painted coordinates',()=>{
   const out=buffer();
-  projectBlood([
+  const boxes=[
     {x:-.6,y:0,z:0,sx:.8,sy:.08,sz:2},
     {x:.35,y:.09,z:0,sx:.13,sy:.15,sz:2},
     {x:.35,y:1,z:0,sx:.13,sy:.2,sz:2},
-  ],out,10,0,.057,0,2,2,[0,1,0],0,false);
+  ];
+  const reference=buffer();
+  projectBlood(boxes,reference,10,0,.057,0,2,2,[0,1,0],0,false);
+  projectBlood(indexBloodReceivers(boxes),out,10,0,.057,0,2,2,[0,1,0],0,false);
+  assert.deepEqual(out,reference);
   assert.equal(out.positions.length,36);
   for(let i=0;i<out.positions.length/3;i++) {
     const [x,y,z]=out.positions.slice(i*3,i*3+3);
@@ -28,7 +32,10 @@ test('rotated wall paint stops at a doorway and has outward winding on every wal
       x:nz*s-nx*.1,y:1,z:-nx*s-nz*.1,sx:nx?.2:1,sy:2,sz:nx?1:.2,
     }));
     const out=buffer();
-    projectBlood(boxes,out,7,0,1,0,3.6,2.1,[nx,0,nz],.41,true);
+    const reference=buffer();
+    projectBlood(boxes,reference,7,0,1,0,3.6,2.1,[nx,0,nz],.41,true);
+    projectBlood(indexBloodReceivers(boxes),out,7,0,1,0,3.6,2.1,[nx,0,nz],.41,true);
+    assert.deepEqual(out,reference);
     assert.ok(out.positions.length>=18);
     for(let i=0;i<out.positions.length;i+=9) {
       const [ax,ay,az,bx,by,bz,cx,cy,cz]=out.positions.slice(i,i+9);

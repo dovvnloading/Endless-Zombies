@@ -101,7 +101,7 @@ test('wounds open at the impact, merge only on the same facing surface, and surv
   for(const gore of [true,false,true]){
     actors.reset();actors.setGore(gore);actors.update(.02,{enemies:[e]});
     const actor=actors.actors.get(e.id);
-    assert.deepEqual(actor.uniforms.lesions.value[0].toArray(),[first.x,first.y,first.z,first.radius]);
+    assert.deepEqual(actor.uniforms.lesions.value.slice(0,4),new Float32Array([first.x,first.y,first.z,first.radius]));
     assert.equal(actor.uniforms.showGore.value,Number(gore));
     assert.equal(actor.uniforms.lesionCount.value,2);
   }
