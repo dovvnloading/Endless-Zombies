@@ -82,6 +82,11 @@ export class RenderEngine {
     this.targetBudget=targetBudget;
     this.scene=new THREE.Scene();this.scene.matrixAutoUpdate=false;
     this.camera=new THREE.PerspectiveCamera(76,1,.065,180);this.camera.rotation.order='YXZ';this.scene.add(this.camera);
+    this.shadowBakeCamera=new THREE.OrthographicCamera(-1,1,1,-1,.1,1);
+    this.shadowBakeCamera.layers.set(2);
+    // Keep the color frustum outside the bunker. Shadow casters are culled
+    // against each light's frustum, sharing only the bake camera's layer mask.
+    this.shadowBakeCamera.position.y=512;
     this.viewScene=new THREE.Scene();
     this.viewCamera=new THREE.PerspectiveCamera();this.viewCamera.layers.set(1);
     this.camera.userData.viewScene=this.viewScene;
@@ -171,12 +176,18 @@ export class RenderEngine {
     this.goggles.reducedMotion=on;
     this.goggles.setWorn(this.goggles.worn);
   }
-  compilePerformance(signal) {
+  bakeStaticShadows() {
+    const r=this.renderer, target=r.getRenderTarget();
+    r.setRenderTarget(this.sceneTarget);
+    try{r.render(this.scene,this.shadowBakeCamera,deferResolve);}
+    finally{r.setRenderTarget(target);}
+  }
+  compileQuality(quality, signal) {
     const r=this.renderer, target=r.getRenderTarget();
     const cameraMask=this.camera.layers.mask, shadows=r.shadowMap.enabled;
     try{
       this.camera.layers.set(0);
-      r.shadowMap.enabled=false;
+      r.shadowMap.enabled=quality!=='low';
       r.setRenderTarget(this.sceneTarget);
       return r.compileAsync(this.scene,this.camera,null,signal);
     }finally{
