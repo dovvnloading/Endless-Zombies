@@ -9,6 +9,7 @@ const FORWARD = new THREE.Vector3(0, 0, 1);
 const SMOKE_FRUSTUM = new THREE.Frustum();
 const SMOKE_PROJECTION = new THREE.Matrix4();
 const SMOKE_BOUNDS = new THREE.Sphere();
+const SMOKE_VIEW_CENTER = new THREE.Vector3();
 const PARTICLE_VELOCITY = new THREE.Vector3();
 const PARTICLE_DELTA = new THREE.Vector3();
 const BLOOD_DIRECTION = new THREE.Vector3();
@@ -92,6 +93,19 @@ function makeSmoke(capacity) {
   return mesh;
 }
 
+function smokeIntersectsView(puff, camera) {
+  const center = SMOKE_VIEW_CENTER.set(puff.x, puff.y, puff.z).applyMatrix4(camera.matrixWorldInverse);
+  const depth = -center.z;
+  const projection = camera.projectionMatrix.elements;
+  // Match the shader's camera-facing quad and its maximum screen diameter.
+  // Leave a small margin for the uploaded float32 attributes and shader math.
+  const margin = 1e-5 * Math.max(1, depth, puff.size, Math.abs(puff.x), Math.abs(puff.y), Math.abs(puff.z));
+  if (depth + margin < camera.near || depth - margin > camera.far) return false;
+  const radius = .5 * Math.min(puff.size, Math.max(0, depth) / projection[5]);
+  return Math.abs(projection[0] * center.x - projection[8] * depth) <= depth + projection[0] * radius + margin
+    && Math.abs(projection[5] * center.y - projection[9] * depth) <= depth + projection[5] * radius + margin;
+}
+
 const MAX_DEBRIS = 340, MAX_SPARKS = 110, MAX_SMOKE = 60;
 
 function uploadPrefix(attribute, count) {
@@ -152,7 +166,7 @@ export class ActorSystem {
     this.pickupHaloMaterials = {};
     for (const [type, color] of Object.entries({ ammo: 0xc7bc78, health: 0x71d8b0, points: 0xe6a754 })) {
       this.pickupMaterials[type] = new THREE.MeshStandardMaterial({ color, roughness: .65, metalness: .25, emissive: color, emissiveIntensity: .25 });
-      this.pickupHaloMaterials[type] = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .5, depthWrite: false, side: THREE.DoubleSide });
+      this.pickupHaloMaterials[type] = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .5, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
     }
   }
   setQuality(quality) {
@@ -269,7 +283,7 @@ export class ActorSystem {
       }
       this.flashLife = .28; this.explosionLight.position.copy(pos).add(new THREE.Vector3(0, .8, 0));
       if (!this.reducedMotion) {
-        const material = new THREE.MeshBasicMaterial({ color: 0xe9b16b, transparent: true, opacity: .5, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+        const material = new THREE.MeshBasicMaterial({ color: 0xe9b16b, transparent: true, opacity: .5, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false, blending: THREE.AdditiveBlending });
         const ring = new THREE.Mesh(this.shockGeometry, material); ring.rotation.x = -Math.PI / 2; ring.position.set(pos.x, .075, pos.z); this.scene.add(ring); this.shockwaves.push({ mesh: ring, age: 0 });
         if (this.shockwaves.length > 6) { const old = this.shockwaves.shift(); this.scene.remove(old.mesh); old.mesh.material.dispose(); }
       }
@@ -456,14 +470,18 @@ export class ActorSystem {
     const cull = camera && this.smoke.length > 0;
     if (cull) {
       camera.updateWorldMatrix(true, false);
-      SMOKE_PROJECTION.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-      SMOKE_FRUSTUM.setFromProjectionMatrix(SMOKE_PROJECTION);
+      if (!camera.isPerspectiveCamera) {
+        SMOKE_PROJECTION.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+        SMOKE_FRUSTUM.setFromProjectionMatrix(SMOKE_PROJECTION);
+      }
     }
     const geometry = this.smokeMesh.geometry;
     const { center, aSize, aAlpha } = geometry.attributes;
     let visible = 0;
     for (const puff of this.smoke) {
-      if (cull) {
+      if (cull && camera.isPerspectiveCamera) {
+        if (!smokeIntersectsView(puff, camera)) continue;
+      } else if (cull) {
         SMOKE_BOUNDS.center.set(puff.x, puff.y, puff.z);
         // This sphere encloses the full quad in every orientation. The vertex
         // shader may shrink the quad further when it is near the camera.

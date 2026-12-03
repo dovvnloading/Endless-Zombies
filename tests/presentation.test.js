@@ -35,6 +35,20 @@ test('smoke outside the camera is still aged and can reappear after turning', ()
   assert.equal(geometry.attributes.center.version, version);
 });
 
+test('smoke visibility uses the capped quad at the camera plane and viewport edge', () => {
+  const actors = new ActorSystem(new THREE.Scene());
+  const camera = new THREE.PerspectiveCamera(60, 1, .05, 30);
+  const puff = (x, z) => ({ x, y: 0, z, vx: 0, vy: 0, vz: 0, size: 2, life: 1, maxLife: 1.5 });
+  actors.smoke.push(puff(.19, -.25), puff(.23, -.25), puff(0, -.01), puff(0, .01));
+  actors.update(0, {}, camera);
+  assert.equal(actors.smokeMesh.geometry.instanceCount, 1);
+  assert.equal(actors.smoke.length, 4);
+  camera.fov = 76;
+  camera.updateProjectionMatrix();
+  actors.update(0, {}, camera);
+  assert.equal(actors.smokeMesh.geometry.instanceCount, 2);
+});
+
 test('combat particles recycle on expiry, capacity, gore changes, and reset', () => {
   const actors = new ActorSystem(new THREE.Scene(), { quality: 'low' });
   const position = { x: 0, y: 1, z: 0 }, velocity = { x: 0, y: 0, z: 0 };
