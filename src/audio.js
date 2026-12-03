@@ -7,6 +7,11 @@ import { EncounterAudio } from './encounter-audio.js';
 
 const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
 const randomBetween = (a, b) => a + Math.random() * (b - a);
+// Linear interpolation of this decay stays within one 24-bit sample step.
+// Prepare it once at module load and reuse it at the device's actual rate.
+const impulseSteps = 4096;
+const impulseDecay = Float32Array.from({ length: impulseSteps + 1 },
+  (_, i) => Math.pow(1 - i / impulseSteps, 3.7));
 const MAGAZINE_CUES = Object.freeze([
   { progress: 0.24, type: 'remove' },
   { progress: 0.66, type: 'seat' },
@@ -155,15 +160,19 @@ export class AudioEngine {
     const c = this.context;
     const length = Math.floor(c.sampleRate * seconds);
     const buffer = c.createBuffer(2, length, c.sampleRate);
+    const step = impulseSteps / length;
+    const predelay = c.sampleRate * .012;
     for (let channel = 0; channel < 2; channel++) {
       const data = buffer.getChannelData(channel);
       let smooth = 0;
       for (let i = 0; i < length; i++) {
         // Dense, dark concrete reflections with a delayed onset.
         smooth = smooth * 0.72 + (Math.random() * 2 - 1) * 0.28;
-        const t = i / length;
-        const early = i < c.sampleRate * 0.012 ? 0 : 1;
-        data[i] = smooth * Math.pow(1 - t, 3.7) * early;
+        if (i < predelay) continue;
+        const t = i * step;
+        const base = Math.floor(t);
+        const decay = impulseDecay[base] + (impulseDecay[base + 1] - impulseDecay[base]) * (t - base);
+        data[i] = smooth * decay;
       }
       for (const [delay, gain] of [[0.037, 0.34], [0.079, 0.19], [0.143, 0.1]]) {
         const i = Math.floor(c.sampleRate * (delay + channel * 0.0023));
