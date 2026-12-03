@@ -617,7 +617,7 @@ export class BunkerWorld {
     this._solid(-16.4, -1.6, 0.8, 1.7, 2.8);
     for (let i = 0; i < 8; i++) this._box(-15.96, 0.85 + i * 0.2, -1.6, 0.08, 0.08, 1.2, m.steel, 0.7);
     this._sign('KEIN SIGNAL', 'EMPFÄNGER  1945 / 6', -15.93, 2.25, -1.6, 1.1, 0.55, Math.PI / 2);
-    this._sign('THE DEAD', 'DO NOT SLEEP.', 17.57, 4.9, 11.6, 3.3, 1.5, -Math.PI / 2, true);
+    this.graffitiSign=this._sign('THE DEAD', 'DO NOT SLEEP.', 17.57, 4.9, 11.6, 3.3, 1.5, -Math.PI / 2, true);
     this._sign('AUSGANG', '←  NOTAUSGANG', -17.53, 4.8, 13.6, 2.5, 0.8, Math.PI / 2);
     this._sign('ACHTUNG', 'HOCHSPANNUNG  /  LEBENSGEFAHR', -17.5, 4.1, -17, 2.8, 1.2, Math.PI / 2);
   }
