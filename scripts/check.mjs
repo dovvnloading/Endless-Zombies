@@ -84,7 +84,7 @@ if (fs.existsSync(htmlPath)) {
     const attributes = Object.fromEntries([...tag[0].matchAll(/([\w-]+)\s*=\s*(['"])(.*?)\2/g)].map(match => [match[1].toLowerCase(), match[3]]));
     const type = tag[1].toLowerCase();
     if (attributes.src) checkReference(attributes.src, htmlPath, type === 'script' ? 'script' : 'asset');
-    if (type === 'link' && attributes.href && /(?:stylesheet|icon|manifest|modulepreload|preload)/i.test(attributes.rel || '')) checkReference(attributes.href, htmlPath, 'asset');
+    if (type === 'link' && attributes.href && /(?:stylesheet|icon|manifest|modulepreload|preload|prefetch)/i.test(attributes.rel || '')) checkReference(attributes.href, htmlPath, 'asset');
     if (attributes.poster) checkReference(attributes.poster, htmlPath, 'asset');
     if (attributes.srcset) for (const candidate of attributes.srcset.split(',')) checkReference(candidate.trim().split(/\s+/)[0], htmlPath, 'asset');
   }

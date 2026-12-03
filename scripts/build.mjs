@@ -56,11 +56,11 @@ export function buildSite({ sourceRoot = projectRoot, destination, revision = pr
   destination = path.resolve(destination || path.join(sourceRoot, '_site'));
   if (destination === sourceRoot || sourceRoot.startsWith(destination + path.sep)) throw new Error('The staging destination must not contain the source directory.');
   const version = String(revision || 'local').replace(/[^a-z\d_-]/gi, '').slice(0, 12) || 'local';
-  const required = ['index.html', 'styles.css', 'favicon.svg', 'LICENSE', 'THIRD_PARTY_NOTICES.md', '.nojekyll', 'src', 'vendor'];
+  const required = ['index.html', 'styles.css', 'favicon.ico', 'LICENSE', 'THIRD_PARTY_NOTICES.md', '.nojekyll', 'src', 'vendor'];
   for (const item of required) if (!fs.existsSync(path.join(sourceRoot, item))) throw new Error(`Cannot stage missing runtime path: ${item}`);
   fs.rmSync(destination, { recursive: true, force: true });
   fs.mkdirSync(destination, { recursive: true });
-  for (const item of [...required, 'assets', 'icon.svg', 'favicon.ico', 'manifest.webmanifest']) {
+  for (const item of [...required, 'assets', 'icon.svg', 'manifest.webmanifest']) {
     const from = path.join(sourceRoot, item);
     if (fs.existsSync(from)) fs.cpSync(from, path.join(destination, item), { recursive: true, dereference: true });
   }

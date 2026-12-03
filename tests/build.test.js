@@ -13,9 +13,10 @@ test('staged release versions the complete module graph and local assets without
   const fixture = fs.mkdtempSync(path.join(temporary, 'build-'));
   const dataUrl = 'data:image/svg+xml,%3Csvg%3Eurl(%23noise)%3C/svg%3E';
   const originals = {
-    'index.html': '<html><head><link href="./styles.css" rel="stylesheet"><link href="./favicon.svg" rel="icon"></head><body><a href="./">Home</a><a href="https://github.com/example/game">Source</a><script type="module" src="./src/main.js"></script></body></html>',
+    'index.html': '<html><head><link href="./styles.css" rel="stylesheet"><link href="./favicon.ico" rel="icon"><link href="./assets/ui/relay-seal.png" rel="apple-touch-icon"></head><body><a href="./">Home</a><a href="https://github.com/example/game">Source</a><script type="module" src="./src/main.js"></script></body></html>',
     'styles.css': `@font-face{src:url('./assets/font.woff')}body{background:url("${dataUrl}")}a{background:url(https://example.com/image.png)}`,
-    'favicon.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
+    'favicon.ico': 'Icon fixture',
+    'assets/ui/relay-seal.png': 'Touch icon fixture',
     'LICENSE': 'Fixture license',
     'THIRD_PARTY_NOTICES.md': 'Fixture notices',
     '.nojekyll': '',
@@ -37,6 +38,10 @@ test('staged release versions the complete module graph and local assets without
     const html = read('index.html');
     assert.match(html, /src="\.\/src\/main\.js\?v=abcdef123456"/);
     assert.match(html, /href="\.\/styles\.css\?v=abcdef123456"/);
+    assert.match(html, /href="\.\/favicon\.ico\?v=abcdef123456"/);
+    assert.match(html, /href="\.\/assets\/ui\/relay-seal\.png\?v=abcdef123456"/);
+    assert.equal(read('favicon.ico'), originals['favicon.ico']);
+    assert.equal(read('assets/ui/relay-seal.png'), originals['assets/ui/relay-seal.png']);
     assert.match(html, /name="build-revision" content="abcdef123456"/);
     assert.ok(html.includes('href="./"'));
     assert.ok(html.includes('href="https://github.com/example/game"'));
