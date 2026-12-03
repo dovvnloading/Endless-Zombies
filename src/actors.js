@@ -1,5 +1,5 @@
 import * as THREE from '../vendor/three.module.js';
-import { createInfectedActor, poseInfectedActor, finishInfectedPose, syncInfectedSurface, loadInfectedSurfaces } from './infected-mesh.js';
+import { createInfectedActor, poseInfectedActor, finishInfectedPose, syncInfectedSurface, syncInfectedHeadScale, loadInfectedSurfaces } from './infected-mesh.js';
 import { getWeaponProfile, sampleReloadPose, sampleShotPose, ShotMotion } from './weapon-motion.js';
 
 // Original procedural voxel art and bounded effects; no model or texture downloads.
@@ -148,7 +148,7 @@ export class ActorSystem {
     const enemy = { id: -1, type: 'shambler', x: player.x, z: player.z, yaw: player.yaw, health: 100 };
     enemy.x -= Math.sin(player.yaw) * 3;
     enemy.z -= Math.cos(player.yaw) * 3;
-    this.warmActor ??= createInfectedActor(enemy, this.materials.eyes, this.infectedSurfaces);
+    this.warmActor ??= createInfectedActor(enemy, this.materials.eyes, this.infectedSurfaces, this.gore);
     this._animate(this.warmActor, enemy, 0, player, this.time);
     this.scene.add(this.warmActor.group);
     return () => this.scene.remove(this.warmActor.group);
@@ -210,7 +210,7 @@ export class ActorSystem {
       }
       if (actor && kill && actor.deathAge < 0) {
         actor.deathAge = 0; actor.headshot = !!event.headshot;
-        actor.bones.head.scale.setScalar(actor.headshot && this.gore ? .48 : 1);
+        syncInfectedHeadScale(actor, this.gore);
       }
     } else if (event.type === 'explosion') {
       const pos = pointFor(event, camera, .25); this._sparks(pos, 65, 11); this._smoke(pos, 16, 2.2);
@@ -284,18 +284,22 @@ export class ActorSystem {
       actor.deathAge += dt;
       const fall = Math.sin(Math.min(1,actor.deathAge/(low ? .43 : .62))*Math.PI/2);
       actor.eyes.visible = false;
-      if (low) {
-        group.rotation.z=actor.fallSign*fall*(actor.type==='k9'?1.36:.68);
-        bones.pelvis.position.y=actor.deathPose.hip*(1-.63*fall);
-        group.position.y=fall*(actor.type==='k9'?.14:.075);
-      } else {
-        group.rotation.x=-actor.fallLimit*.5*Math.PI*fall;group.rotation.z=actor.fallSign*.035*fall;
-        group.position.y=.17*fall;
-        bones.leftArm.rotation.x=THREE.MathUtils.lerp(actor.deathPose.left,-.25,fall);
-        bones.rightArm.rotation.x=THREE.MathUtils.lerp(actor.deathPose.right,-.35,fall);
-        bones.leftForearm.rotation.x=-.4;bones.rightForearm.rotation.x=-.5;
-        if(!actor.fallLimit) group.scale.multiplyScalar(Math.exp(-dt*4));
+      if(fall!==actor.fallPose){
+        actor.fallPose=fall;
+        actor.poseDirty=true;
+        if(low){
+          group.rotation.z=actor.fallSign*fall*(actor.type==='k9'?1.36:.68);
+          bones.pelvis.position.y=actor.deathPose.hip*(1-.63*fall);
+          group.position.y=fall*(actor.type==='k9'?.14:.075);
+        }else{
+          group.rotation.x=-actor.fallLimit*.5*Math.PI*fall;group.rotation.z=actor.fallSign*.035*fall;
+          group.position.y=.17*fall;
+          bones.leftArm.rotation.x=THREE.MathUtils.lerp(actor.deathPose.left,-.25,fall);
+          bones.rightArm.rotation.x=THREE.MathUtils.lerp(actor.deathPose.right,-.35,fall);
+          bones.leftForearm.rotation.x=-.4;bones.rightForearm.rotation.x=-.5;
+        }
       }
+      if(!low&&!actor.fallLimit) group.scale.multiplyScalar(Math.exp(-dt*4));
       if(actor.deathAge>7) group.scale.multiplyScalar(Math.max(0,1-dt*1.6));
     }
     finishInfectedPose(actor);
@@ -380,7 +384,7 @@ export class ActorSystem {
       if (this.retired.has(enemy.id) && (enemy.dead || enemy.health <= 0)) continue;
       present.add(enemy.id); let actor = this.actors.get(enemy.id);
       if (!actor) {
-        actor = createInfectedActor(enemy, this.materials.eyes, this.infectedSurfaces);
+        actor = createInfectedActor(enemy, this.materials.eyes, this.infectedSurfaces, this.gore);
         actor.mesh.material.color.setScalar(this.infrared ? 2.2 : 1);
         actor.group.position.set(enemy.x, 0, enemy.z);
         if (Number.isFinite(enemy.yaw)) actor.group.rotation.y = enemy.yaw;
@@ -388,7 +392,7 @@ export class ActorSystem {
       }
       if ((enemy.dead || enemy.health <= 0) && actor.deathAge < 0) {
         actor.deathAge = Math.max(0, enemy.deathAge || 0); actor.headshot = !!enemy.headshot;
-        actor.bones.head.scale.setScalar(this.gore && actor.headshot ? .48 : 1);
+        syncInfectedHeadScale(actor, this.gore);
       }
       this._animate(actor, enemy, dt, player, this.time);
     }

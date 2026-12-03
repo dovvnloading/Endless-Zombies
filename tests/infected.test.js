@@ -88,6 +88,59 @@ test('rendered silhouettes and analytic rays agree for moving, turning and airbo
   actors.dispose();
 });
 
+test('rigid bone textures update only for changed poses and stay shared across render passes',()=>{
+  const {sim}=arena(),actors=new ActorSystem(new THREE.Scene());
+  const e=creature(sim,'mutant');
+  const frame=()=>actors.update(.02,{enemies:[e],time:1});
+  frame();
+  const actor=actors.actors.get(e.id), skeleton=actor.mesh.skeleton;
+  const initialEyes=actor.eyes.instanceMatrix.version;
+  skeleton.computeBoneTexture();
+  const texture=skeleton.boneTexture;
+  skeleton.update();
+  const first=texture.version;
+  const expected=Float32Array.from(actor.bones.head.matrixWorld.elements);
+  const offset=actor.model.parts.head*16;
+  assert.deepEqual(skeleton.boneMatrices.slice(offset,offset+16),expected);
+  skeleton.update();
+  frame();
+  skeleton.update();
+  assert.equal(texture.version,first,'same pose across shadow and color passes and subsequent frames');
+  assert.equal(actor.eyes.instanceMatrix.version,initialEyes);
+  e.action='heave';e.actionTime=.3;
+  frame();
+  skeleton.update();
+  assert.equal(texture.version,first+1);
+  assert.equal(actor.eyes.instanceMatrix.version,initialEyes+1);
+  actors.dispose();
+});
+
+test('gore-off spawn leaves gore geometry unallocated and preserves the pose when enabled',()=>{
+  const {sim}=arena(),actors=new ActorSystem(new THREE.Scene(),{gore:false});
+  const e=creature(sim,'mutant');
+  assert.ok(getAnatomy(e).cells.some(cell=>cell.gore));
+  actors.update(0,{enemies:[e]});
+  const actor=actors.actors.get(e.id),mesh=actor.mesh,compact=mesh.geometry;
+  const count=compact.attributes.position.count;
+  const bone=actor.bones.head.matrixWorld.clone();
+  let disposed=0;
+  compact.addEventListener('dispose',()=>disposed++);
+  assert.equal(compact.attributes.skinIndex.itemSize,1);
+  assert.equal(compact.attributes.skinWeight,undefined);
+  actors.setGore(true);
+  actors.update(0,{enemies:[e]});
+  const full=mesh.geometry;
+  assert.ok(full.attributes.position.count>count);
+  assert.equal(disposed,1);
+  assert.ok(actor.bones.head.matrixWorld.equals(bone));
+  actors.setGore(false);
+  const visibleWithoutGore=full.drawRange.count;
+  actors.setGore(true);
+  assert.equal(mesh.geometry,full);
+  assert.ok(full.drawRange.count>visibleWithoutGore);
+  actors.dispose();
+});
+
 test('wounds open at the impact, merge only on the same facing surface, and survive actor reconstruction',()=>{
   const {sim,events}=arena(),e=creature(sim,'mutant');
   fire(sim,{x:0,y:1.35,z:4},{x:0,y:0,z:-1});
