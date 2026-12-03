@@ -6,6 +6,9 @@ import { getWeaponProfile, sampleReloadPose, sampleShotPose, ShotMotion } from '
 const CUBE = new THREE.BoxGeometry(1, 1, 1);
 const TEMP = new THREE.Object3D();
 const FORWARD = new THREE.Vector3(0, 0, 1);
+const SMOKE_FRUSTUM = new THREE.Frustum();
+const SMOKE_PROJECTION = new THREE.Matrix4();
+const SMOKE_BOUNDS = new THREE.Sphere();
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const damp = (a, b, s, dt) => THREE.MathUtils.lerp(a, b, 1 - Math.exp(-s * dt));
 function seeded(seed) {
@@ -374,6 +377,47 @@ export class ActorSystem {
     }
     for (const [id, mesh] of this.pickups) if (!pickupIds.has(id)) { this.scene.remove(mesh); this.pickups.delete(id); }
   }
+  _updateSmoke(dt, camera) {
+    for (let i = this.smoke.length - 1; i >= 0; i--) {
+      const puff = this.smoke[i];
+      puff.life -= dt;
+      if (puff.life <= 0) {
+        this.smoke.splice(i, 1);
+        continue;
+      }
+      puff.x += puff.vx * dt;
+      puff.y += puff.vy * dt;
+      puff.z += puff.vz * dt;
+      puff.size += dt * .35;
+    }
+    const cull = camera && this.smoke.length > 0;
+    if (cull) {
+      camera.updateWorldMatrix(true, false);
+      SMOKE_PROJECTION.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      SMOKE_FRUSTUM.setFromProjectionMatrix(SMOKE_PROJECTION);
+    }
+    const geometry = this.smokeMesh.geometry;
+    const { center, aSize, aAlpha } = geometry.attributes;
+    let visible = 0;
+    for (const puff of this.smoke) {
+      if (cull) {
+        SMOKE_BOUNDS.center.set(puff.x, puff.y, puff.z);
+        // This sphere encloses the full quad in every orientation. The vertex
+        // shader may shrink the quad further when it is near the camera.
+        SMOKE_BOUNDS.radius = puff.size * Math.SQRT1_2;
+        if (!SMOKE_FRUSTUM.intersectsSphere(SMOKE_BOUNDS)) continue;
+      }
+      center.setXYZ(visible, puff.x, puff.y, puff.z);
+      aSize.setX(visible, puff.size);
+      aAlpha.setX(visible, Math.sin(Math.PI * puff.life / puff.maxLife) * .25);
+      visible++;
+    }
+    geometry.instanceCount = visible;
+    this.smokeMesh.visible = visible > 0;
+    uploadPrefix(center, visible);
+    uploadPrefix(aSize, visible);
+    uploadPrefix(aAlpha, visible);
+  }
   update(dt, { enemies = [], projectiles = [], pickups = [], player, time } = {}, camera) {
     dt = clamp(dt, 0, .1); this.time = Number.isFinite(time) ? time : this.time + dt;
     const simulationIds = new Set(enemies.map(enemy => enemy.id));
@@ -401,12 +445,7 @@ export class ActorSystem {
     corpses.sort((a, b) => b.deathAge - a.deathAge); const limit = this.quality === 'low' ? 5 : 12;
     for (let i = 0; i < corpses.length; i++) { const actor = corpses[i]; if (actor.deathAge > 8.2 || corpses.length - i > limit) { this.scene.remove(actor.group); actor.dispose(); this.actors.delete(actor.id); if (simulationIds.has(actor.id)) this.retired.add(actor.id); } }
     this._updateParticles(this.particles, this.debrisMesh, dt); this._updateParticles(this.sparks, this.sparkMesh, dt);
-    const geometry = this.smokeMesh.geometry;
-    for (let i = this.smoke.length - 1; i >= 0; i--) { const p = this.smoke[i]; p.life -= dt; if (p.life <= 0) { this.smoke.splice(i, 1); continue; } p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.size += dt * .35; }
-    for (let i = 0; i < this.smoke.length; i++) { const p = this.smoke[i]; geometry.attributes.center.setXYZ(i, p.x, p.y, p.z); geometry.attributes.aSize.setX(i, p.size); geometry.attributes.aAlpha.setX(i, Math.sin(Math.PI * p.life / p.maxLife) * .25); }
-    geometry.instanceCount = this.smoke.length;
-    this.smokeMesh.visible = this.smoke.length > 0;
-    for (const name of ['center','aSize','aAlpha']) uploadPrefix(geometry.attributes[name], this.smoke.length);
+    this._updateSmoke(dt, camera);
     let growing = this.puddlesDirty;
     for (let i = 0; i < this.puddles.length; i++) {
       const p = this.puddles[i];

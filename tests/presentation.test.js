@@ -9,6 +9,32 @@ import { GoggleMount } from '../src/goggles.js';
 import { VaultParticles } from '../src/vault-particles.js';
 import { RenderEngine } from '../src/renderer.js';
 
+test('smoke outside the camera is still aged and can reappear after turning', () => {
+  const actors = new ActorSystem(new THREE.Scene());
+  const camera = new THREE.PerspectiveCamera(60, 1, .05, 30);
+  const puff = (x, z) => ({ x, y: 0, z, vx: 0, vy: 0, vz: 0, size: 1, life: 1, maxLife: 1.5 });
+  actors.smoke.push(puff(0, -3), puff(1.95, -3), puff(0, 4));
+  actors.update(.1, {}, camera);
+  const { geometry } = actors.smokeMesh;
+  assert.equal(actors.smoke.length, 3);
+  assert.equal(geometry.instanceCount, 2);
+  assert.equal(geometry.attributes.center.updateRanges[0].count, 6);
+  assert.equal(actors.smoke[2].life, .9);
+
+  camera.rotation.y = Math.PI;
+  actors.update(.1, {}, camera);
+  assert.equal(geometry.instanceCount, 1);
+  assert.equal(geometry.attributes.center.getZ(0), 4);
+  assert.equal(geometry.attributes.aAlpha.getX(0), Math.fround(Math.sin(Math.PI * .8 / 1.5) * .25));
+
+  camera.rotation.y = Math.PI / 2;
+  const version = geometry.attributes.center.version;
+  actors.update(0, {}, camera);
+  assert.equal(geometry.instanceCount, 0);
+  assert.equal(actors.smokeMesh.visible, false);
+  assert.equal(geometry.attributes.center.version, version);
+});
+
 test('a multisample world pass defers its resolve only when a weapon pass follows', () => {
   for (const [samples, showWeapon, expected] of [
     [4, true, [['world', true], 'clear depth', ['weapon', false], 'present']],
