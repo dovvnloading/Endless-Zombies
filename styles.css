@@ -115,7 +115,8 @@ button:not(:disabled):active { filter: brightness(.86); }
 .glyph-hit { background: url('./assets/ui/hit-marker.webp') center / 70% no-repeat; }
 
 .instrument {
-  border-image: var(--steel) 38 40 fill / 11px 13px stretch;
+  --instrument-frame: var(--steel) 38 40 fill / 11px 13px stretch;
+  border-image: var(--instrument-frame);
 }
 .primary-button, .secondary-button, .quality-choice span {
   display: inline-flex;
@@ -380,7 +381,21 @@ body[data-mode="paused"] #hud { visibility: hidden; }
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: end;
 }
-.hud-top > *, .hud-bottom > * { filter: drop-shadow(0 2px 6px #0009); }
+.hud-top > .icon-button { filter: drop-shadow(0 2px 6px #0009); }
+.hud-top > .instrument, .hud-bottom > .instrument {
+  position: relative;
+  z-index: 0;
+  border-image: none;
+}
+.hud-top > .instrument::before, .hud-bottom > .instrument::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  pointer-events: none;
+  border-image: var(--instrument-frame);
+  filter: drop-shadow(0 2px 6px #0009);
+}
 .round-block {
   display: inline-flex;
   justify-self: start;
@@ -410,7 +425,7 @@ body[data-mode="paused"] #hud { visibility: hidden; }
   justify-content: center;
   max-width: min(58vw, 680px);
   padding: 9px 16px;
-  border-image: var(--readout) 32 41 fill / 8px 13px stretch;
+  --instrument-frame: var(--readout) 32 41 fill / 8px 13px stretch;
   color: var(--muted);
   font: 700 10px/1.25 var(--mono);
   letter-spacing: .035em;
