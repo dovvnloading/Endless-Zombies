@@ -81,6 +81,8 @@ The north freight gate opens into the transmitter hall. The cable gallery return
 
 Beyond the transmitter, Wasserwerk III has two entrances, a grated bridge between its pump wells, and a reserve ammunition counter. [Waterworks plan and QA](WATERWORKS.md)
 
+Two doors in the north wall of Wasserwerk III lead into the Listening Vault. Wind the west and east wax cylinders, then release the master needle to hold infected in the archive for five seconds. The mechanism can be wound again next round. [Vault plan and playtest](LISTENING-VAULT.md)
+
 Movement uses a circular footprint against horizontal box bounds. Axis-separated motion allows sliding along a wall. Additional small movement steps reduce the chance of crossing a thin obstacle during a slower frame.
 
 Enemy navigation uses two clearance grids constructed from the same obstacle data: one for walkers, runners, crawlers and K9s, and a wider one for brutes and mutants. Legal edges are precomputed using a swept circular footprint, including diagonal edges. Reverse breadth-first fields refresh at a small interval when the player moves, and spawn validation refreshes a stale field before evaluating connectivity. Stationary targets reuse the field. Fields prefer positions within unobstructed attack reach of the player. Enemies take a direct route when their full footprint fits, otherwise they follow the appropriate field. Local separation is bounded so it does not dominate pursuit. Spawns prefer valid unoccupied authored anchors, then nearby accessible offsets; failed attempts retain the wave budget.

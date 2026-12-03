@@ -1,4 +1,6 @@
 import * as THREE from '../vendor/three.module.js';
+import { vaultLamps } from './listening-vault.js';
+import { vaultThreshold } from './vault-layout.js';
 import { clockwork, disc, rim, sheet, strut } from './receiving-hall.js';
 
 export const WATERWORKS = Object.freeze({ west:-14, east:8.5, north:-63, join:-40 });
@@ -92,8 +94,7 @@ function shell(w) {
       w._box(x+sign*.253,.20,z,.115,.34,depth/5,a.cast);
     }
   }
-  bulk(w,cx,4.0,north-.20,east-west+.84,8,.40,m.concrete);
-  for(let i=0;i<5;i++) sheet(w,west+(i+.5)*4.50,2.30,north+.013,4.5,4.52,a.plaster);
+  vaultThreshold(w);
   // Barrel roof panels and rolled-steel ribs follow the same profile as the projectile ceiling.
   function roofAt(i,z) {
     const f=i/12;return [west+f*(east-west),5.09+2.72*Math.sin(Math.PI*f),z];
@@ -439,7 +440,10 @@ export function lightWaterworks(w,southernSpots,southernBounce) {
       distance:light.distance,target:light.target?.position.clone(),angle:light.angle,penumbra:light.penumbra};
     const north={position:new THREE.Vector3(f.x,f.y-.15,f.z),color:new THREE.Color(f.color),
       intensity:f.intensity,distance:f.range,target:f.target && new THREE.Vector3(...f.target),angle:.98,penumbra:.71};
-    return {light,south,north};
+    const v=vaultLamps[i];
+    const vault={position:new THREE.Vector3(v.x,v.y-.14,v.z),color:new THREE.Color(v.color),intensity:v.intensity,
+      distance:v.range,target:v.target && new THREE.Vector3(...v.target),angle:.99,penumbra:.77};
+    return {light,south,north,vault};
   });
   const meterLight=new THREE.SpotLight(0xc1d4ca,44,9,1.01,.79,2);
   meterLight.position.set(-12.38,3.98,-52.24);meterLight.target.position.set(-13.65,1.92,-52.8);
@@ -451,12 +455,12 @@ export function lightWaterworks(w,southernSpots,southernBounce) {
 
 export function updateWaterworksLights(w,z) {
   if(!w.pumpLightPairs) return;
-  const north=z < -29;
-  const fade=Math.min(1,Math.abs(z+29)/3);
-  if(w.northernLights===north && w.zoneLightFade===fade) return;
+  const zone=z < -63 ? 'vault' : z < -29 ? 'north' : 'south';
+  const fade=Math.min(1,Math.abs(z+29)/3,Math.abs(z+63)/2.5);
+  if(w.lightZone===zone && w.zoneLightFade===fade) return;
   for(const pair of w.pumpLightPairs) {
-    const {light}=pair, rig=north?pair.north:pair.south;
-    if(w.northernLights!==north) {
+    const {light}=pair, rig=pair[zone];
+    if(w.lightZone!==zone) {
       light.position.copy(rig.position);light.color.copy(rig.color);light.distance=rig.distance;
       if(light.isSpotLight) {
         light.target.position.copy(rig.target);light.angle=rig.angle;light.penumbra=rig.penumbra;
@@ -464,5 +468,5 @@ export function updateWaterworksLights(w,z) {
     }
     light.intensity=rig.intensity*fade;
   }
-  w.northernLights=north;w.zoneLightFade=fade;
+  w.lightZone=zone;w.zoneLightFade=fade;
 }

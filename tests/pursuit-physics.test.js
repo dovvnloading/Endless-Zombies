@@ -5,6 +5,7 @@ import { ActorSystem } from '../src/actors.js';
 import { Simulation } from '../src/simulation.js';
 import { BunkerWorld, createBunkerLayout } from '../src/world.js';
 import { buildNorthWing } from '../src/north-wing.js';
+import { buildListeningVault } from '../src/listening-vault.js';
 import { buildWaterworks } from '../src/waterworks.js';
 import { buildServiceBays } from '../src/service-bays.js';
 import { buildReceivingHall } from '../src/receiving-hall.js';
@@ -35,6 +36,8 @@ function productionMap() {
   world.receiving = {};
   buildNorthWing(world);
   buildWaterworks(world);
+  world.vault={};
+  buildListeningVault(world);
   buildServiceBays(world);
   buildReceivingHall(world);
   return world.collision;
@@ -99,7 +102,7 @@ test('waterworks doors, apron and bridge carry player and brute bodies in either
       const [x,z]=loop[i-1], [nx,nz]=loop[i];
       assert.ok(sim._pathOpen({x,z},{x:nx,z:nz},radius),'blocked leg '+i);
     }
-    for(const [x,z] of [[-3,-48],[-3,-55],[-15.4,-54],[10.1,-56],[0,-64]])
+    for(const [x,z] of [[-3,-48],[-3,-55],[-15.4,-54],[10.1,-56],[-4.33,-63.22]])
       assert.equal(sim._walkable(x,z,radius),false,JSON.stringify([x,z,radius]));
   }
   for(const x of [6.12,-6.7]){
@@ -110,6 +113,52 @@ test('waterworks doors, apron and bridge carry player and brute bodies in either
   const oldReserve=sim.weapon.reserve;sim.weapon.reserve=0;
   assert.equal(sim.nearestStation().id,'pumpStores');
   sim.interact();assert.equal(sim.player.points,320);assert.ok(sim.weapon.reserve>=oldReserve);
+});
+
+test('archive thresholds, cross aisles and listening room admit a brute with matching projectile openings', () => {
+  const {sim}=create(productionMap());
+  for(const x of [-10,0]){
+    assert.ok(sim._pathOpen({x,z:-60},{x,z:-66},.47));
+    assert.equal(sim.sweepEnvironment({x,y:1.7,z:-61},{x:0,y:0,z:-4},.07),null);
+    assert.ok(sim.sweepEnvironment({x,y:3.7,z:-61},{x:0,y:0,z:-4},.07));
+  }
+  const loop=[[1,12],[0,9],[0,-19],[0,-25.8],[4.6,-28.1],[4.6,-37.1],[6.12,-38.5],[6.12,-44],[3.8,-46],[3.8,-59.4],[0,-60],[0,-66],[0,-73],[-5.9,-80],[-9.1,-80],[-9.1,-76.5],[-12,-77],[-9.1,-76.5],[-9.1,-81],[10,-81],[12,-88.6],[12,-90],[11,-88],[10,-84],[5.6,-82],[0,-80.4],[5.6,-82],[5.8,-93],[0,-99],[6.6,-98],[5.6,-84],[4.2,-80],[0,-80],[-9.1,-80.5],[-9.1,-69],[-10,-66],[-10,-60]];
+  for(let i=1;i<loop.length;i++){
+    const [x,z]=loop[i-1],[nx,nz]=loop[i];
+    assert.ok(sim._pathOpen({x,z},{x:nx,z:nz},.47),'blocked archive leg '+i+' to '+loop[i]);
+  }
+  for(const [x,z] of [[-13,-72],[0,-87.8],[12,-91.64],[7.9,-92]]){
+    assert.equal(sim._walkable(x,z,.3),false);
+    assert.ok(sim.sweepEnvironment({x,y:.85,z:z+6},{x:0,y:0,z:-6},.025));
+  }
+});
+
+test('the master needle needs both different cylinders, freezes local attacks, and rewinds next round', () => {
+  const {sim,events}=create(productionMap());
+  function visit(id){
+    const {x,z}=sim.world.stations.find(s=>s.id===id);
+    Object.assign(sim.player,{x,z});
+    return sim.interact();
+  }
+  assert.equal(visit('playback').ok,false);
+  assert.equal(visit('eastCut').ok,true);
+  assert.equal(visit('eastCut').ok,false);
+  assert.equal(visit('playback').ok,false);
+  assert.equal(visit('westCut').ok,true);
+  assert.equal(visit('playback').ok,true);
+  assert.equal(visit('playback').ok,false);
+  assert.equal(events.filter(e=>e.type==='vaultact').length,3);
+  const local=sim._spawnEnemy(),outside=sim._spawnEnemy();
+  Object.assign(local,{x:sim.player.x+.3,z:sim.player.z,y:0,arrival:0,attackTimer:0});
+  Object.assign(outside,{x:-10,z:-60,y:0,arrival:0});
+  const pose=local.poseTime,outerPose=outside.poseTime;
+  sim.pause(true);sim.update(.25);assert.equal(sim.vault.pulse,5);
+  sim.pause(false);sim.update(.25);
+  assert.equal(local.poseTime,pose);assert.ok(outside.poseTime>outerPose);
+  assert.equal(sim.player.health,100);
+  advance(sim,4.76);assert.ok(sim.vault.pulse===0);
+  sim.round=2;assert.equal(visit('westCut').ok,true);
+  sim.start();assert.equal(sim.vault.westCut,false);assert.equal(sim.vault.playedRound,-1);
 });
 
 test('waterworks rails, bridge grating and recessed water stop projectiles at their visible heights', () => {

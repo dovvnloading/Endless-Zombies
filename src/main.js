@@ -196,7 +196,11 @@ function onGameEvent(event){
     const reward=event.round===1&&sim.nightVisionUnlocked
       ? `NIGHT VISION EARNED · ${isTouch?'TAP NV':'PRESS N'} TO EQUIP` : 'REARM. REPAIR. GET READY.';
     announce('A MOMENT TO BREATHE','ROUND CLEARED',`+${event.reward} SALVAGE · ${reward}`,3.7);
-  }else if(event.type==='purchase'){
+  }else if(event.type==='vaultact'){
+    if(event.stationType==='playback')scorePopup('PLAYBACK · 5 SECONDS');
+    else notice(event.message);
+  }
+  else if(event.type==='purchase'){
     if(event.stationType==='repair'||event.stationType==='barricade')scorePopup('+25 REPAIR');
     else if(event.stationType==='power'||event.stationType==='generator'){
       audio.event({type:'power'});announce('GENERATOR ONLINE','POWER RESTORED','The weapon overclock is now operational.',4);
@@ -519,7 +523,7 @@ function frame(now){
     const visualDt=advanceVisuals?dt:0;
     world.syncBarricades(sim.barricades);
     world.syncStations(sim.stationStates());
-    world.update(visualDt,renderTime,mode!=='menu'&&sim.power,settings.reducedMotion,engine.camera.position.z);
+    world.update(visualDt,renderTime,mode!=='menu'&&sim.power,settings.reducedMotion,engine.camera.position.z,sim.vault);
     actors.update(visualDt,{enemies:mode==='menu'?menuEnemies:sim.enemies,projectiles:mode==='menu'?[]:sim.projectiles,pickups:mode==='menu'?[]:sim.pickups,player:mode==='menu'?engine.camera.position:sim.player,time:renderTime},engine.camera);
     el.hitmarker.style.opacity=String(clamp(hitTime/.12,0,1));el['score-pop'].style.opacity=String(clamp(scoreTime/.25,0,1));
     el['damage-flash'].style.opacity=String(damage*(settings.reducedMotion?.06:.18));

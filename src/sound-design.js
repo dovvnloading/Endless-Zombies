@@ -1,7 +1,7 @@
 /** Sample library for the Kaltvar bunker. Room beds have their own persistent voices. */
 export const productionEffects = [
   'step-stone', 'step-rail', 'step-water', 'step-stone-return', 'step-rail-return', 'step-water-return',
-  'gear', 'lamp', 'equip', 'player-breath', 'selector', 'manual-paper',
+  'vault-playback', 'gear', 'lamp', 'equip', 'player-breath', 'selector', 'manual-paper',
   'repair', 'ammo', 'medic', 'salvage', 'upgrade', 'alert-denied',
   'grenade-cast', 'grenade-bounce', 'wall-chip', 'impact-steel', 'impact-wood', 'impact-canvas', 'blade-hit', 'wound', 'fall',
   'report-pistol', 'report-smg', 'report-shotgun', 'mag-out', 'mag-seat', 'bolt-travel', 'shell-feed', 'pump-slide',
@@ -10,6 +10,7 @@ export const productionEffects = [
 
 export const roomBeds = [
   { key: 'bunker-air', level: .15 },
+  { key: 'archive-drive', x: 0, z: -85, reach: 29, level: .27 },
   { key: 'furnace-draft', x: 7, z: -13.9, reach: 16, level: .36 },
   { key: 'generator-drive', x: -14, z: -16, reach: 19, level: .34 },
 ];
@@ -94,6 +95,9 @@ export function playProductionEvent(audio, event) {
     case 'melee': if (event.hit) audio.play('blade-hit', .44, null, .22); break;
     case 'grenade': audio.play('grenade-cast', .34); break;
     case 'grenadebounce': audio.play('grenade-bounce', Math.min(.46, .12 + event.speed * .023), event, .105); break;
+    case 'vaultact':
+      audio.play(event.stationType === 'playback' ? 'vault-playback' : 'bolt-travel',event.stationType === 'playback' ? .72 : .36,event,.2);
+      break;
     case 'repair': audio.play('repair', .42, event, .28); break;
     case 'purchase': {
       const key = stationSound[event.stationType] || (event.weapon && 'equip');

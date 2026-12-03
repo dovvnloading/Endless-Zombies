@@ -1,6 +1,8 @@
 import * as THREE from '../vendor/three.module.js';
 import { buildNorthWing, lightNorthWing, northBrickPieces, northWallSpans, WING } from './north-wing.js';
 import { WATERWORKS, WELLS, waterworksMaterials, buildWaterworks, lightWaterworks, updateWaterworksLights, onWaterworksBridge } from './waterworks.js';
+import { VAULT, vaultStations } from './vault-layout.js';
+import { assembleVault } from './listening-vault.js';
 import { buildServiceBays } from './service-bays.js';
 import { buildAftermath } from './bunker-aftermath.js';
 import { buildReceivingHall, lightReceivingHall, receivingMaterials } from './receiving-hall.js';
@@ -81,7 +83,7 @@ export function createBunkerLayout() {
     minX: span.left, maxX: span.right, minY: span.bottom, maxY: 9, minZ: -22.45, maxZ: -21.65,
   }));
   return {
-  bounds: { minX: -17.6, maxX: 17.6, minZ: WATERWORKS.north, maxZ: 21.4 },
+  bounds: { minX: -17.6, maxX: 17.6, minZ: VAULT.north, maxZ: 21.4 },
   obstacles: [
     ...northWall.filter(s => s.minY === 0),
     ...[[-18.7, WING.west], [WING.east, 18.7]].map(([minX, maxX]) => ({
@@ -108,11 +110,13 @@ export function createBunkerLayout() {
     { id: 'health', type: 'health', x: 0, z: 19.3, cost: 200, label: 'FIELD MEDIC' },
     { id: REPAIR_WINDOW.id, type: 'repair', x: -16, z: REPAIR_WINDOW.z, cost: 0,
       integrity: 3, maxIntegrity: REPAIR_WINDOW.maxIntegrity, label: 'REPAIR BARRICADE' },
+    ...vaultStations,
     { id: 'pumpStores', type: 'ammo', x: 4.04, z: -60.64, cost: 300, label: 'PUMP STORES' },
   ],
   spawnPoints: [
     { x: -16.7, z: -20.1 }, { x: 16.7, z: -19.4 }, { x: -16.3, z: -7.4 },
     { x: 16.4, z: 5 }, { x: -16.5, z: 7.4 }, { x: 14.1, z: 20.2 }, { x: -10, z: 20.4 },
+    { x: -15.3, z: -100.6, vault: true }, { x: 14.8, z: -73.7, vault: true }, { x: 5.9, z: -95.3, vault: true },
     { x: -11.20, z: -60.4 }, { x: 6.4, z: -54.7 },
     { x: 6.2, z: -38.1 }, { x: -11.8, z: -38.2 },
   ],
@@ -155,6 +159,7 @@ export class BunkerWorld {
     this.aftermath = buildAftermath(decalReceivers);
     this.root.add(this.aftermath);
     this._mergeStaticMeshes();
+    assembleVault(this);
     // Layer 2 contains the stationary geometry used to bake local-light shadows.
     this.root.traverse(object => { if (!object.userData.dynamic && !object.userData.dynamicShadow) object.layers.enable(2); });
     this.setQuality(quality);
@@ -700,10 +705,12 @@ export class BunkerWorld {
     this._stationMarker(stations[5], 0, 2.8, 20.35, Math.PI);
     this._stationMarker(stations[6], -17.12, 4.26, 7, Math.PI / 2);
     const stores = stations.find(s => s.id === 'pumpStores');
+    for(const s of vaultStations) this._stationMarker(s,s.x,s.type==='playback'?2.19:2.75,s.z-(s.type==='playback'?2.07:2.10));
     if (stores) this._stationMarker(stores, 4.04, 2.66, -61.89);
   }
 
   locationLabel(z) {
+    if (z < VAULT.join) return 'KALTVAR / LISTENING VAULT IV';
     if (z < WATERWORKS.join) return 'KALTVAR / WASSERWERK III';
     if (z < WING.join) return 'KALTVAR / SENDEHALLE';
     return 'KALTVAR / SEKTOR 09';
@@ -967,10 +974,15 @@ export class BunkerWorld {
     }
   }
 
-  update(dt, time, power = false, reducedMotion = false, viewZ = 0) {
+  update(dt, time, power = false, reducedMotion = false, viewZ = 0, vaultState = null) {
     dt = Math.max(0, Math.min(Number(dt) || 0, 0.05));
     time = Number(time) || 0;
     updateWaterworksLights(this,viewZ);
+    this.vaultGroup.visible=viewZ < -38;
+    if(this.vaultGroup.visible){
+      this.vaultParticles.update(dt,reducedMotion,vaultState);
+      if(!reducedMotion)for(const {id,mesh} of this.cuttingDrums) mesh.rotateY(dt*(vaultState?.[id]?3.1:.21));
+    }
     if (this.waterworks && !reducedMotion) this.waterworks.water.normalMap.offset.x += dt * (power ? .022 : .006);
     if (this.pumpWheel && power && !reducedMotion) this.pumpWheel.rotation.z += dt * 1.45;
     const motion = reducedMotion ? 0.12 : 1;
@@ -1022,6 +1034,7 @@ export class BunkerWorld {
 
   setQuality(quality = 'high') {
     this.quality = quality;
+    this.vaultParticles?.quality(quality);
     const low = quality === 'low', medium = quality === 'medium';
     this.dustCount = low ? 120 : medium ? 290 : 490;
     this.emberCount = low ? 45 : medium ? 85 : 140;

@@ -1,4 +1,5 @@
 /* ENDLESS / DEAD SIGNAL — original game systems, AGPL-3.0. */
+import { VAULT } from './vault-layout.js';
 import { SPECIES } from './infected-anatomy.js';
 import { intersectInfected, recordGunWound, HEAVE_TELL, POUNCE_TELL, POUNCE_TIME } from './infected-motion.js';
 
@@ -211,6 +212,7 @@ export class Simulation {
   }
 
   reset() {
+    this.vault = { westCut:false, eastCut:false, playedRound:-1, pulse:0 };
     this.player = { x: 0, z: 8, y: 1.7, yaw: 0, pitch: 0, health: 100, maxHealth: 100, stamina: 100, points: 500, weaponIndex: 0, moving: false, sprinting: false };
     this._placePlayer();
     this.weapons = WEAPONS.map((w, i) => ({ ...w, owned: i === 0, ammo: w.magSize, reserve: w.reserve, upgraded: false }));
@@ -297,6 +299,7 @@ export class Simulation {
     this.hurtTimer = Math.max(0, this.hurtTimer - dt);
     this._dryTimer = Math.max(0, this._dryTimer - dt);
     this.regenDelay = Math.max(0, this.regenDelay - dt);
+    this.vault.pulse = Math.max(0, this.vault.pulse - dt);
     this.noticeTimer = Math.max(0, this.noticeTimer - dt);
     if (!this.noticeTimer) this.lastNotice = '';
     for (const barrier of this.barricades) barrier.cooldown = Math.max(0, barrier.cooldown - dt);
@@ -372,7 +375,10 @@ export class Simulation {
     const type = waveSpecies(this.round, this.waveSlot, roll, this.enemies);
     const profile = SPECIES[type], radius = profile.radius;
     // Resolve collision clearance before measuring spawn distance, using the actual enemy radius.
-    const anchors = this.world.spawnPoints.map(p => this._closestOpen(p.x, p.z, radius)).filter(Boolean);
+    // Keep distant archive arrivals from diluting the early bunker waves.
+    const nearby = this.world.spawnPoints.filter(p => this.player.z < VAULT.join
+      ? (p.vault || Math.abs(p.z-this.player.z)<32) : !p.vault);
+    const anchors = (nearby.length ? nearby : this.world.spawnPoints).map(p => this._closestOpen(p.x, p.z, radius)).filter(Boolean);
     if (!anchors.length) return null;
     // Spawn connectivity must use the current player position, even if they
     // moved within one grid cell since the last throttled pursuit refresh.
@@ -430,6 +436,7 @@ export class Simulation {
     for (const enemy of this.enemies) {
       enemy.hitFlash = Math.max(0, enemy.hitFlash - dt);
       if (enemy.dead) { enemy.deathAge += dt; continue; }
+      if (this.vault.pulse > 0 && enemy.z < VAULT.join) { enemy.motion = 0; continue; }
       enemy.poseTime = (enemy.poseTime || 0)+dt;
       enemy.impactTime = Math.max(0,(enemy.impactTime || 0)-dt);
       enemy.specialCooldown = Math.max(0,(enemy.specialCooldown || 0)-dt);
@@ -802,7 +809,13 @@ export class Simulation {
     const barrier = this.barricades.find(b => b.id === s.id);
     const cost = s.cost ?? weapon?.cost ?? (type === 'power' || type === 'generator' ? 1000 : type === 'upgrade' ? 2500 : type === 'armor' ? 1500 : type === 'health' ? 300 : 250);
     let prompt = s.label || 'INTERACT', enabled = true, actionCost = cost, status;
-    if (weapon) {
+    if (type === 'cutter' || type === 'playback') {
+      const spent = this.vault.playedRound === Math.max(1,this.round);
+      const count = Number(this.vault.westCut) + Number(this.vault.eastCut);
+      enabled = !spent && (type === 'cutter' ? !this.vault[s.id] : count === 2);
+      prompt = spent ? 'REWINDS NEXT ROUND' : type === 'playback' ? (enabled ? 'RELEASE MASTER NEEDLE' : `WIND BOTH LATHES · ${count}/2`) : enabled ? 'WIND WAX CYLINDER' : 'CYLINDER WOUND';
+      status = spent ? 'unavailable' : (type === 'cutter' ? this.vault[s.id] : enabled) ? 'online' : 'offline';
+    } else if (weapon) {
       if (weapon.owned) { prompt = `REFILL ${weapon.name} AMMO`; actionCost = Math.ceil(((s.cost ?? weapon.cost) || 500) / 3); }
       else prompt = `BUY ${weapon.name}`;
     } else if (type === 'ammo') prompt = 'REFILL ALL AMMUNITION';
@@ -832,6 +845,21 @@ export class Simulation {
     const type = station.type, weaponId = station.weaponId || (type === 'weapon' ? station.weapon : type);
     const weapon = this.weapons.find(w => w.id === weaponId);
     const barrier = this.barricades.find(b => b.id === station.id);
+    if (type === 'cutter' || type === 'playback') {
+      let message;
+      if (type === 'cutter') {
+        this.vault[station.id] = true;
+        message = this.vault.eastCut && this.vault.westCut ? 'BOTH CUTS READY · RELEASE THE MASTER NEEDLE' : `CYLINDER WOUND · FIND THE ${this.vault.westCut ? 'EAST' : 'WEST'} LATHE`;
+      } else {
+        this.vault.pulse = 5;
+        this.vault.playedRound = Math.max(1,this.round);
+        this.vault.eastCut = this.vault.westCut = false;
+        message = 'PLAYBACK · THE DEAD ARE LISTENING';
+      }
+      this.lastNotice = message; this.noticeTimer = 3;
+      this._emit('vaultact', { stationType:type, message, x:station.x, z:station.z });
+      return { ok:true, message, station };
+    }
     if (weapon) {
       weapon.owned = true; weapon.ammo = weapon.magSize; weapon.reserve = weapon.maxReserve;
       this.player.weaponIndex = this.weapons.indexOf(weapon); this.reloadTimer = 0; this.reloadWeaponIndex = -1;
