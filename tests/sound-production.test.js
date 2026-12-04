@@ -38,7 +38,8 @@ test('pausing a wax recording resumes at the same groove and a new run clears it
   const audio=Object.assign(Object.create(EncounterAudio.prototype),{
     context,running:true,buffers:new Map([['vault-playback',{duration:5.4}]]),
     pending:new Map(),requestedBeds:new Map(),
-    active:new Set(),nextCue:new Map(),playbackDuck:{gain:envelope},musicGain:{gain:envelope},
+    active:new Set(),nextCue:new Map(),creatureVoices:new Map(),lastTake:new Map(),
+    playbackDuck:{gain:envelope},creatureDuck:{gain:envelope},musicGain:{gain:envelope},
     music:{pause(){},play:()=>Promise.resolve()},radio:{pause(){},reset(){}},ambience:{stop(){}},
   });
   const first=audio.play('vault-playback',.72,{x:0,z:-82},.2);
@@ -50,7 +51,7 @@ test('pausing a wax recording resumes at the same groove and a new run clears it
   assert.equal(starts.length,3);
 });
 
-test('distinct materials, supplies and enemy types reach their recorded cues', () => {
+test('distinct materials, supplies and physical falls reach their recorded cues', () => {
   const heard = [], audio = { play(key) { heard.push(key); } };
   function check(event, keys) {
     heard.length = 0;
@@ -61,7 +62,7 @@ test('distinct materials, supplies and enemy types reach their recorded cues', (
     check({type:'shoot',weapon:'smg',traces:[{impact:'world',material,end:{x:4,z:2}}]},['report-smg',material==='masonry'?'wall-chip':'impact-'+material]);
   }
   check({type:'shoot',weapon:'shotgun',traces:[{impact:'range'}]},['report-shotgun']);
-  for (const type of ['runner','shambler','brute']) check({type:'kill',enemy:{type}},['fall',type+'-end']);
+  check({type:'kill',enemy:{type:'runner'}},['fall']);
   for (const [pickupType, key] of [['health','medic'],['points','salvage'],['ammo','ammo']]) check({type:'pickup',pickupType},[key]);
   check({type:'purchase',stationType:'repair'},[]);
   check({type:'repair'},['repair']);

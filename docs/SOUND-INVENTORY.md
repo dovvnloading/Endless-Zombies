@@ -4,7 +4,7 @@
 
 Kaltvar is an endless survival run in a ruined military research bunker. The first wave needs to communicate an attack around a corner, the loss of the last plank and the position of a nearby enemy while leaving the radio intelligible. Late rounds add faster enemies, heavier machinery and a single death metal score.
 
-The previous release shipped 16 audio files. This pass adds 48, bringing the runtime library to **64 files**. The inventory below accounts for 57 effects, three authored stereo ambience tracks, three radio files containing four spoken turns, and one music track. Web Audio also supplies real-time sound layers. Each file stem in the tables is an Ogg Vorbis asset under `assets/audio/`, except for the MP3 score.
+The original Kaltvar pass brought the audio library to 64 files. The new infected and hound voices add 25 edited mono cues under `assets/audio/enemies/`. Web Audio supplies real-time sound layers. The recorded effects are Ogg Vorbis and the score is MP3.
 
 ### Production sources
 
@@ -19,7 +19,7 @@ The previous release shipped 16 audio files. This pass adds 48, bringing the run
 | `bunker-air` | 48-second stereo loop. Roof wind and low duct modes carry scattered drip-tray strikes and their concrete reflections. Starts on entry and recedes when power returns. |
 | `furnace-draft` | 36-second stereo loop. Convection rises and falls under separate clusters of shifting coal. Gain and pan follow the player around the visible furnace. |
 | `generator-drive` | 40-second stereo loop. Shaft harmonics, fan pulses and a rattling bearing sit beneath steel cabinet vibration. Starts after restoring power. Loudest beside the generator. |
-| `carrier-bed`, `duct-answer` | The low radio carrier runs under play. One reply from the duct gives the opening a direction before first contact. |
+| `carrier-bed` and duct reply | The low carrier runs under play. A distant, lowered version of the new infected moan gives the opening a direction before first contact. |
 | `wave`, `clear` | Motor klaxon at the start of a wave. The railway bell and rising synthesized notes mark the intermission. |
 | `contactor`, `signal-loss` | Power restoration throws the contactor. Death stops the room, the score and the radio exchange before the terminal radio cutoff plays. |
 | `bunker-combat.mp3` | Instrumental death metal. The cue rises when one enemy closes inside seven metres or two are within twelve. Distance hysteresis and a slower release avoid music chatter. |
@@ -54,10 +54,10 @@ The existing synth adds ventilation, wind, low detuned drones, occasional pipe r
 | --- | --- |
 | `spawn` | Grate and rubble announce a new contact from its arrival position. A cooldown limits simultaneous arrivals. |
 | `shambler`, `runner`, `brute` | Dragged boot, rapid paired skitter and heavy footfall. Distance traveled by the nearest audible enemy advances the gait. A stationary attacker stops making walking sounds. |
-| `shambler-breath`, `runner-inhale`, `brute-call` | The nearest creature supplies its own breathing or call between movement sounds. |
-| `attack-bark`, `attack-rasp` | Alternating close attack vocals with a shared cooldown for simultaneous attackers. |
-| `wound`, `wet-impact` | A survivor of a hit can cry out. A lethal blow can add a wet impact with gore enabled. Headshots retain the distinct synthesized hit accent. |
-| `shambler-end`, `runner-end`, `brute-end`, `fall` | Each class has a terminal vocal. The coat, body and buckle supply the ground impact independently of the gore setting. |
+| Infected and hound idle and taunt clips | Nearby creatures trade quiet grunts, breathing and moans. A more deliberate challenge growl plays once per creature. Archive playback suspends idle calls and taunts from the creatures it holds. |
+| Infected and hound attack clips | Lunges, melee strikes and attacks on barricades play a short vocal at the creature position. A shared cooldown limits simultaneous attacks. |
+| Hound and mutant warnings | Wind-up growls briefly lower the score. The hound snarls on launch, including on a missed pounce. |
+| Infected and hound damage clips | A short pain reaction follows the hit, including a lethal hit. The body impact plays on death and gore can add a wet accent. |
 | `board-knock`, `board-strain`, `breach` | Intact planks knock, the final plank strains, and the barricade breaks at zero integrity. |
 | `repair` | Hammer and wood on a successful repair. Full or cooling-down barricades cannot produce a successful repair sound. |
 

@@ -121,6 +121,8 @@ For a manual visual pass, inspect each gun while idle, aiming, firing, empty, re
 
 Web Audio generates and mixes the soundscape. Layered noise, oscillators, filters, envelopes, and generated reverberation create gunshots, impacts, mechanical details, footsteps, creature sounds, and ambience. A master gain, filtering, and compression control the mix. Transient voices are bounded and cleaned up, and the system can pause or mute independently from the simulation.
 
+The infected and hound vocals use dry mono recordings placed at the creature position. Nearby enemies can taunt once and give quieter idle calls, with species-specific pitch and alternate takes. Lunges and strikes get an immediate vocal. Hit reactions sit just behind the weapon transient. K9 and mutant wind-up warnings briefly lower the score, and the K9 attack snarl starts at launch so a missed pounce remains audible.
+
 The game streams one bundled death metal cue during close encounters. A single nearby enemy or two contacts within twelve metres bring the music up. It fades out when the player escapes or the wave clears. The recorded effects, spatial room beds and radio performances share the master volume with weapon Foley. [The sound inventory](SOUND-INVENTORY.md) documents the cues and mix checks. The gore switch also suppresses the wet kill impact.
 
 ## Performance and compatibility
