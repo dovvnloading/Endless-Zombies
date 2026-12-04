@@ -25,7 +25,9 @@ The five surface and print images and the wax impression of Patient 117 in `asse
 
 The three radio recordings were produced for Dead Signal with ElevenLabs v4. Lt Vale and Keller share a two-speaker take in the opening exchange. The generator and first brute each have a separate cue. See [radio casting and direction](https://github.com/dovvnloading/Endless-Zombies/blob/main/docs/DESIGN.md#radio-casting-and-direction) for continuity.
 
-The crawler drag, kennel snarl and mutant strain were synthesized locally for this game. The infected material atlas was painted procedurally for the character rigs.
+The new infected and hound vocal recordings under `assets/audio/enemies/` were generated for Dead Signal in Chrome with Sound Effects v3 and edited into mono gameplay cues. The original crawler drag, kennel snarl and mutant strain were synthesized locally. [ElevenLabs Sound Effects](https://elevenlabs.io/sound-effects)
+
+The infected material atlas was painted procedurally for the character rigs.
 
 The environment geometry, voxel character and weapon geometry, procedural textures, particle effects, shaders, interface, gameplay logic, and synthesized audio were created for this project. No Call of Duty game assets, maps, recordings, logos, or proprietary source code are included. Historical weapon designations are used as identifiers for original procedural game models.
 

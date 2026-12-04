@@ -542,7 +542,7 @@ export class Simulation {
         enemy.yaw = Math.atan2(barrier.x - enemy.x, barrier.z - enemy.z);
         if (enemy.attackTimer <= 0) {
           barrier.integrity--; enemy.attackTimer = enemy.type === 'brute' ? 0.65 : 1.2; enemy.attackPose = 0.38;
-          this._emit('barricadehit', { id: barrier.id, enemyId: enemy.id, integrity: barrier.integrity, x: barrier.x, z: barrier.z });
+          this._emit('barricadehit', { id: barrier.id, enemyId: enemy.id, enemy, integrity: barrier.integrity, x: barrier.x, z: barrier.z });
         }
         continue;
       }
@@ -613,6 +613,7 @@ export class Simulation {
     enemy.actionTime=Math.max(0,enemy.actionTime-dt);
     if(action==='coil' && !enemy.actionTime) {
       enemy.action='bound'; enemy.actionTime=POUNCE_TIME;
+      this._emit('creaturelunge', { enemyId: enemy.id, creature: 'k9', x: enemy.x, z: enemy.z });
     } else if(action==='bound') {
       const step=enemy.boundSpeed*stepTime, dx=Math.sin(enemy.yaw), dz=Math.cos(enemy.yaw);
       const next={x:enemy.x+dx*step,z:enemy.z+dz*step};
@@ -623,7 +624,7 @@ export class Simulation {
         enemy.action='recover';enemy.actionTime=.64;enemy.specialCooldown=3.6;
         if(touch) {
           enemy.attackPose=.38;enemy.attackTimer=1.0;
-          this._emit('attack',{id:enemy.id,creature:'k9',x:enemy.x,z:enemy.z});
+          this._emit('attack',{id:enemy.id,creature:'k9',x:enemy.x,z:enemy.z,pounce:true});
           this._hurt(20,enemy);
         }
       }

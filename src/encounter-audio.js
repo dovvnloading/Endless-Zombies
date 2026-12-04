@@ -1,10 +1,34 @@
 import { RadioChannel, radioCues } from './radio.js';
 import { BunkerAmbience, productionEffects, playProductionEvent, roomBedTail, roomBeds } from './sound-design.js';
 import { assetUrl } from './asset-url.js';
-const effects = ['duct-answer', 'shambler-breath', 'runner-inhale', 'brute-call', 'breach', 'wet-impact', 'contactor', 'carrier-bed',
-  'board-knock', 'board-strain', 'attack-bark', 'attack-rasp', ...productionEffects, 'crawler-drag', 'kennel-snarl', 'mutant-strain'];
+const infectedCues = {
+  attack: ['infected-attack-bark', 'infected-attack-rasp', 'infected-attack-snarl'],
+  damage: ['infected-damage-choke', 'infected-damage-gasp', 'infected-damage-yelp'],
+  taunt: ['infected-taunt-growl', 'infected-taunt-roar', 'infected-taunt-rattle'],
+  idle: ['infected-idle-grunt', 'infected-idle-moan', 'infected-idle-rasp'],
+  tell: ['mutant-tell'],
+};
+const houndCues = {
+  attack: ['hound-attack-bark', 'hound-attack-snap', 'hound-attack-snarl'],
+  damage: ['hound-damage-yelp', 'hound-damage-whine', 'hound-damage-gasp'],
+  taunt: ['hound-taunt-rumble', 'hound-taunt-growl'],
+  idle: ['hound-idle-breath', 'hound-idle-snuffle', 'hound-idle-whine'],
+  tell: ['hound-tell'],
+};
+const speciesRate = { shambler: 1, runner: 1.12, crawler: .89, brute: .83, mutant: .78, k9: .96 };
+const vocalMix = {
+  idle: { level: .48, range: 12, cooldown: 0, priority: 0 },
+  taunt: { level: .72, range: 8, cooldown: 0, priority: 1 },
+  damage: { level: .81, range: 16, cooldown: .10, delay: .065, priority: 2 },
+  tell: { level: .92, range: 12, cooldown: .12, priority: 3 },
+  attack: { level: .86, range: 12, cooldown: .12, priority: 4 },
+};
+const enemyFiles = new Set([...Object.values(infectedCues).flat(), ...Object.values(houndCues).flat()]);
+const effectVoiceLimit = 19;
+const effects = ['breach', 'wet-impact', 'contactor', 'carrier-bed', 'board-knock', 'board-strain',
+  ...enemyFiles, ...productionEffects, 'crawler-drag'];
 const firstContact = ['radio-opening', 'report-pistol', 'step-stone', 'step-stone-return', 'lamp',
-  'carrier-bed', 'bunker-air', 'duct-answer', 'attack-bark', 'attack-rasp'];
+  'carrier-bed', 'bunker-air', 'infected-idle-moan', 'infected-attack-bark', 'infected-taunt-growl', 'infected-damage-choke'];
 const openingCues = new Set(firstContact);
 const interfaceEffects = ['selector', 'manual-paper'];
 const runEffects = [...new Set([...firstContact, ...Object.keys(radioCues).map(key => 'radio-' + key), ...effects])];
@@ -26,6 +50,8 @@ export class EncounterAudio {
     this.sceneBus.connect(output);
     this.ambience = new BunkerAmbience(context, this.sceneBus, this.buffers);
     this.nextCue = new Map();
+    this.creatureVoices = new Map();
+    this.lastTake = new Map();
     this.gore = true;
     this.music = new Audio(asset('bunker-combat.mp3'));
     this.music.preload = 'none';
@@ -35,7 +61,8 @@ export class EncounterAudio {
     this.musicSource = context.createMediaElementSource(this.music);
     const musicDuck = context.createGain();
     this.playbackDuck = context.createGain();
-    this.musicSource.connect(this.musicGain).connect(musicDuck).connect(this.playbackDuck).connect(output);
+    this.creatureDuck = context.createGain();
+    this.musicSource.connect(this.musicGain).connect(musicDuck).connect(this.playbackDuck).connect(this.creatureDuck).connect(output);
     const speech = context.createGain();
     speech.gain.value = .80;
     speech.connect(output);
@@ -48,7 +75,8 @@ export class EncounterAudio {
     this.running = true;
     this.audible = false;
     this.answered = false;
-    this.nextAttack = 'attack-bark';
+    this.nextPresence = 0;
+    this.taunted = new WeakSet();
     this.powered = false;
     this.aiming = false;
     this.walker = null;
@@ -99,7 +127,8 @@ export class EncounterAudio {
   }
   async decode(key, signal) {
     try {
-      const response = await fetch(asset(key + '.ogg'), { signal });
+      const file = (enemyFiles.has(key) ? 'enemies/' : '') + key + '.ogg';
+      const response = await fetch(asset(file), { signal });
       if (!response.ok) return;
       const data = await response.arrayBuffer();
       if (signal.aborted) return;
@@ -128,12 +157,16 @@ export class EncounterAudio {
     }
     this.radio.pause();
     this.music.pause();
-    this.playbackDuck.gain.cancelScheduledValues(this.context.currentTime);
-    this.playbackDuck.gain.setValueAtTime(1,this.context.currentTime);
+    const now = this.context.currentTime;
+    for (const duck of [this.playbackDuck, this.creatureDuck]) {
+      duck.gain.cancelScheduledValues(now);
+      duck.gain.setValueAtTime(1, now);
+    }
     this.ambience.stop();
     this.walker = null;
     for (const voice of this.active) voice.stop();
     this.active.clear();
+    this.creatureVoices.clear();
     this.bed = null;
   }
   stop() {
@@ -142,6 +175,7 @@ export class EncounterAudio {
     this.pausedPlayback=null;
     this.radio.reset();
     this.nextCue.clear();
+    this.lastTake.clear();
     this.musicGain.gain.cancelScheduledValues(this.context.currentTime);
     this.musicGain.gain.setValueAtTime(0, this.context.currentTime);
     for (const [key, request] of this.pending) {
@@ -162,11 +196,20 @@ export class EncounterAudio {
     if (!this.running || this.paused) return;
     return this.voice(key, level, position, cooldown, loop, rate);
   }
-  voice(key, level, position, cooldown = 0, loop = false, rate = 1, resumeOffset = null) {
+  voice(key, level, position, cooldown = 0, loop = false, rate = 1, resumeOffset = null, vocal) {
     const buffer = this.buffers.get(key), now = this.context.currentTime;
+    const channel = vocal?.action ?? key;
+    const replace = vocal?.replace;
     // Reserve one voice for the once-per-wave archive release.
-    const limit = key === 'vault-playback' ? 20 : 19;
-    if (!buffer || this.active.size >= limit || (resumeOffset===null && now < (this.nextCue.get(key) || 0))) return;
+    const limit = key === 'vault-playback' ? effectVoiceLimit + 1 : effectVoiceLimit;
+    if (!buffer || (!replace && this.active.size >= limit) ||
+        (resumeOffset === null && now < (this.nextCue.get(channel) ?? 0))) return;
+    if (replace) {
+      this.active.delete(replace.source);
+      this.creatureVoices.delete(replace.id);
+      replace.gain.gain.setTargetAtTime(0, now, .009);
+      replace.source.stop(now + .035);
+    }
     const offset=resumeOffset ?? 0;
     const sourceLevel=level;
     const source = this.context.createBufferSource(), gain = this.context.createGain();
@@ -174,22 +217,24 @@ export class EncounterAudio {
     source.loop = loop;
     source.playbackRate.value = rate;
     const pan = this.context.createStereoPanner?.();
-    if (pan && position && this.player) {
+    if (position && this.player) {
       const dx = position.x - this.player.x, dz = position.z - this.player.z, distance = Math.hypot(dx, dz);
-      pan.pan.value = (dx * Math.cos(this.player.yaw) - dz * Math.sin(this.player.yaw)) / Math.max(1, distance);
+      if (pan) pan.pan.value = (dx * Math.cos(this.player.yaw) - dz * Math.sin(this.player.yaw)) / Math.max(1, distance);
       level /= 1 + distance * .10;
     }
     gain.gain.value = level;
     source.connect(gain);
     if (pan) gain.connect(pan).connect(this.sceneBus); else gain.connect(this.sceneBus);
     this.active.add(source);
-    this.nextCue.set(key, now + cooldown);
+    this.nextCue.set(channel, now + cooldown);
+    if (vocal) this.creatureVoices.set(vocal.id, { id: vocal.id, priority: vocal.priority, source, gain });
     source.onended = () => {
       this.active.delete(source);
+      if (vocal && this.creatureVoices.get(vocal.id)?.source === source) this.creatureVoices.delete(vocal.id);
       if(this.playbackVoice?.source===source)this.playbackVoice=null;
       source.disconnect(); gain.disconnect(); pan?.disconnect();
     };
-    source.start(0,offset);
+    source.start(vocal?.delay ? now + vocal.delay : 0, offset);
     if (key === 'vault-playback') {
       this.playbackVoice={source,level:sourceLevel,position,startedAt:now-offset};
       const duck = this.playbackDuck.gain;
@@ -199,6 +244,39 @@ export class EncounterAudio {
     }
     return source;
   }
+
+  vocalize(action, enemy) {
+    if (!this.running || this.paused || !this.player || !enemy || enemy.id == null) return false;
+    const { id, type } = enemy;
+    const { level, range, cooldown, delay, priority } = vocalMix[action];
+    if (Math.hypot(enemy.x - this.player.x, enemy.z - this.player.z) > range) return false;
+    let replace = this.creatureVoices.get(id);
+    if (replace && replace.priority >= priority) return false;
+    // Close combat cues can displace quieter voices when a crowd fills the mix.
+    if (!replace && this.active.size >= effectVoiceLimit) {
+      for (const entry of this.creatureVoices.values()) {
+        if (entry.priority < (replace?.priority ?? priority)) replace = entry;
+      }
+    }
+    const bank = (type === 'k9' ? houndCues : infectedCues)[action];
+    const loaded = bank.filter(key => this.buffers.has(key));
+    if (!loaded.length) return false;
+    const choices = loaded.length > 1 ? loaded.filter(key => key !== this.lastTake.get(bank)) : loaded;
+    const key = choices[Math.floor(Math.random() * choices.length)];
+    const rate = (speciesRate[type] ?? 1) * (.97 + (id % 7) * .01);
+    const voice = this.voice(key, level, enemy, cooldown, false, rate, null, { action, id, priority, delay, replace });
+    if (!voice) return false;
+    this.lastTake.set(bank, key);
+    if (action === 'tell') {
+      const now = this.context.currentTime;
+      const gain = this.creatureDuck.gain;
+      gain.cancelScheduledValues(now);
+      gain.setTargetAtTime(.55, now, .025);
+      gain.setTargetAtTime(1, now + this.buffers.get(key).duration / rate, .16);
+    }
+    return true;
+  }
+
   update(dt, player, enemies, wave) {
     if (!this.running || this.paused) return;
     this.player = player;
@@ -207,13 +285,21 @@ export class EncounterAudio {
     this.ambience.update(player, this.powered, this.age);
     if (this.age > .45) this.radio?.update();
     if (!this.bed) this.bed = this.play('carrier-bed', .08, null, 0, true);
-    if (this.age > 1.2 && !this.answered) this.answered = !!this.play('duct-answer', .25, { x: -4, z: 6 });
+    if (this.age > 1.2 && !this.answered) {
+      this.answered = !!this.play('infected-idle-moan', .30, { x: -4, z: 6 }, 0, false, .80);
+    }
+    const canCall = wave && this.context.currentTime >= this.nextPresence;
     let closest, distance = Infinity, nearby = 0;
+    let idle, taunt, idleDistance = vocalMix.idle.range, tauntDistance = vocalMix.taunt.range;
     for (const enemy of enemies) {
       if (enemy.dead || enemy.listening) continue;
       const d = Math.hypot(enemy.x - player.x, enemy.z - player.z);
       if (d < distance) { closest = enemy; distance = d; }
       if (d < 12) nearby++;
+      if (!canCall || d < 3.2 || enemy.arrival > 0 || enemy.action || enemy.attackPose > 0 ||
+          enemy.stagger > 0 || this.creatureVoices.has(enemy.id)) continue;
+      if (d < idleDistance) { idle = enemy; idleDistance = d; }
+      if (d < tauntDistance && !this.taunted.has(enemy)) { taunt = enemy; tauntDistance = d; }
     }
     const combat = wave && (nearby >= 2 || distance < (this.audible ? 10 : 7));
     if (combat !== this.audible) {
@@ -221,9 +307,11 @@ export class EncounterAudio {
       this.musicGain.gain.setTargetAtTime(combat ? .34 : 0, this.context.currentTime, combat ? .35 : .85);
     }
     this.updatePursuit(closest, distance);
-    if (closest && distance < 10 && this.context.currentTime >= (this.nextCue.get('creature') || 0)) {
-      const cue = { runner: 'runner-inhale', brute: 'brute-call', shambler: 'shambler-breath', crawler: 'crawler-drag', k9: 'runner-inhale', mutant: 'brute-call' }[closest.type];
-      if (this.play(cue, .52, closest)) this.nextCue.set('creature', this.context.currentTime + 4 + Math.random() * 3);
+    if (taunt && this.vocalize('taunt', taunt)) {
+      this.taunted.add(taunt);
+      this.nextPresence = this.context.currentTime + 4 + Math.random() * 2;
+    } else if (idle && this.vocalize('idle', idle)) {
+      this.nextPresence = this.context.currentTime + 2.6 + Math.random() * 2;
     }
   }
   updatePursuit(enemy, distance) {
@@ -272,7 +360,12 @@ export class EncounterAudio {
   event(event) {
     if (!this.running || this.paused) return;
     playProductionEvent(this, event);
-    if (event.type === 'creaturetell') this.play(event.creature === 'k9' ? 'kennel-snarl' : 'mutant-strain', .71, event, .20);
+    if (event.type === 'creaturetell' || event.type === 'creaturelunge' || (event.type === 'attack' && !event.pounce)) {
+      this.vocalize(event.type === 'creaturetell' ? 'tell' : 'attack', {
+        id: event.enemyId ?? event.id, type: event.creature, x: event.x, z: event.z,
+      });
+    }
+    if (event.type === 'hit') this.vocalize('damage', event.enemy);
     if (event.type === 'power') {
       this.radio.request('power');
       if (!this.powered) this.requestBed('generator-drive');
@@ -280,13 +373,8 @@ export class EncounterAudio {
     }
     if (event.type === 'spawn' && event.enemy?.type === 'brute') this.radio.request('brute');
     if (event.type === 'kill' && this.gore) this.play('wet-impact', .34, event, .28);
-    if (event.type === 'attack' && this.context.currentTime >= (this.nextCue.get('attack') ?? 0)) {
-      if (this.play(this.nextAttack, .54, event)) {
-        this.nextAttack = this.nextAttack === 'attack-bark' ? 'attack-rasp' : 'attack-bark';
-        this.nextCue.set('attack', this.context.currentTime + .62);
-      }
-    }
     if (event.type === 'barricadehit') {
+      this.vocalize('attack', event.enemy);
       if (event.integrity === 0) this.play('breach', .54, event, 2);
       else if (event.integrity === 1) this.play('board-strain', .49, event, .5);
       else if (event.integrity > 1) this.play('board-knock', .43, event, .45);

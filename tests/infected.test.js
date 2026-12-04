@@ -215,6 +215,8 @@ test('K9 telegraphs, commits to its heading, and cannot bite through cover',()=>
     if(scenario==='cover') sim.world.obstacles.push({minX:-2,maxX:2,minZ:1.8,maxZ:2.0,maxY:2});
     for(let i=0;i<11;i++) sim._updateEnemies(.04);
     assert.equal(sim.player.health,scenario==='contact'?80:100);
+    assert.equal(events.filter(event=>event.type==='creaturelunge' && event.enemyId===e.id).length,1);
+    assert.equal(events.filter(event=>event.type==='attack' && event.pounce).length,scenario==='contact'?1:0);
     assert.equal(e.action,'recover');assert.equal(e.x,0);
     if(scenario==='cover') assert.ok(e.z<1.8-e.radius);
   }

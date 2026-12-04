@@ -3,9 +3,9 @@ export const productionEffects = [
   'step-stone', 'step-rail', 'step-water', 'step-stone-return', 'step-rail-return', 'step-water-return',
   'vault-playback', 'gear', 'lamp', 'equip', 'player-breath', 'selector', 'manual-paper',
   'repair', 'ammo', 'medic', 'salvage', 'upgrade', 'alert-denied',
-  'grenade-cast', 'grenade-bounce', 'wall-chip', 'impact-steel', 'impact-wood', 'impact-canvas', 'blade-hit', 'wound', 'fall',
+  'grenade-cast', 'grenade-bounce', 'wall-chip', 'impact-steel', 'impact-wood', 'impact-canvas', 'blade-hit', 'fall',
   'report-pistol', 'report-smg', 'report-shotgun', 'mag-out', 'mag-seat', 'bolt-travel', 'shell-feed', 'pump-slide',
-  'runner', 'shambler', 'brute', 'spawn', 'shambler-end', 'runner-end', 'brute-end', 'wave', 'clear', 'signal-loss',
+  'runner', 'shambler', 'brute', 'spawn', 'wave', 'clear', 'signal-loss',
 ];
 
 export const roomBeds = [
@@ -100,13 +100,7 @@ export function playProductionEvent(audio, event) {
       }
       break;
     }
-    case 'hit':
-      if (event.enemy?.health > 0) audio.play('wound', .32, event, .75);
-      break;
-    case 'kill':
-      audio.play('fall', .39, event, .28);
-      if (event.enemy?.type) audio.play(event.enemy.type+'-end', .43, event, 1.25);
-      break;
+    case 'kill': audio.play('fall', .39, event, .28); break;
     case 'spawn': audio.play('spawn', .33, event, 2.3); break;
     case 'melee': if (event.hit) audio.play('blade-hit', .44, null, .22); break;
     case 'grenade': audio.play('grenade-cast', .34); break;
