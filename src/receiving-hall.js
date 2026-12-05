@@ -455,11 +455,13 @@ function wallBays(w) {
   plate(w,8.62,2.37,1.544,.68,.61,'photograph',Math.PI);
 }
 
+// Each enamel shade lights its own work area: the winch, the booth counter,
+// the infirmary doors and the transmitter-hall gate. The floor between stays dark.
 const lamps = [
-  {x:-5.55,y:4.33,z:6.93,color:0xf4be86,power:47,reach:11,target:[-6,1.5,3.45]},
-  {x:7.52,y:3.88,z:6.24,color:0xffd19d,power:16,reach:8,target:[7.45,2.08,4.65]},
-  {x:1.85,y:4.74,z:19.77,color:0xffcc90,power:48,reach:10,target:[2.14,1.8,21.25]},
-  {x:.35,y:6.18,z:-18.93,color:0xbdcfdb,power:120,reach:12,target:[.15,3.55,-21.7]},
+  {x:-5.55,y:4.33,z:6.93,color:0xf4be86,power:27,reach:6.6,target:[-6,1.5,3.45]},
+  {x:7.52,y:3.88,z:6.24,color:0xffd19d,power:9,reach:4.2,target:[7.45,2.08,4.65]},
+  {x:1.85,y:4.74,z:19.77,color:0xffcc90,power:15,reach:5.4,target:[2.14,1.8,21.25]},
+  {x:.35,y:6.18,z:-18.93,color:0xbdcfdb,power:22,reach:6.4,target:[.15,3.55,-21.7]},
 ];
 function fixture(w, f) {
   const a=w.receiving, m=w.mat;
@@ -670,23 +672,25 @@ export function buildReceivingHall(w) {
 
 export function lightReceivingHall(w) {
   const dome=new THREE.Mesh(new THREE.SphereGeometry(118,48,18,0,tau,0,Math.PI*.54),
-    new THREE.MeshBasicMaterial({map:w.receiving.skyMap,color:0x94a5b9,side:THREE.BackSide,fog:false,depthWrite:false}));
+    // Overcast night: the cloud forms read through the broken roof without
+    // lighting the opening like a window.
+    new THREE.MeshBasicMaterial({map:w.receiving.skyMap,color:0x34404d,side:THREE.BackSide,fog:false,depthWrite:false}));
   dome.name='Clouds above Kaltvar';dome.rotation.y=-1.87;dome.renderOrder=100;w.scene.add(dome);
   const southernSpots=[];
   for(const f of lamps) {
-    const light=new THREE.SpotLight(f.color,f.power,f.reach,.94,.7,2);
+    const light=new THREE.SpotLight(f.color,f.power,f.reach,.74,.74,2);
     light.position.set(f.x,f.y-.115,f.z); light.target.position.set(...f.target);
     w.scene.add(light,light.target);
     if(f.z>0) southernSpots.push(light);
   }
-  const booth=new THREE.PointLight(0xffc78a,8.5,5.5,2);
+  const booth=new THREE.PointLight(0xffc78a,4,4.2,2);
   booth.position.set(7.66,2.67,3.69);w.scene.add(booth);
-  // Diffuse return from the lit concrete apron reaches the southern sleeper
-  // ends and the porter's coat, outside the hard shadow of the crane girder.
-  const bounce=new THREE.PointLight(0xadc0ce,15,13,2);
+  // Faint return from the moonlit apron reaches the southern sleeper ends and
+  // the porter's coat, outside the hard shadow of the crane girder.
+  const bounce=new THREE.PointLight(0xadc0ce,3,7,2);
   bounce.position.set(-1.9,3.65,9.25);w.scene.add(bounce);
-  // Broad spill from the broken roof, with a brighter band across the winch.
-  const sky=new THREE.SpotLight(0xaacada,560,33,.84,.79,2);
+  // A narrow pool of moonlight falls across the rails below the broken roof.
+  const sky=new THREE.SpotLight(0xaacada,72,17,.5,.79,2);
   sky.position.set(-3.2,11.4,8.4);sky.target.position.set(-.8,1.85,1.2);
   sky.castShadow=true;sky.shadow.mapSize.set(1024,1024);
   sky.shadow.camera.near=.65;sky.shadow.bias=-.00042;sky.shadow.normalBias=.025;
