@@ -20,17 +20,23 @@ The staff of Kaltvar are dead. They are also getting back up. They come in escal
 
 The rounds escalate: more of them, harder to kill and quicker on their feet. Every hit, kill and headshot pays out in salvage, and salvage is how you stay alive: weapons off the wall, ammunition, the field medic, boards back on the barricade. The break between rounds is short. When they get close, the death metal comes in.
 
+<br>
+
 <img src="docs/media/card-the-dark.png" width="100%" alt="02. Torch, night vision, generator: The dark has teeth">
 
 <img src="docs/media/night-vision.gif" width="100%" alt="The transmitter hall in darkness. The night-vision goggles come down and the green view finds two infected and a K9.">
 
 The power is out. Your torch cuts one narrow cone through the dark, and everything outside it is footsteps and guesswork. Six eliminations earn the night-vision goggles: sixty seconds of grainy green sight on a cell that recharges while they're off. Restore the generator for 1,000 salvage and the cell charges six times faster beside it.
 
+<br>
+
 <img src="docs/media/card-bigger-gun.png" width="100%" alt="03. M1911, MP40, M97: Bring a bigger gun">
 
 <img src="docs/media/trench-shotgun.gif" width="100%" alt="The M97 trench shotgun against a brute, a mutant and a shambler in the furnace light.">
 
 You start with a service pistol and eight rounds in the magazine. The MP40 hangs on the wall for 1,200 salvage and the M97 trench gun for 1,800. Every weapon works like a machine. The M1911's slide locks back on empty, the MP40's bolt runs with every shot, and the M97's fore-end travels with your hand while you feed shells into the port. With the power back on, the overclock station gives the gun in your hands 85% more damage and a deeper magazine. Grenades bounce on a timed fuse. When the magazine and the reserve are both empty, you can still swing.
+
+<br>
 
 <img src="docs/media/card-dead-listening.png" width="100%" alt="04. Hörarchiv IV: The dead are listening">
 
@@ -51,6 +57,8 @@ Someone is still on the recording.
 | **Wasserwerk III**<br><sub>PUMP FLOOR</sub> | Two sunken wells, a grated bridge between them and an emergency stores cage. |
 | **Listening Vault IV**<br><sub>HÖRARCHIV IV</sub> | A wax-cylinder library, a transcription gallery and a giant receiver horn. |
 
+<br>
+
 <img src="docs/media/card-the-arsenal.png" width="100%" alt="06. Prices in salvage: The arsenal">
 
 | Weapon | Price | Magazine | Damage | Action |
@@ -70,6 +78,8 @@ Someone is still on the recording.
 
 You also carry two grenades into every run, and melee never runs out.
 
+<br>
+
 <img src="docs/media/card-the-infected.png" width="100%" alt="07. Know what is coming: The infected">
 
 | Infected | First seen | Know this |
@@ -82,6 +92,8 @@ You also carry two grenades into every run, and melee never runs out.
 | **Brute** | Round 4 | Armored, with more than three times a shambler's health. |
 
 Bullets leave wounds where they land. Keep hitting the same place and you can open a wound, break equipment, cripple a leg or take off a hand. Every type has its own gait and its own voice, so wear headphones.
+
+<br>
 
 <a name="field-manual"></a>
 <img src="docs/media/card-field-manual.png" width="100%" alt="08. Keyboard, mouse, touch: Field manual">
@@ -111,6 +123,8 @@ Bullets leave wounds where they land. Keep hitting the same place and you can op
 - The break is short. Know what you're buying before the next round starts.
 
 </details>
+
+<br>
 
 <img src="docs/media/card-requirements.png" width="100%" alt="09. Before you go down: System requirements">
 
