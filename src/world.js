@@ -874,8 +874,10 @@ export class BunkerWorld {
     const ctx=film.getContext('2d'), gradient=ctx.createRadialGradient(65,62,9,63,65,61);
     gradient.addColorStop(0,'#fff');gradient.addColorStop(.55,'#c8c8c8');gradient.addColorStop(1,'#000');
     ctx.fillStyle=gradient;ctx.fillRect(0,0,128,128);
+    // Standing water keeps a faint sky sheen. Lamps, the torch and the moon pool
+    // supply its highlights, so puddles in unlit bays stay dark.
     const water = new THREE.MeshPhysicalMaterial({ color:0x344743, envMap:this.receiving.skyMap,
-      envMapIntensity:.68, roughness:.19, metalness:.17, transparent:true, opacity:.57,
+      envMapIntensity:.14, roughness:.19, metalness:.17, transparent:true, opacity:.57,
       alphaMap:new THREE.CanvasTexture(film), clearcoat:.8, clearcoatRoughness:.12,depthWrite:false });
     for (let i=0;i<22;i++) {
       const x=(r()-.5)*28, z=(r()-.5)*31, radius=.55+r()*1.8, stretch=.33+r()*.49;
@@ -925,7 +927,7 @@ export class BunkerWorld {
     this.moon.shadow.bias = -0.0005;
     this.moon.shadow.normalBias = 0.06;
     scene.add(this.moon, this.moon.target);
-    const inspectionLamp = new THREE.SpotLight(0xffca97, 36, 7.4, 1.03, .76, 2);
+    const inspectionLamp = new THREE.SpotLight(0xffca97, 11, 4.6, .82, .76, 2);
     inspectionLamp.position.set(-16.68,3.94,8.70);
     inspectionLamp.target.position.set(-17.44,1.95,6.84);
     scene.add(inspectionLamp,inspectionLamp.target);
@@ -936,16 +938,18 @@ export class BunkerWorld {
     this.fireLight.position.set(7, 2.2, -13.9);
     scene.add(this.fireLight);
     this.lights.push(this.fireLight);
+    // Station lamps throw a tight pool onto their task area and leave the hall
+    // between them dark. Reach ends a short way past each lit station.
     const practicals = [
-      [-12.6, 4.85, -14.35, 0xffcb91, 85, [-14.35, 1.65, -17.2]],
-      [14.35, 3.8, -6.35, 0xffcf94, 49, [16.6, 2, -5]],
-      [-14.8, 3.85, 13.4, 0xb8d6c3, 55, [-17.2, 1.9, 15]],
-      [12.6, 4.55, 15.8, 0xffcd98, 68, [14.3, 1, 18.35]],
-      [-13.7, 4.25, 4.95, 0xaedbc9, 59, [-16.1, 1.55, 2.85]],
+      [-12.6, 4.85, -14.35, 0xffcb91, 28, [-14.35, 1.65, -17.2], 6.6],
+      [14.35, 3.8, -6.35, 0xffcf94, 16, [16.6, 2, -5], 5.4],
+      [-14.8, 3.85, 13.4, 0xb8d6c3, 17, [-17.2, 1.9, 15], 5.6],
+      [12.6, 4.55, 15.8, 0xffcd98, 27, [14.3, 1, 18.35], 6.8],
+      [-13.7, 4.25, 4.95, 0xaedbc9, 21, [-16.1, 1.55, 2.85], 6.2],
     ];
     this.practicals = [];
-    practicals.forEach(([x, y, z, c, intensity, target], i) => {
-      const light = new THREE.SpotLight(c, intensity, 9.2, .94, .68, 2);
+    practicals.forEach(([x, y, z, c, intensity, target, reach], i) => {
+      const light = new THREE.SpotLight(c, intensity, reach, .74, .72, 2);
       light.position.set(x, y - .08, z);
       light.target.position.set(...target);
       scene.add(light, light.target);

@@ -409,14 +409,15 @@ function carriageRear(w) {
 }
 
 
-// Each shade throws a pool onto equipment or the route around it.
+// Each shade throws a small pool onto equipment or the route around it. The
+// hall between the pools belongs to the torch and the infrared illuminator.
 const FITTINGS = [
-  { x: -1.85, y: 4.89, z: -28.05, color: 0xe9aa70, intensity: 39, reach: 13.6, roof: 6.59, target: [-.8,1.5,-32] },
-  { x: 4.44, y: 4.62, z: -35.89, color: 0xb4d2dd, intensity: 100, reach: 13.6, roof: 6.59, target: [3.5,2.5,-39.85] },
-  { x: -3.95, y: 4.41, z: -35.34, color: 0xe4bd8d, intensity: 78, reach: 11.4, roof: 6.59, target: [-.94,2.73,-39.6] },
-  { x: -8.48, y: 3.01, z: -28.94, color: 0xc2ccbc, intensity: 29, reach: 7.2, roof: 3.65, target: [-6.72,1.51,-30.56] },
-  { x: -9.42, y: 3.16, z: -36.0, color: 0xe8ab73, intensity: 38, reach: 9.6, roof: 3.65, target: [-10.8,1.0,-39] },
-  { x: -12.42, y: 2.96, z: -25.48, color: 0xbfa785, intensity: 43, reach: 10.2, roof: 3.65, target: [-10.9,1.25,-29.4] },
+  { x: -1.85, y: 4.89, z: -28.05, color: 0xe9aa70, intensity: 21, reach: 7.6, roof: 6.59, target: [-.8,1.5,-32] },
+  { x: 4.44, y: 4.62, z: -35.89, color: 0xb4d2dd, intensity: 22, reach: 6.6, roof: 6.59, target: [3.5,2.5,-39.85] },
+  { x: -3.95, y: 4.41, z: -35.34, color: 0xe4bd8d, intensity: 26, reach: 7.8, roof: 6.59, target: [-.94,2.73,-39.6] },
+  { x: -8.48, y: 3.01, z: -28.94, color: 0xc2ccbc, intensity: 8, reach: 4.2, roof: 3.65, target: [-6.72,1.51,-30.56] },
+  { x: -9.42, y: 3.16, z: -36.0, color: 0xe8ab73, intensity: 13, reach: 5.6, roof: 3.65, target: [-10.8,1.0,-39] },
+  { x: -12.42, y: 2.96, z: -25.48, color: 0xbfa785, intensity: 18, reach: 6.6, roof: 3.65, target: [-10.9,1.25,-29.4] },
 ];
 
 function pendant(w, f) {
@@ -430,12 +431,12 @@ function pendant(w, f) {
 }
 
 export function lightNorthWing(w) {
-  // Diffuse fill from the clerestory reaches the trolley flank and the catwalk grating.
-  const spill=new THREE.PointLight(0xa8c6da,34,14,2);
+  // Faint fill from the clerestory picks out the trolley flank and the catwalk grating.
+  const spill=new THREE.PointLight(0xa8c6da,5,8,2);
   spill.position.set(5.82,4.48,-30.65);
   w.scene.add(spill);
   for (const f of FITTINGS) {
-    const light = new THREE.SpotLight(f.color, f.intensity, f.reach, .99, .71, 2);
+    const light = new THREE.SpotLight(f.color, f.intensity, f.reach, .74, .74, 2);
     light.position.set(f.x, f.y - .19, f.z);
     light.target.position.set(...f.target);
     w.scene.add(light, light.target);

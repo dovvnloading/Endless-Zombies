@@ -34,7 +34,9 @@ export function waterworksMaterials() {
   normal.wrapS=normal.wrapT=THREE.RepeatWrapping;
   normal.repeat.set(3,2);normal.magFilter=THREE.LinearFilter;
   normal.minFilter=THREE.LinearMipMapLinearFilter;normal.generateMipmaps=true;normal.needsUpdate=true;
-  return { print, water:new THREE.MeshPhysicalMaterial({map:surface,color:0xc8e0d8,roughness:.30,metalness:.16,emissiveMap:surface,emissive:0x324e49,
+  // The reservoir keeps only a trace of self-illumination, so the wells read as
+  // black water until the clerestory, a lamp or the torch catches a ripple.
+  return { print, water:new THREE.MeshPhysicalMaterial({map:surface,color:0xc8e0d8,roughness:.30,metalness:.16,emissiveMap:surface,emissive:0x0d1514,
     normalMap:normal,normalScale:new THREE.Vector2(.56,.56),clearcoat:.7,clearcoatRoughness:.18}) };
 }
 
@@ -282,11 +284,13 @@ function stores(w) {
   artwork(w,x-.75,.72,z+.463,.69,.62,3);
 }
 
+// Work lamps pick out the hatch reveal, the operator board, the pump casing and
+// the supply counter. The wells between them are left to the clerestory.
 const lamps=[
-  {x:5.39,y:3.83,z:-43.19,target:[2.7,.5,-46.9],color:0xc2dfe0,intensity:73,range:12},
-  {x:-10.59,y:3.92,z:-46.74,target:[-11.58,1.70,-48.77],color:0xffcd91,intensity:56,range:10},
-  {x:-6.71,y:4.64,z:-44.86,target:[-4.40,1.21,-48.20],color:0xffd8a8,intensity:109,range:14},
-  {x:3.52,y:4.34,z:-59.90,target:[4.12,1.38,-62.14],color:0xffc17f,intensity:50,range:9}
+  {x:5.39,y:3.83,z:-43.19,target:[2.7,.5,-46.9],color:0xc2dfe0,intensity:33,range:8},
+  {x:-10.59,y:3.92,z:-46.74,target:[-11.58,1.70,-48.77],color:0xffcd91,intensity:12,range:4.8},
+  {x:-6.71,y:4.64,z:-44.86,target:[-4.40,1.21,-48.20],color:0xffd8a8,intensity:33,range:7.6},
+  {x:3.52,y:4.34,z:-59.90,target:[4.12,1.38,-62.14],color:0xffc17f,intensity:16,range:5.4}
 ];
 
 function returnWall(w) {
@@ -429,26 +433,27 @@ export function buildWaterworks(w) {
 
 export function lightWaterworks(w,southernSpots,southernBounce) {
   w.waterworks.water.envMap=w.receiving.skyMap;
-  w.waterworks.water.envMapIntensity=.68;
+  w.waterworks.water.envMapIntensity=.2;
   // These rooms are separated by the freight hall. Share four spotlights and a
   // bounce light without changing the renderer's light count at the threshold.
   const shared=[...southernSpots,southernBounce];
-  const northern=[...lamps,{x:-6.7,y:3.91,z:-41.30,color:0xeac09a,intensity:20,range:11}];
+  const northern=[...lamps,{x:-6.7,y:3.91,z:-41.30,color:0xeac09a,intensity:5,range:7.5}];
   w.pumpLightPairs=shared.map((light,i)=>{
     const f=northern[i];
     const south={position:light.position.clone(),color:light.color.clone(),intensity:light.intensity,
       distance:light.distance,target:light.target?.position.clone(),angle:light.angle,penumbra:light.penumbra};
     const north={position:new THREE.Vector3(f.x,f.y-.15,f.z),color:new THREE.Color(f.color),
-      intensity:f.intensity,distance:f.range,target:f.target && new THREE.Vector3(...f.target),angle:.98,penumbra:.71};
+      intensity:f.intensity,distance:f.range,target:f.target && new THREE.Vector3(...f.target),angle:.76,penumbra:.74};
     const v=vaultLamps[i];
     const vault={position:new THREE.Vector3(v.x,v.y-.14,v.z),color:new THREE.Color(v.color),intensity:v.intensity,
-      distance:v.range,target:v.target && new THREE.Vector3(...v.target),angle:.99,penumbra:.77};
+      distance:v.range,target:v.target && new THREE.Vector3(...v.target),angle:.78,penumbra:.76};
     return {light,south,north,vault};
   });
-  const meterLight=new THREE.SpotLight(0xc1d4ca,44,9,1.01,.79,2);
+  const meterLight=new THREE.SpotLight(0xc1d4ca,9,4.4,.8,.79,2);
   meterLight.position.set(-12.38,3.98,-52.24);meterLight.target.position.set(-13.65,1.92,-52.8);
   w.scene.add(meterLight,meterLight.target);
-  const clerestory=new THREE.SpotLight(0xb6d6e1,246,22,1.02,.76,2);
+  // Cold night light from the clerestory settles on the wells and the bridge.
+  const clerestory=new THREE.SpotLight(0xb6d6e1,40,14,.9,.76,2);
   clerestory.position.set(-3.42,5.79,-62.55);clerestory.target.position.set(-1.8,1.22,-55.6);
   w.scene.add(clerestory,clerestory.target);
 }

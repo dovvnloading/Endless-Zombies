@@ -97,6 +97,8 @@ The renderer draws the scene into a floating-point target, extracts bright regio
 
 The intended palette reserves warm light for heat, danger, and powered equipment, with colder light defining ruined architecture. The flashlight and weapon effects create moving emphasis. Effects need to support combat readability: silhouettes, hit confirmation, muzzle direction, and enemy approach remain more important than filling the frame with particles.
 
+Lighting is balanced for the torch and the infrared goggles. Ambient fill and fog keep unlit space close to black. Each lamp throws a short pool onto its own equipment or station and leaves the floor between pools dark. Bulbs, the furnace and the window strips stay visible as landmarks. The cloud dome, standing water and archive materials keep their color without lighting themselves. The [darkness tests](../tests/darkness.test.js) limit ambient fill, each lamp's pool and reach in every zone of the shared light rig, and surface self-illumination.
+
 Each infected has one skinned mesh for its body and a separate eye draw. Six bunker occupations have their own garments and equipment. The four decay stages change the skin, facial volume and surface finish. Two old injuries, chosen at spawn, alter the pose or silhouette. A local material atlas supplies weave, vessels, hide, exposed tissue and corrosion.
 
 Crawlers plant alternate hands and drag a shortened leg. A K9 arcs across open ground, crouches for 0.54 seconds and commits to its original heading. A mutant raises its enlarged right arm for 0.87 seconds before checking reach, facing and cover. A limb hit during the K9 crouch or a hit to the mutant’s head or striking arm during the wind-up interrupts the attack.

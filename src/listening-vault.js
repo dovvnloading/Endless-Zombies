@@ -5,12 +5,14 @@ import { VAULT, vaultStations } from './vault-layout.js';
 import { VaultParticles } from './vault-particles.js';
 
 const tau=Math.PI*2;
+// One lamp holds the receiver horn, two mark the lathes and one the rear
+// gallery. The remaining fill only separates the stacks from the dark.
 export const vaultLamps=[
-  {x:-4.9,y:7.4,z:-79.1,target:[1.3,4.6,-85.0],color:0xffd0a4,intensity:295,range:21},
-  {x:-12,y:4.1,z:-75.7,target:[-12,1.25,-78.7],color:0xffc88d,intensity:82,range:13},
-  {x:11.7,y:4.2,z:-88.5,target:[12,1.3,-91.7],color:0xc4e5dd,intensity:90,range:13},
-  {x:2.7,y:6.7,z:-97.6,target:[0,3.4,-103.7],color:0xffce9c,intensity:225,range:16},
-  {x:2,y:4.9,z:-83.3,color:0xb3baca,intensity:65,range:20},
+  {x:-4.9,y:7.4,z:-79.1,target:[1.3,4.6,-85.0],color:0xffd0a4,intensity:150,range:13.5},
+  {x:-12,y:4.1,z:-75.7,target:[-12,1.25,-78.7],color:0xffc88d,intensity:20,range:6},
+  {x:11.7,y:4.2,z:-88.5,target:[12,1.3,-91.7],color:0xc4e5dd,intensity:21,range:6.2},
+  {x:2.7,y:6.7,z:-97.6,target:[0,3.4,-103.7],color:0xffce9c,intensity:65,range:11},
+  {x:2,y:4.9,z:-83.3,color:0xb3baca,intensity:10,range:12},
 ];
 
 export function vaultMaterials() {
@@ -27,15 +29,17 @@ export function vaultMaterials() {
     return new THREE.MeshStandardMaterial({map,bumpMap:map,bumpScale:.012,roughness,metalness,
       emissiveMap:map,emissive:glow,side:THREE.DoubleSide});
   }
-  const bronze=finish('bronze',.56,.27,0x695544);
+  // A trace of self-illumination keeps each surface's color under the lamps
+  // without lifting the archive out of the dark.
+  const bronze=finish('bronze',.56,.27,0x322921);
   const bell=bronze.clone();
   bell.vertexColors=true;
   bell.emissive.setHex(0x1a1008);
   const impression=load('patient-117');
-  const intakePhoto=new THREE.MeshStandardMaterial({map:impression,roughness:.88,emissiveMap:impression,emissive:0x51483d});
-  return {wax:finish('wax',.43,.14,0x312421), paper:finish('traces',.92,0,0x544a3e),
-    bronze,bell,impression,intakePhoto,felt:finish('felt',.98,0,0x464453),
-    chart:finish('sound-figures',.91,0,0x726959)};
+  const intakePhoto=new THREE.MeshStandardMaterial({map:impression,roughness:.88,emissiveMap:impression,emissive:0x312b25});
+  return {wax:finish('wax',.43,.14,0x181110), paper:finish('traces',.92,0,0x28241e),
+    bronze,bell,impression,intakePhoto,felt:finish('felt',.98,0,0x222128),
+    chart:finish('sound-figures',.91,0,0x37322b)};
 }
 
 function solid(w,x,y,z,width,height,depth,material) {
