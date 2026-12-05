@@ -1,136 +1,161 @@
-# ENDLESS ZOMBIES: DEAD SIGNAL
+<div align="center">
 
-**A single-player voxel survival horror game that runs entirely on GitHub Pages.**
+<a href="https://dovvnloading.github.io/Endless-Zombies/"><img src="docs/media/hero.jpg" width="100%" alt="Endless Zombies: Dead Signal. Black Forest, 1945. The war is over. Something down here didn't get the message."></a>
 
-A transmission is still coming from a ruined 1940s research bunker. The staff are dead. They are also getting back up. Keep moving, make every magazine count, and restore the power before the next wave reaches you.
+<a href="https://dovvnloading.github.io/Endless-Zombies/"><img src="docs/media/play.png" height="72" alt="Play free in your browser"></a>&nbsp;&nbsp;<a href="#field-manual"><img src="docs/media/manual.png" height="72" alt="Field manual"></a>
 
-[Play on GitHub Pages](https://dovvnloading.github.io/Endless-Zombies/) · [Source](https://github.com/dovvnloading/Endless-Zombies) · [Design and architecture](docs/DESIGN.md)
+### First-person survival horror in a ruined 1945 research bunker.
 
-The Pages link becomes available after the repository's first successful Pages deployment. This is an original project inspired by classic round-based survival shooters. It contains no proprietary Call of Duty assets or source code.
+The staff of Kaltvar are dead. They are also getting back up. They come in escalating rounds that never end, and you start with a pistol, a torch and whatever you can afford before the next one.
 
-## The experience
+**Free to play &nbsp;·&nbsp; Runs in your browser &nbsp;·&nbsp; Nothing to install &nbsp;·&nbsp; Keyboard and mouse or touch**
 
-The game combines fine voxel character and weapon detail with physically lit materials, a ruined bunker, fog, shadows, glowing practical lights, bloom, cinematic color treatment, and reactive combat effects. Footsteps follow the floor surface, each enemy has a distinct gait and voice, and spatial ambience carries the bunker, furnace, generator and wax archive. [The sound inventory](docs/SOUND-INVENTORY.md) lists the recordings, synthesis and gameplay triggers. A single instrumental death metal track fades in as the horde closes.
+</div>
 
-The current release is a playable single-map vertical slice. Its art direction targets a detailed cinematic look, while its construction remains visibly voxel based. It is not a claim of photorealistic AAA production, and it does not implement hardware ray tracing.
+<br>
 
-### First-person weapon handling
+<img src="docs/media/card-hold-the-line.png" width="100%" alt="01. Round after round: Hold the line">
 
-Each weapon has authored recoil, recovery, and mechanical handling. The M1911 has a cycling slide, an empty-magazine slide lock, and a magazine change followed by a slide action. The MP40 has a moving bolt and charging handle, layered recoil during automatic fire, and a staged magazine reload. The M97's fore-end moves with the support hand during the pump stroke; its reload shows shells being brought to the loading port before the action closes.
+<img src="docs/media/horde.gif" width="100%" alt="Round seven in the freight hall. MP40 bursts cut down infected in the torch beam for headshot bonuses.">
 
-Subtle look inertia, eased sprint transitions, and a short weapon raise give the models weight. Aiming settles the sights at screen center. Reload clicks and shell sounds follow the same progress as the hands, including partial loads and the upgraded shotgun. These are presentation changes: ammunition, damage, fire intervals, reload duration, and hit detection still come from the existing simulation.
+The rounds escalate: more of them, harder to kill and quicker on their feet. Every hit, kill and headshot pays out in salvage, and salvage is how you stay alive: weapons off the wall, ammunition, the field medic, boards back on the barricade. The break between rounds is short. When they get close, the death metal comes in.
 
-Reduced motion suppresses the new recoil, sway, pump motion, and reload choreography while retaining the HUD's reload progress and the empty pistol's readable slide state.
+<br>
 
-### Survival systems
+<img src="docs/media/card-the-dark.png" width="100%" alt="02. Torch, night vision, generator: The dark has teeth">
 
-- Escalating rounds with preparation time between waves.
-- Two doors beyond the pump wells lead to the Listening Vault. Wind both lathes and release the master needle to hold the infected in the chamber for five seconds. [Area 4 plan and playtest](docs/LISTENING-VAULT.md)
-- Six enemy types. Crawlers drag themselves under standing aim in round one. K9 demons crouch before a committed pounce from round two. Mutants build up to an overhead strike from round three. Shamblers, runners and armored brutes round out the horde.
-- Six walker uniforms, four stages of decay and paired old injuries. Bullets leave wounds on the part they hit. Repeated hits can open a wound, break equipment, cripple a leg or tear away a hand.
-- Service pistol, submachine gun, and trench shotgun, with distinct damage, spread, magazines, reloads, and handling.
-- Headshots, cover-aware hitscan, close-range melee, and bouncing timed grenades.
-- Points for damage, kills, headshots, clearing rounds, and repairing barricades.
-- Weapon purchases, ammunition resupply, medical support, and a power-gated weapon upgrade station.
-- Sprint stamina, delayed health recovery, pickups, and run statistics.
-- Local settings and personal records; every new run starts fresh.
+<img src="docs/media/night-vision.gif" width="100%" alt="The transmitter hall in darkness. The night-vision goggles come down and the green view finds two infected and a K9.">
 
-This is an adult horror game with fictional gore, frightening imagery and audio, and combat lighting effects. The options menu provides graphics and comfort controls. The first release is single player; there is no multiplayer or online leaderboard.
+The power is out. Your torch cuts one narrow cone through the dark, and everything outside it is footsteps and guesswork. Six eliminations earn the night-vision goggles: sixty seconds of grainy green sight on a cell that recharges while they're off. Restore the generator for 1,000 salvage and the cell charges six times faster beside it.
 
-## Playing
+<br>
 
-Use a current browser with WebGL 2 and hardware acceleration enabled. A desktop or laptop with a keyboard and mouse is the primary target. Touch controls are included for compatible mobile browsers; rendering performance varies substantially by device.
+<img src="docs/media/card-bigger-gun.png" width="100%" alt="03. M1911, MP40, M97: Bring a bigger gun">
 
-Press the start button to enter the bunker. Clicking the game activates mouse capture and audio when the browser permits them. Press **Esc** to release the pointer and pause. Resume through the pause screen. If the pointer is not captured, follow the on-screen prompt to return control to the game.
+<img src="docs/media/trench-shotgun.gif" width="100%" alt="The M97 trench shotgun against a brute, a mutant and a shambler in the furnace light.">
 
-| Action | Desktop input |
-| --- | --- |
-| Move | W / A / S / D |
-| Look | Mouse |
-| Fire | Left mouse button |
-| Aim | Right mouse button |
-| Sprint | Left Shift |
-| Reload | R |
-| Interact / purchase / repair | E |
-| Throw grenade | G |
-| Melee | V |
-| Change weapon | Q or number keys 1–3 |
-| Flashlight | F |
-| Pause / release pointer | Esc |
+You start with a service pistol and eight rounds in the magazine. The MP40 hangs on the wall for 1,200 salvage and the M97 trench gun for 1,800. Every weapon works like a machine. The M1911's slide locks back on empty, the MP40's bolt runs with every shot, and the M97's fore-end travels with your hand while you feed shells into the port. With the power back on, the overclock station gives the gun in your hands 85% more damage and a deeper magazine. Grenades bounce on a timed fuse. When the magazine and the reserve are both empty, you can still swing.
 
-On a touchscreen, use the movement control, drag the look area, and use the labeled action buttons. Desktop and touch inputs drive the same gameplay simulation.
+<br>
 
-### First-run tactics
+<img src="docs/media/card-dead-listening.png" width="100%" alt="04. Hörarchiv IV: The dead are listening">
 
-Keep an escape route around cover. Headshots make the starting pistol much more economical. Repair the barricade for extra points when there is room to breathe, then buy a stronger weapon or refill ammunition. Medical support can recover a dangerous situation, but it costs the same points needed for progression. Restore the generator to enable weapon upgrades. Melee remains available if both magazine and reserve ammunition are empty.
+<img src="docs/media/listening-vault.gif" width="100%" alt="The Listening Vault. The master needle drops and a face forms inside the giant receiver horn.">
 
-Grenades have a fuse, bounce, and can hurt the player at close range. Enemies navigate around solid cover and cannot be shot through a full-height wall. The intermission is short enough that purchases and repairs need a plan.
+Past the pump wells, a sound archive kept accepting patients after the bunker stopped accepting people. Its wax cylinders hold the last sound each of them made. Wind the west and east lathes, release the master needle, and for five seconds the infected in the chamber stop to listen. Then the cylinders rewind, and you have to survive another round to play them again.
 
-### Graphics and comfort
+Someone is still on the recording.
 
-Start with **High** on a desktop GPU. Choose **Performance** if frame rate is inconsistent; the renderer reduces resolution and shadow cost. Adjust brightness for your display rather than relying on a completely dark image. The settings include master volume, mouse sensitivity, inverted vertical look, a blood and gore toggle, and reduced motion and flashes. Reduced motion lowers camera shake, head bob, and muzzle flashes; it does not remove every changing light or combat effect. Personal records and preferences are stored in the browser on this device; clearing site data removes them.
+<br>
 
-## Run locally
+<img src="docs/media/card-the-bunker.png" width="100%" alt="05. Four sectors, one way down: The bunker">
 
-There are **no npm dependencies to install** and no compilation step for local development. All runtime modules, including Three.js, are checked into the repository. Deployment uses a small Node script to stage the same files with versioned asset URLs.
+| Sector | What's down there |
+| :-- | :-- |
+| **Freight Receiving**<br><sub>KALTVAR / SEKTOR 09</sub> | Where every run starts. Two service rails, the furnace, the generator and the weapons on the walls. |
+| **Sendehalle**<br><sub>TRANSMITTER HALL</sub> | A high hall built around a tuned carriage on the tracks, with a low cable gallery alongside. |
+| **Wasserwerk III**<br><sub>PUMP FLOOR</sub> | Two sunken wells, a grated bridge between them and an emergency stores cage. |
+| **Listening Vault IV**<br><sub>HÖRARCHIV IV</sub> | A wax-cylinder library, a transcription gallery and a giant receiver horn. |
 
-```bash
-python3 -m http.server 8080
-```
+<br>
 
-Open <http://localhost:8080>. Run the server from the repository root. ES modules should be served over HTTP; opening `index.html` directly with a `file:` URL is not the supported launch path.
+<img src="docs/media/card-the-arsenal.png" width="100%" alt="06. Prices in salvage: The arsenal">
 
-For validation, install Node.js 20 or newer and run:
+| Weapon | Price | Magazine | Damage | Action |
+| :-- | --: | --: | --: | :-- |
+| **M1911** service pistol | Starting weapon | 8 | 38 | Semi-automatic |
+| **MP40** submachine gun | 1,200 | 32 | 24 | Automatic, about 630 rounds a minute |
+| **M97** trench shotgun | 1,800 | 6 | 9 × 22 | Pump action, nine pellets a shell |
 
-```bash
-npm run check
-npm test
-```
+| Station | Price | What you get |
+| :-- | --: | :-- |
+| Wall refill | 400 / 600 | Ammunition for an MP40 or M97 you already own |
+| Ammunition | 300 | A refill for every weapon you carry. Pump Stores in Wasserwerk III sells the same. |
+| Field medic | 200 | Your health back |
+| Generator | 1,000 | Power for the overclock, and a fast charger for your goggles |
+| Overclock | 2,500 | 85% more damage and a deeper magazine for the weapon in your hands |
+| Barricade | Free | 25 salvage for every board you put back |
 
-`npm run check` parses every game source module, verifies the required release files and referenced local assets, checks local module resolution, and rejects external runtime imports. `npm test` runs the browser-independent simulation suite using Node's built-in test runner. `npm start` is an alias for the Python server.
+You also carry two grenades into every run, and melee never runs out.
 
-`npm run build` creates `_site` for deployment using Node's built-in modules only. The build derives local runtime URL revisions from staged file contents, including the cache keys of each module's dependencies. Every import of vendored Three.js resolves to the same URL. External links, inline data URLs, directory navigation links and source files stay intact. The HTML records the first twelve characters of `GITHUB_SHA` in its `build-revision` meta tag. Local builds use `local` for that tag.
+<br>
 
-## GitHub Pages deployment
+<img src="docs/media/card-the-infected.png" width="100%" alt="07. Know what is coming: The infected">
 
-The repository includes [`.github/workflows/pages.yml`](.github/workflows/pages.yml). It validates pull requests and deploys successful pushes to `main`.
+| Infected | First seen | Know this |
+| :-- | :-- | :-- |
+| **Shambler** | Round 1 | Kaltvar's own people in six uniforms, from sentries and stokers to orderlies and patients, in four stages of decay. |
+| **Crawler** | Round 1 | Drags itself along the floor, under a standing aim. |
+| **Runner** | Round 2 | More than twice a shambler's pace. |
+| **K9** | Round 2 | Low and fast. It crouches, then commits to the pounce. |
+| **Mutant** | Round 3 | Winds up an overhead strike with the longest reach in the bunker. |
+| **Brute** | Round 4 | Armored, with more than three times a shambler's health. |
 
-1. In the repository, open **Settings → Pages**.
-2. Under **Build and deployment**, select **GitHub Actions** as the source.
-3. Push to `main`, or run **Test and deploy GitHub Pages** manually from the Actions tab on `main`.
-4. Wait for validation, artifact preparation, and the `github-pages` deployment to finish.
-5. Open the URL shown by the deployment, normally <https://dovvnloading.github.io/Endless-Zombies/>.
+Bullets leave wounds where they land. Keep hitting the same place and you can open a wound, break equipment, cripple a leg or take off a hand. Every type has its own gait and its own voice, so wear headphones.
 
-Only the static game runtime and licensing notices are staged into `_site`. Unchanged runtime files keep their cache keys across deployments. Relative URLs allow the files to work at the project Pages path and on a local server. No API key, database, server process, CDN dependency, runtime npm dependency, or runtime account is required. GitHub Actions is used only to validate and publish the files; it does not run the game simulation.
+<br>
 
-The workflow uses `actions/configure-pages@v5`, `actions/upload-pages-artifact@v3`, and `actions/deploy-pages@v4`. Pull requests receive read-only repository permissions and do not publish. The main-branch deployment jobs receive the Pages and OpenID Connect permissions needed for publication. See GitHub's [custom Pages workflow documentation](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages), the [Pages artifact action](https://github.com/actions/upload-pages-artifact), and the [deployment action](https://github.com/actions/deploy-pages).
+<a name="field-manual"></a>
+<img src="docs/media/card-field-manual.png" width="100%" alt="08. Keyboard, mouse, touch: Field manual">
 
-## Project structure
+| Action | Keys | Action | Keys |
+| :-- | :-- | :-- | :-- |
+| Move | <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> | Reload | <kbd>R</kbd> |
+| Look | Mouse | Interact, buy, repair | <kbd>E</kbd> |
+| Fire | Left mouse button | Throw grenade | <kbd>G</kbd> |
+| Aim | Right mouse button | Melee | <kbd>V</kbd> |
+| Sprint | <kbd>Shift</kbd> | Torch | <kbd>F</kbd> |
+| Switch weapon | <kbd>Q</kbd> or <kbd>1</kbd>–<kbd>3</kbd> | Night vision | <kbd>N</kbd> |
 
-| File | Responsibility |
-| --- | --- |
-| `index.html`, `styles.css` | Title screen, settings, HUD, pause and results screens, touch interface |
-| `src/main.js` | Application lifecycle, controls, persistence, UI, and system integration |
-| `src/simulation.js` | Browser-independent movement, combat, enemies, rounds, purchases, and scoring |
-| `src/world.js` | Procedural bunker, lights, materials, collision bounds, and station placement |
-| `src/actors.js` | Voxel enemies, articulated first-person weapons, animation, and combat effects |
-| `src/weapon-motion.js` | Pure weapon pose curves and bounded recoil impulses, driven by simulation timing |
-| `src/renderer.js` | Three.js renderer, render targets, bloom, tone mapping, and image treatment |
-| `src/audio.js` | Procedural Web Audio sound generation and mixing |
-| `vendor/` | Locally served Three.js r160 and its MIT license |
-| `tests/` | Simulation regression tests |
-| `scripts/check.mjs` | Syntax, asset, and import integrity checks |
-| `scripts/build.mjs` | Static release staging and consistent asset revision URLs |
-| `docs/DESIGN.md` | Design decisions, architecture, boundaries, and expansion plan |
+<kbd>Esc</kbd> releases the mouse and pauses. On a phone or tablet, use the movement stick, drag the look area and tap the labelled buttons.
 
-## Known boundaries
+<details>
+<summary><b>Notes from the last shift</b></summary>
+<br>
 
-This version has one arena, three weapons, six enemy types, and an endless round loop. The round population and simultaneous enemy count are bounded for browser performance. There is no campaign, cooperative networking, cloud save, authoritative anticheat, gamepad mapping, or editor. Mobile controls do not imply that every mobile GPU can run the highest graphics settings.
+- Headshots make the starting pistol go a long way.
+- Keep an escape route around cover.
+- Repair the barricade when there's room to breathe. It pays.
+- The medic can save a bad round, but it costs the salvage you need to get ahead.
+- Restore the generator to unlock the overclock and fast-charge your goggles.
+- Grenades bounce, and they can hurt you at close range.
+- The infected path around solid cover, and nothing shoots through a full-height wall.
+- The break is short. Know what you're buying before the next round starts.
 
-The graphics are rasterized and procedurally authored. There is no path tracing, photogrammetry asset library, or production motion-capture pipeline. A complete commercial-scale AAA release would require substantial additional content production, optimization across real hardware, accessibility work, sound design, and repeated playtesting.
+</details>
 
-## License and attribution
+<br>
 
-The original game is distributed under the repository's existing [GNU Affero General Public License, version 3](LICENSE), without warranty under that license. The vendored Three.js library retains its MIT license. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for its source, copyright, and license notices.
+<img src="docs/media/card-requirements.png" width="100%" alt="09. Before you go down: System requirements">
 
-All game art, procedural textures, synthesized sounds, and gameplay code in this implementation are original. The source is publicly available in this repository.
+| | Minimum | Recommended |
+| :-- | :-- | :-- |
+| **Browser** | A current browser with WebGL 2 | The same, with hardware acceleration on |
+| **Controls** | Touchscreen | Keyboard and mouse |
+| **Graphics** | *Performance* preset | *High* on a desktop GPU, or *Ultra* for more resolution and multisampling |
+| **Sound** | Speakers | Headphones |
+
+Performance on phones and tablets varies a lot by device. The options menu also has brightness, volume, mouse sensitivity, inverted look, a blood and gore switch and reduced motion. Records and settings stay in your browser on this device.
+
+> [!WARNING]
+> **Mature horror, 18+.** Violence, gore, frightening images and sound, and flashing lights. Blood and gore can be switched off in the options. *Reduced motion* lowers camera shake, head bob and muzzle flashes, but it does not remove every changing light.
+
+<br>
+
+<div align="center">
+
+<a href="https://dovvnloading.github.io/Endless-Zombies/"><img src="docs/media/play.png" height="72" alt="Play free in your browser"></a>
+
+<br>
+
+<img src="assets/ui/relay-seal.png" width="52" alt="">
+
+<sub><b>ENDLESS ZOMBIES: DEAD SIGNAL</b> &nbsp;·&nbsp; single player &nbsp;·&nbsp; one bunker &nbsp;·&nbsp; endless rounds</sub>
+
+<sub>Free software under the <a href="LICENSE">GNU Affero General Public License v3</a>, without warranty. Three.js (MIT) and Open Sans Condensed (Apache 2.0) are bundled under their own licenses. The <a href="THIRD_PARTY_NOTICES.md">third-party notices</a> cover both, and how the game's art, music and sound were made.</sub>
+
+<sub>An original game inspired by classic round-based survival shooters. It contains no proprietary Call of Duty assets or source code.</sub>
+
+<sub><a href="docs/DEVELOPMENT.md">Run it locally</a> &nbsp;·&nbsp; <a href="docs/DESIGN.md">Design and architecture</a> &nbsp;·&nbsp; <a href="docs/SOUND-INVENTORY.md">Sound inventory</a> &nbsp;·&nbsp; <a href="docs/LISTENING-VAULT.md">The Listening Vault</a></sub>
+
+</div>
