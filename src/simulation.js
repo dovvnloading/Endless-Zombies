@@ -1,7 +1,7 @@
 /* ENDLESS / DEAD SIGNAL — original game systems, AGPL-3.0. */
 import { VAULT } from './vault-layout.js';
 import { SPECIES, getAnatomy } from './infected-anatomy.js';
-import { snapshotDamage, applyPartDamage, partMissing, limbMovementScale, limbAttackScale } from './infected-damage.js';
+import { snapshotDamage, applyPartDamage, partMissing, limbMovementScale, limbAttackScale, damageGait, canUseCreatureSpecial } from './infected-damage.js';
 import { intersectInfected, recordGunWound, captureDetachedParts, HEAVE_TELL, POUNCE_TELL, POUNCE_TIME } from './infected-motion.js';
 import { applyInfectedImpact, advanceInfectedImpact, chooseDeathFall, deathFallClear, impactMass, sweepImpactBody, recordBodyContact, disturbCorpse, corpseContactPoint, intersectCorpse } from './impact-physics.js';
 
@@ -611,6 +611,7 @@ export class Simulation {
       enemy.impactTime = Math.max(0,(enemy.impactTime || 0)-dt);
       enemy.specialCooldown = Math.max(0,(enemy.specialCooldown || 0)-dt);
       enemy.motion = (enemy.motion || 0)*Math.exp(-dt*9);
+      if(enemy.lostParts)enemy.damagePoseBlend=Math.min(1,(enemy.damagePoseBlend??1)+dt*4.5);
       if (enemy.arrival > 0) {
         enemy.arrival = Math.max(0, enemy.arrival-dt);
         enemy.y = -(enemy.height+.2)*enemy.arrival/.65;
@@ -622,6 +623,10 @@ export class Simulation {
       enemy.attackPose = Math.max(0, (enemy.attackPose || 0) - dt);
       const toPlayer = distance(enemy, this.player);
       const profile = SPECIES[enemy.type] || SPECIES.shambler;
+      const damageModel=enemy.lostParts?getAnatomy(enemy):null;
+      const gait=damageModel?damageGait(damageModel,enemy):null;
+      const crawl=gait?.mode==='crawl'&&enemy.type!=='crawler';
+      const reach=crawl?Math.min(profile.reach,1.08):profile.reach;
       if (enemy.action) {
         this._advanceCreatureAttack(enemy, dt);
         if (this.phase === 'gameover') break;
@@ -641,16 +646,16 @@ export class Simulation {
         }
         continue;
       }
-      if (enemy.type==='k9' && (!enemy.lostParts||limbMovementScale(getAnatomy(enemy),enemy)>.7) && !enemy.specialCooldown && !enemy.stagger && toPlayer>=2.05 && toPlayer<=4.65 &&
+      if (enemy.type==='k9' && (!damageModel||canUseCreatureSpecial(damageModel,enemy)) && !enemy.specialCooldown && !enemy.stagger && toPlayer>=2.05 && toPlayer<=4.65 &&
           this._pathOpen(enemy,this.player,enemy.radius)) {
         enemy.action='coil'; enemy.actionTime=POUNCE_TELL;
         enemy.boundSpeed=Math.min(9,(toPlayer-.54)/POUNCE_TIME);
         this._emit('creaturetell',{enemyId:enemy.id,creature:'k9',x:enemy.x,z:enemy.z});
         continue;
       }
-      if (toPlayer < profile.reach && this._lineOpen(enemy, this.player, 0.05)) {
+      if (toPlayer < reach && this._lineOpen(enemy, this.player, 0.05)) {
         if (enemy.attackTimer <= 0) {
-          if(enemy.type==='mutant' && !(enemy.lostParts&&partMissing(getAnatomy(enemy),enemy,'rightHand'))) {
+          if(enemy.type==='mutant' && (!damageModel||canUseCreatureSpecial(damageModel,enemy))) {
             if(!enemy.stagger) {
               enemy.action='heave';enemy.actionTime=HEAVE_TELL;
               this._emit('creaturetell',{enemyId:enemy.id,creature:'mutant',x:enemy.x,z:enemy.z});
@@ -659,14 +664,14 @@ export class Simulation {
           }
           enemy.attackTimer = profile.interval; enemy.attackPose = .38;
           this._emit('attack', { id: enemy.id, creature:enemy.type, x: enemy.x, z: enemy.z });
-          this._hurt(Math.ceil(profile.damage*(enemy.lostParts?limbAttackScale(getAnatomy(enemy),enemy):1)), enemy);
+          this._hurt(Math.ceil(profile.damage*(damageModel?limbAttackScale(damageModel,enemy):1)*(crawl?.78:1)), enemy);
           if (this.phase === 'gameover') break;
         }
         continue;
       }
       const direct = this._pathOpen(enemy, this.player, enemy.radius);
       let target = direct ? this.player :
-        this._attackApproach(enemy, enemy.radius, profile.reach) || this._flowTarget(enemy);
+        this._attackApproach(enemy, enemy.radius, reach) || this._flowTarget(enemy);
       if (!target) continue;
       // The hound circles across open ground before lining up its committed jump.
       if (direct && enemy.type==='k9' && toPlayer>4.6 && toPlayer<10.5) {
@@ -689,15 +694,15 @@ export class Simulation {
           separationX += sign * desired * 1.4;
         }
       }
-      const pull = enemy.type==='crawler' ? .82+.44*Math.sin(enemy.stride*2+enemy.phase) : 1;
-      const step = Math.min(length, enemy.speed * (enemy.lameSide ? .64 : 1) * (enemy.lostParts?limbMovementScale(getAnatomy(enemy),enemy):1) * pull * dt);
+      const pull = enemy.type==='crawler'||crawl ? .82+.44*Math.sin(enemy.stride*2+enemy.phase) : 1;
+      const step = Math.min(length, enemy.speed * (enemy.lameSide && !crawl ? .64 : 1) * (damageModel?limbMovementScale(damageModel,enemy):1) * pull * dt);
       // Keep crowd steering bounded so it cannot overpower pursuit.
       const separationLength = Math.hypot(separationX, separationZ);
       const scale = separationLength > enemy.speed * 0.55 ? enemy.speed * 0.55 / separationLength : 1;
       const oldX=enemy.x, oldZ=enemy.z;
       this._move(enemy, dx * step + separationX * scale * dt, dz * step + separationZ * scale * dt, enemy.radius);
       const travelled=Math.hypot(enemy.x-oldX,enemy.z-oldZ);
-      enemy.stride=(enemy.stride||0)+travelled*(enemy.type==='crawler'?5.5:enemy.type==='k9'?5.9:4.2);
+      enemy.stride=(enemy.stride||0)+travelled*(enemy.type==='crawler'||crawl?5.5:enemy.type==='k9'?5.9:4.2);
       enemy.motion=Math.min(1,enemy.motion+travelled*6);
     }
     for(const transfer of this._impactTransfers)this._transferBodyImpact(transfer);
@@ -797,8 +802,13 @@ export class Simulation {
   }
 
   _detachEnemyParts(enemy,amount,options,previous=snapshotDamage(enemy)){
-    const model=getAnatomy(enemy), roots=applyPartDamage(enemy,model,amount,{...options,previous});
+    const model=getAnatomy(enemy), before=damageGait(model,enemy).mode;
+    const roots=applyPartDamage(enemy,model,amount,{...options,previous});
     if(!roots.length)return;
+    if(before!==damageGait(model,enemy).mode)enemy.damagePoseBlend=0;
+    if(!enemy.dead&&enemy.action&&enemy.action!=='recover'&&!canUseCreatureSpecial(model,enemy)){
+      enemy.action='recover';enemy.actionTime=.64;enemy.specialCooldown=2.4;enemy.attackTimer=1.15;
+    }
     const pieces=captureDetachedParts(enemy,model,roots,previous);
     if(pieces.length)this._emit('partbreak',{id:enemy.id,enemyId:enemy.id,enemy,pieces,source:options.source,direction:options.direction,
       origin:options.blastOrigin,shattered:!!enemy.shattered});

@@ -1,5 +1,5 @@
 import { getAnatomy } from './infected-anatomy.js';
-import { cellPresent, partMissing } from './infected-damage.js';
+import { cellPresent, partMissing, damageGait } from './infected-damage.js';
 import { sampleImpactReaction } from './impact-physics.js';
 
 const clamp = (v,a,b) => Math.max(a,Math.min(b,v));
@@ -105,14 +105,62 @@ export function sampleInfectedPose(model, enemy, time = 0) {
       chest.rx-=tell*.21; head.ry+=tell*.21;
     }
   }
-  if(enemy.lostParts && type!=='crawler' && type!=='k9'){
-    const left=partMissing(model,enemy,'leftShin'),right=partMissing(model,enemy,'rightShin');
-    if(left||right){
-      root.y-=left&&right?.48:.21;chest.rx+=left&&right?.55:.24;
-      chest.rz+=left&&!right?-.18:right&&!left?.18:0;
-      for(const side of ['left','right'])if(!partMissing(model,enemy,side+'Thigh')){
-        p(side+'Thigh').rx+=.42;p(side+'Shin').rx+=.64;
+  if(enemy.lostParts){
+    const gait=damageGait(model,enemy);
+    if(type==='k9'&&gait.mode==='low'){
+      root.y-=.14;chest.rx+=.17;head.rx-=.12;
+      for(const side of ['left','right']){
+        p(side+'Arm').rx-=.30;p(side+'Forearm').rx-=.42;
+        p(side+'Thigh').rx+=.36;p(side+'Shin').rx+=.42;
       }
+    }else if(type!=='crawler'&&type!=='k9'&&gait.mode==='crawl'){
+      // A ground-level, arm-driven gait uses the same bones and pose clock
+      // as the mesh and the ray intersection. Blend from the old stance.
+      const blend=clamp(enemy.damagePoseBlend??1,0,1);
+      const mix=(joint,key,value)=>{joint[key]+=(value-joint[key])*blend;};
+      const pitch=1.12+.05*Math.cos(g*2)*moving, hip=.235+.023*Math.cos(g*2)*moving;
+      mix(root,'y',hip);mix(root,'ry',-step*.055*moving);mix(root,'rx',0);
+      mix(chest,'rx',pitch);mix(chest,'ry',step*.11*moving);mix(chest,'rz',(gait.arms[0]-gait.arms[1])*.09);
+      mix(head,'rx',-.93+breath*.04-swing*.15);mix(head,'ry',step*.07);
+      for(const [i,side] of ['left','right'].entries()){
+        const s=i===0?-1:1,v=s*step*moving;
+        const arm=p(side+'Arm'),fore=p(side+'Forearm'),hand=p(side+'Hand');
+        const upper=Math.abs(model.bones[model.parts[side+'Forearm']].y);
+        const lower=Math.abs(model.bones[model.parts[side+'Hand']].y);
+        // Approximate two-link hand placement relative to the raised shoulder.
+        const shoulderY=hip+chest.y+arm.y*Math.cos(pitch);
+        const down=clamp(shoulderY-(gait.arms[i]===.5?.12:.085),.07,upper+lower-.012);
+        const reach=.12+v*.13+swing*.11;
+        const bend=Math.acos(clamp((down*down+reach*reach-upper*upper-lower*lower)/(2*upper*lower),-1,1));
+        const shoulder=-Math.atan2(reach,down)+Math.atan2(lower*Math.sin(bend),upper+lower*Math.cos(bend));
+        mix(arm,'rx',gait.arms[i]>0?shoulder-pitch:.35);
+        mix(arm,'rz',s*.18);mix(arm,'ry',0);
+        mix(fore,'rx',gait.arms[i]>0?-bend:-.30);mix(fore,'rz',-s*.10);
+        mix(hand,'rx',-1.35-shoulder+bend);mix(hand,'rz',0);
+        mix(p(side+'Thigh'),'rx',1.44+v*.075);mix(p(side+'Thigh'),'rz',s*.15);
+        mix(p(side+'Shin'),'rx',.12);mix(p(side+'Foot'),'rx',1.25);
+      }
+    }else if(type!=='crawler'&&type!=='k9'&&gait.mode==='kneel'){
+      const blend=clamp(enemy.damagePoseBlend??1,0,1);
+      const mix=(joint,key,value)=>{joint[key]+=(value-joint[key])*blend;};
+      const damaged=gait.legs[0]===2?0:1;
+      mix(root,'y',.65+.025*Math.sin(g*2)*moving);
+      mix(chest,'rx',.30+.09*step*moving);mix(chest,'rz',damaged===0?-.20:.20);
+      mix(head,'rx',-.15+breath*.035);
+      for(const [i,side] of ['left','right'].entries()){
+        const v=(i===0?-1:1)*step*moving;
+        mix(p(side+'Thigh'),'rx',i===damaged?1.05+v*.13:-.62+v*.20);
+        mix(p(side+'Shin'),'rx',i===damaged?.12:1.43-v*.14);
+        mix(p(side+'Foot'),'rx',i===damaged?1.1:-.80);
+        mix(p(side+'Arm'),'rx',-.85+v*.25-.6*swing);
+        mix(p(side+'Forearm'),'rx',-.46-v*.16);
+      }
+    }else if(type==='crawler'){
+      // No arm support on a side: it cannot perform the normal pulling stroke.
+      for(const [i,side] of ['left','right'].entries())if(gait.arms[i]===0){
+        p(side+'Arm').rx+=.40;p(side+'Forearm').rx=-.28;
+      }
+      chest.rz+=(gait.arms[0]-gait.arms[1])*.10;
     }
   }
   const impact=enemy.lastImpact;

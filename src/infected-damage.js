@@ -67,10 +67,31 @@ export function limbMovementScale(model,enemy){
     else if(partMissing(model,enemy,side+'Foot'))missing+=.5;
     if(model.type==='k9'&&partMissing(model,enemy,side+'Forearm'))missing+=.5;
   }
+  const g=damageGait(model,enemy);
+  if(model.type==='crawler'||g.mode==='crawl')return Math.max(.075,Math.min(1,(model.type==='crawler'?1:.32)*(.20+.40*g.support)));
+  if(g.mode==='kneel')return .43;
   return Math.max(.26,1-missing*.34);
 }
 export function limbAttackScale(model,enemy){
   let missing=0;
   for(const side of ['left','right'])if(partMissing(model,enemy,side+'Hand'))missing++;
   return model.type==='k9'?1:missing===2?.45:missing===1?.78:1;
+}
+
+// Damaged movement is derived from the actual remaining hierarchy rather
+// than the most recent hit side. These values are fictional gameplay tuning.
+export function damageGait(model,enemy){
+  const legs=['left','right'].map(side=>partMissing(model,enemy,side+'Shin')?2:partMissing(model,enemy,side+'Foot')?1:0);
+  const arms=['left','right'].map(side=>partMissing(model,enemy,side+'Forearm')?0:partMissing(model,enemy,side+'Hand')?.5:1);
+  const loss=legs[0]+legs[1],support=arms[0]+arms[1];
+  if(model.type==='k9')return {mode:loss+(2-support)>=3?'low':'walk',legs,arms,support};
+  if(model.type==='crawler')return {mode:'crawl',legs,arms,support};
+  const mode=loss>=3?'crawl':loss>=2&&legs.includes(2)?'kneel':loss>0?'limp':'walk';
+  return {mode,legs,arms,support};
+}
+export function canUseCreatureSpecial(model,enemy){
+  const g=damageGait(model,enemy);
+  if(model.type==='mutant')return !partMissing(model,enemy,'rightHand')&&g.mode!=='crawl'&&g.mode!=='kneel';
+  if(model.type==='k9')return g.legs[0]+g.legs[1]<2&&g.support>=1.5;
+  return true;
 }

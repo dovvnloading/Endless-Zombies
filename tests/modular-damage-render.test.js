@@ -72,3 +72,17 @@ test('a follow-up blast captures detached clusters from the fallen render pose',
     assert.ok(core.every(p=>p.position.y<.8));
   }finally{actors.dispose();}
 });
+
+test('low-pose damaged actor and authoritative rays agree after a mobility transition',()=>{
+  const {actors,sim,enemy}=setup();
+  try{
+    const model=getAnatomy(enemy);
+    for(const side of ['left','right'])sim._damageEnemy(enemy,90,{source:'pistol',direction:{x:0,y:0,z:1},
+      contact:{bone:model.parts[side+'Shin'],region:side+'Leg',gear:0,x:0,y:-.15,z:0,nx:0,ny:0,nz:1,side:side==='left'?-1:1}});
+    for(let i=0;i<15;i++){sim._updateEnemies(.04);actors.update(.04,{enemies:[enemy]});}
+    const actor=actors.actors.get(enemy.id);actor.group.updateWorldMatrix(true,false);
+    assert.ok(actor.bones.pelvis.position.y<.4);
+    assert.ok(actor.bones.torso.rotation.x>.75);
+    assert.ok(actor.mesh.geometry.drawRange.count>0);
+  }finally{actors.dispose();}
+});

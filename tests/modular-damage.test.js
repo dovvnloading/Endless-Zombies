@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {getAnatomy} from '../src/infected-anatomy.js';
-import {applyPartDamage,cellPresent,partMissing,snapshotDamage,limbMovementScale} from '../src/infected-damage.js';
-import {intersectInfected,captureDetachedParts} from '../src/infected-motion.js';
+import {applyPartDamage,cellPresent,partMissing,snapshotDamage,limbMovementScale,damageGait,canUseCreatureSpecial} from '../src/infected-damage.js';
+import {intersectInfected,captureDetachedParts,sampleInfectedPose} from '../src/infected-motion.js';
 import {Simulation} from '../src/simulation.js';
 function enemy(type='shambler'){return {id:11,type,x:0,y:0,z:0,yaw:0,height:1.88,health:500};}
 test('digit geometry is independently removable without removing the palm or neighboring digits',()=>{
@@ -82,4 +82,40 @@ test('a shattered core is broken into multiple independently moving voxel cluste
   assert.equal(pieces.filter(p=>p.name.startsWith('head-')).length,2);
   assert.ok(pieces.every(p=>p.cells.length<=42));
   assert.ok(pieces.every(p=>p.cells.every(c=>c.localPosition.length===3&&c.localBasis.length===9)));
+});
+
+test('bilateral lower limb loss changes the shared gait to ground-level arm propulsion',()=>{
+  const e=enemy('runner'),m=getAnatomy(e);
+  const before=sampleInfectedPose(m,e).map(p=>({...p}));
+  for(const side of ['left','right']){
+    applyPartDamage(e,m,100,{source:'pistol',contact:{bone:m.parts[side+'Shin'],region:side+'Leg'},previous:snapshotDamage(e)});
+  }
+  assert.equal(damageGait(m,e).mode,'crawl');
+  const pose=sampleInfectedPose(m,e);
+  assert.ok(pose[m.parts.pelvis].y<.32);
+  assert.ok(pose[m.parts.torso].rx>.9);
+  assert.ok(pose[m.parts.pelvis].y<before[m.parts.pelvis].y-.4);
+  assert.ok(limbMovementScale(m,e)<.4);
+  assert.equal(intersectInfected(e,{x:0,y:1.6,z:4},{x:0,y:0,z:-1},8,new Map()),null);
+  applyPartDamage(e,m,110,{source:'pistol',contact:{bone:m.parts.leftForearm,region:'leftArm'},previous:snapshotDamage(e)});
+  assert.ok(limbMovementScale(m,e)<.23);
+});
+test('loss of required support disables special attacks without changing enemy identity',()=>{
+  const e=enemy('mutant'),m=getAnatomy(e);
+  assert.ok(canUseCreatureSpecial(m,e));
+  for(const side of ['left','right'])applyPartDamage(e,m,140,{source:'pistol',contact:{bone:m.parts[side+'Shin'],region:side+'Leg'},previous:snapshotDamage(e)});
+  assert.equal(canUseCreatureSpecial(m,e),false);
+  assert.equal(e.type,'mutant');
+});
+test('simulation transitions to the damaged pose, then keeps a legless survivor pursuing slowly',()=>{
+  const sim=new Simulation({random:()=>.5});sim.start();sim.round=1;
+  const e=sim._spawnEnemy();assert.ok(e);
+  Object.assign(e,{type:'shambler',x:0,z:0,y:0,yaw:0,arrival:0,health:500,maxHealth:500,attackTimer:3});
+  const m=getAnatomy(e);
+  for(const side of ['left','right'])sim._damageEnemy(e,90,{source:'pistol',direction:{x:0,y:0,z:1},contact:{bone:m.parts[side+'Shin'],region:side+'Leg',gear:0,x:0,y:-.15,z:0,nx:0,ny:0,nz:1,side:side==='left'?-1:1}});
+  assert.equal(damageGait(m,e).mode,'crawl');assert.equal(e.damagePoseBlend,0);
+  for(let i=0;i<12;i++)sim._updateEnemies(.04);
+  assert.equal(e.damagePoseBlend,1);
+  assert.equal(e.dead,false);assert.ok(e.z>0&&e.z<2);
+  assert.ok(sampleInfectedPose(m,e)[m.parts.pelvis].y<.4);
 });
