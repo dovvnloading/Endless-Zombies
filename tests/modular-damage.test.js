@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {getAnatomy} from '../src/infected-anatomy.js';
 import {applyPartDamage,cellPresent,partMissing,snapshotDamage,limbMovementScale} from '../src/infected-damage.js';
-import {intersectInfected} from '../src/infected-motion.js';
+import {intersectInfected,captureDetachedParts} from '../src/infected-motion.js';
+import {Simulation} from '../src/simulation.js';
 function enemy(type='shambler'){return {id:11,type,x:0,y:0,z:0,yaw:0,height:1.88,health:500};}
 test('digit geometry is independently removable without removing the palm or neighboring digits',()=>{
   const e=enemy(),m=getAnatomy(e),bone=m.parts.leftFinger1;
@@ -42,4 +43,33 @@ test('missing parts no longer intersect rays, including when the entire body bre
   assert.ok(intersectInfected(e,origin,ray,8,new Map()));
   applyPartDamage(e,m,260,{source:'grenade',exposure:1,lethal:true,blastDistance:.5,previous:snapshotDamage(e)});
   assert.equal(intersectInfected(e,origin,ray,8,new Map()),null);
+});
+
+test('detached voxel clusters retain the original pose, scale and palette',()=>{
+  const e=enemy(),m=getAnatomy(e),previous=snapshotDamage(e);
+  const roots=applyPartDamage(e,m,75,{source:'pistol',contact:{bone:m.parts.leftForearm,region:'leftArm'},previous});
+  const pieces=captureDetachedParts(e,m,roots,previous);
+  assert.equal(pieces.length,1);assert.equal(pieces[0].name,'leftForearm');
+  assert.ok(pieces[0].cells.length>4&&pieces[0].cells.length<=42);
+  assert.ok(Number.isFinite(pieces[0].position.y));
+  assert.ok(pieces[0].cells.every(c=>c.basis.length===9&&c.size.every(x=>x>0)));
+});
+test('simulation emits part events on damage and close blasts, with no duplicate kill or loot',()=>{
+  const events=[],sim=new Simulation({random:()=>.5,onEvent:e=>events.push(e)});
+  sim.start();sim.round=1;
+  const e=sim._spawnEnemy();assert.ok(e);
+  Object.assign(e,{type:'shambler',x:0,z:0,y:0,yaw:0,arrival:0,health:500,maxHealth:500});
+  const m=getAnatomy(e);
+  sim._damageEnemy(e,28,{source:'pistol',direction:{x:0,y:0,z:-1},contact:{bone:m.parts.leftFinger0,region:'leftArm',gear:0,x:0,y:-.03,z:0,nx:0,ny:0,nz:1,side:-1}});
+  assert.ok(partMissing(m,e,'leftFinger0'));
+  assert.equal(events.filter(x=>x.type==='partbreak').length,1);
+  e.health=25;
+  sim._explode({id:91,x:0,y:.6,z:0});
+  assert.ok(e.shattered);assert.equal(sim.kills,1);
+  const blast=events.filter(x=>x.type==='partbreak').at(-1);
+  assert.ok(blast.pieces.length>=10);
+  const points=sim.player.points,loot=sim.pickups.length;
+  sim._explode({id:92,x:0,y:.6,z:0});
+  assert.equal(sim.kills,1);assert.equal(sim.player.points,points);assert.equal(sim.pickups.length,loot);
+  assert.equal(events.filter(x=>x.type==='partbreak').length,2);
 });

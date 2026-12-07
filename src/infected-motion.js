@@ -245,3 +245,43 @@ export function recordGunWound(enemy, hit, amount, weapon) {
   enemy.lastImpact={...hit,impulse:clamp(amount/36,.45,1.35)};
   enemy.impactTime=.24;
 }
+
+// Snapshot the original posed voxel cells before their visibility bits change.
+// A fragment is a bounded rigid cluster, with the exact original voxel palette.
+export function captureDetachedParts(enemy,model,roots,previous){
+  if(!roots.length)return [];
+  const old={...enemy,...previous},pose=sampleInfectedPose(model,old);
+  const frame=buildTransforms(model,pose),c=Math.cos(enemy.yaw||0),s=Math.sin(enemy.yaw||0),scale=model.scale;
+  const groups=new Map(roots.map(i=>[i,[]]));
+  const transform=(m,x,y,z,point=false)=>{
+    const a=m[0]*x+m[3]*y+m[6]*z+(point?m[9]:0), b=m[1]*x+m[4]*y+m[7]*z+(point?m[10]:0),d=m[2]*x+m[5]*y+m[8]*z+(point?m[11]:0);
+    return [c*a+s*d,b,-s*a+c*d];
+  };
+  for(const cell of model.cells){
+    if(cell.cap||!cellPresent(cell,old,true)||cellPresent(cell,enemy,true))continue;
+    let parent=cell.bone;
+    while(parent>=0&&!groups.has(parent))parent=model.bones[parent].parent;
+    if(parent<0)continue;
+    const m=frame[cell.bone],xyz=transform(m,cell.x,cell.y,cell.z,true);
+    const basis=[];
+    for(let j=0;j<9;j+=3)basis.push(...transform(m,cell.basis[j],cell.basis[j+1],cell.basis[j+2]));
+    groups.get(parent).push({x:enemy.x+xyz[0]*scale,y:(enemy.y||0)+xyz[1]*scale,z:enemy.z+xyz[2]*scale,
+      basis,size:[cell.w*scale,cell.h*scale,cell.d*scale],color:cell.color,clean:cell.clean??cell.color,gore:cell.gore});
+  }
+  const pieces=[];
+  for(const [index,all] of groups){
+    if(!all.length)continue;
+    // Largest solids preserve a recognizable silhouette without unbounded geometry.
+    all.sort((a,b)=>b.size[0]*b.size[1]*b.size[2]-a.size[0]*a.size[1]*a.size[2]);
+    const cells=all.slice(0,42),center={x:0,y:0,z:0};
+    for(const cell of cells){center.x+=cell.x;center.y+=cell.y;center.z+=cell.z;}
+    center.x/=cells.length;center.y/=cells.length;center.z/=cells.length;
+    let radius=.025;
+    for(const cell of cells){
+      cell.x-=center.x;cell.y-=center.y;cell.z-=center.z;
+      radius=Math.max(radius,Math.hypot(cell.x,cell.y,cell.z)+Math.max(...cell.size)*.5);
+    }
+    pieces.push({name:model.bones[index].name,position:center,radius:Math.min(.48,radius),cells});
+  }
+  return pieces;
+}

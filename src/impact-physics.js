@@ -202,7 +202,7 @@ export function sampleImpactReaction(model,pose,state){
 // checked fall direction. This is deliberately not an authoritative damage
 // hitbox: living targets and cover retain priority in the shooter.
 export function intersectCorpse(enemy,origin,ray,limit){
-  if(!enemy.dead||!enemy.deathFall||!enemy.impactPhysics||enemy.deathAge>2.8)return null;
+  if(!enemy.dead||enemy.shattered||!enemy.deathFall||!enemy.impactPhysics||enemy.deathAge>2.8)return null;
   const f=enemy.deathFall, state=enemy.impactPhysics;
   const duration=f.low?.46:clamp(.72-(state.deathForce||0)*.035,.40,.71);
   const t=clamp(enemy.deathAge/duration,0,1);

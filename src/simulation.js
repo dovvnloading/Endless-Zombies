@@ -1,7 +1,8 @@
 /* ENDLESS / DEAD SIGNAL — original game systems, AGPL-3.0. */
 import { VAULT } from './vault-layout.js';
-import { SPECIES } from './infected-anatomy.js';
-import { intersectInfected, recordGunWound, HEAVE_TELL, POUNCE_TELL, POUNCE_TIME } from './infected-motion.js';
+import { SPECIES, getAnatomy } from './infected-anatomy.js';
+import { snapshotDamage, applyPartDamage, partMissing, limbMovementScale, limbAttackScale } from './infected-damage.js';
+import { intersectInfected, recordGunWound, captureDetachedParts, HEAVE_TELL, POUNCE_TELL, POUNCE_TIME } from './infected-motion.js';
 import { applyInfectedImpact, advanceInfectedImpact, chooseDeathFall, deathFallClear, impactMass, sweepImpactBody, recordBodyContact, disturbCorpse, corpseContactPoint, intersectCorpse } from './impact-physics.js';
 
 export const WEAPONS = Object.freeze([
@@ -594,6 +595,7 @@ export class Simulation {
       enemy.hitFlash = Math.max(0, enemy.hitFlash - dt);
       if (enemy.dead) {
         enemy.deathAge+=dt;
+        if(enemy.shattered)continue;
         const state=enemy.impactPhysics, before=state?.landing?.sequence||0;
         advanceInfectedImpact(enemy,dt,(dx,dz)=>this._moveImpact(enemy,dx,dz),enemy.deathAge<.85||(state?.slideTime||0)>0);
         if((state?.landing?.sequence||0)>before){
@@ -639,7 +641,7 @@ export class Simulation {
         }
         continue;
       }
-      if (enemy.type==='k9' && !enemy.specialCooldown && !enemy.stagger && toPlayer>=2.05 && toPlayer<=4.65 &&
+      if (enemy.type==='k9' && (!enemy.lostParts||limbMovementScale(getAnatomy(enemy),enemy)>.7) && !enemy.specialCooldown && !enemy.stagger && toPlayer>=2.05 && toPlayer<=4.65 &&
           this._pathOpen(enemy,this.player,enemy.radius)) {
         enemy.action='coil'; enemy.actionTime=POUNCE_TELL;
         enemy.boundSpeed=Math.min(9,(toPlayer-.54)/POUNCE_TIME);
@@ -648,7 +650,7 @@ export class Simulation {
       }
       if (toPlayer < profile.reach && this._lineOpen(enemy, this.player, 0.05)) {
         if (enemy.attackTimer <= 0) {
-          if(enemy.type==='mutant') {
+          if(enemy.type==='mutant' && !(enemy.lostParts&&partMissing(getAnatomy(enemy),enemy,'rightHand'))) {
             if(!enemy.stagger) {
               enemy.action='heave';enemy.actionTime=HEAVE_TELL;
               this._emit('creaturetell',{enemyId:enemy.id,creature:'mutant',x:enemy.x,z:enemy.z});
@@ -657,7 +659,7 @@ export class Simulation {
           }
           enemy.attackTimer = profile.interval; enemy.attackPose = .38;
           this._emit('attack', { id: enemy.id, creature:enemy.type, x: enemy.x, z: enemy.z });
-          this._hurt(profile.damage, enemy);
+          this._hurt(Math.ceil(profile.damage*(enemy.lostParts?limbAttackScale(getAnatomy(enemy),enemy):1)), enemy);
           if (this.phase === 'gameover') break;
         }
         continue;
@@ -688,7 +690,7 @@ export class Simulation {
         }
       }
       const pull = enemy.type==='crawler' ? .82+.44*Math.sin(enemy.stride*2+enemy.phase) : 1;
-      const step = Math.min(length, enemy.speed * (enemy.lameSide ? .64 : 1) * pull * dt);
+      const step = Math.min(length, enemy.speed * (enemy.lameSide ? .64 : 1) * (enemy.lostParts?limbMovementScale(getAnatomy(enemy),enemy):1) * pull * dt);
       // Keep crowd steering bounded so it cannot overpower pursuit.
       const separationLength = Math.hypot(separationX, separationZ);
       const scale = separationLength > enemy.speed * 0.55 ? enemy.speed * 0.55 / separationLength : 1;
@@ -794,10 +796,19 @@ export class Simulation {
     return true;
   }
 
-  _damageEnemy(enemy, amount, { headshot = false, position, direction, source, contact, exposure = 1 } = {}) {
+  _detachEnemyParts(enemy,amount,options,previous=snapshotDamage(enemy)){
+    const model=getAnatomy(enemy), roots=applyPartDamage(enemy,model,amount,{...options,previous});
+    if(!roots.length)return;
+    const pieces=captureDetachedParts(enemy,model,roots,previous);
+    if(pieces.length)this._emit('partbreak',{id:enemy.id,enemyId:enemy.id,enemy,pieces,source:options.source,direction:options.direction,
+      origin:options.blastOrigin,shattered:!!enemy.shattered});
+  }
+
+  _damageEnemy(enemy, amount, { headshot = false, position, direction, source, contact, exposure = 1, blastDistance = Infinity, blastOrigin } = {}) {
     if (enemy.dead) return;
     enemy.health = Math.max(0, enemy.health - amount); enemy.hitFlash = 0.14;
     enemy.stagger = Math.max(enemy.stagger, source === 'shotgun' || source === 'melee' ? 0.2 : 0.06);
+    const previous=snapshotDamage(enemy);
     if(contact) {
       recordGunWound(enemy,contact,amount,source);
       const stopBound=enemy.action==='coil' && (contact.region.endsWith('Leg') || contact.region.endsWith('Arm'));
@@ -806,6 +817,7 @@ export class Simulation {
         enemy.action='recover';enemy.actionTime=.58;enemy.specialCooldown=2.4;enemy.attackTimer=1.15;
       }
     }
+    if(contact||source==='grenade'&&Number.isFinite(blastDistance))this._detachEnemyParts(enemy,amount,{contact,source,direction,exposure,lethal:enemy.health<=0,blastDistance,blastOrigin},previous);
     const physics=applyInfectedImpact(enemy,amount,{source,contact,direction,headshot,exposure,lethal:enemy.health<=0});
     if(source==='grenade' && physics){
       enemy.stagger=Math.max(enemy.stagger,Math.min(.48,.06+physics.force*.065));
@@ -952,12 +964,14 @@ export class Simulation {
     this._emit('explosion', { id: grenade.id, x: grenade.x, y: grenade.y, z: grenade.z, radius: 6.2 });
     for (const enemy of this.enemies) {
       if (enemy.dead) {
-        if(!enemy.deathFall || !enemy.impactPhysics || enemy.deathAge>2.8)continue;
+        if(enemy.shattered||!enemy.deathFall || !enemy.impactPhysics || enemy.deathAge>2.8)continue;
         const target=corpseContactPoint(enemy), d=Math.hypot(grenade.x-target.x,grenade.y-target.y,grenade.z-target.z);
         if(d>6.2)continue;
         const exposure=this._blastClear(grenade,target)?1:.16;
         const direction=this._normal({x:target.x-grenade.x,y:target.y-grenade.y,z:target.z-grenade.z})||{x:0,y:1,z:0};
-        const state=disturbCorpse(enemy,260*(1-d/7.2)*exposure,direction,exposure);
+        const amount=260*(1-d/7.2)*exposure;
+        this._detachEnemyParts(enemy,amount,{source:'grenade',direction,exposure,lethal:true,blastDistance:d,blastOrigin:grenade});
+        const state=enemy.shattered?null:disturbCorpse(enemy,amount,direction,exposure);
         if(state&&state.force>.35)this._emit('corpseimpact',{id:enemy.id,enemyId:enemy.id,position:target,direction,source:'grenade',exposure,impactForce:state.force});
         continue;
       }
@@ -967,7 +981,7 @@ export class Simulation {
       if (d > 6.2) continue;
       const blocked = !this._blastClear(grenade, target);
       const damage = 260 * (1 - d / 7.2) * (blocked ? 0.16 : 1);
-      this._damageEnemy(enemy, damage, { position:target, direction: this._normal({x:target.x-grenade.x,y:target.y-grenade.y,z:target.z-grenade.z}) || {x:0,y:1,z:0}, source: 'grenade', exposure:blocked?.16:1 });
+      this._damageEnemy(enemy, damage, { position:target, direction: this._normal({x:target.x-grenade.x,y:target.y-grenade.y,z:target.z-grenade.z}) || {x:0,y:1,z:0}, source: 'grenade', exposure:blocked?.16:1, blastDistance:d, blastOrigin:grenade });
     }
     const target = { x: this.player.x, y: this.player.y * 0.65, z: this.player.z };
     const d = Math.hypot(grenade.x - target.x, grenade.y - target.y, grenade.z - target.z);
