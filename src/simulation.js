@@ -170,6 +170,39 @@ function sweepBox(origin, delta, box, radius, detectOverlap = false) {
   return { t, normal: axis === 'x' ? { x:c*sign,y:0,z:-s*sign } : { x:s*sign,y:0,z:c*sign } };
 }
 
+// Fragment-only overlap recovery. The normal is outward and the depth is the
+// shortest separation from the same conservative clearance envelope used by
+// the sweep. In contrast to ordinary particle queries this is also useful
+// when a rotating piece starts a tick already embedded.
+function fragmentPenetration(p,box,radius){
+  const loY=(box.minY??0)-radius,hiY=(box.maxY??4)+radius;
+  if(p.y<=loY+1e-6||p.y>=hiY-1e-6)return null;
+  const up=hiY-p.y,down=p.y-loY;
+  let depth=Math.min(up,down),normal={x:0,y:up<down?1:-1,z:0};
+  if(box.radius){
+    const dx=p.x-(box.minX+box.maxX)*.5,dz=p.z-(box.minZ+box.maxZ)*.5;
+    const r=box.radius+radius,d=Math.hypot(dx,dz),side=r-d;
+    if(side<=1e-6)return null;
+    if(side<depth){depth=side;normal=d>1e-7?{x:dx/d,y:0,z:dz/d}:{x:1,y:0,z:0};}
+  }else{
+    const local=box.rotation?localRay(p,{x:0,y:0,z:0},box)[0]:p;
+    const loX=box.minX-radius,hiX=box.maxX+radius,loZ=box.minZ-radius,hiZ=box.maxZ+radius;
+    if(local.x<=loX+1e-6||local.x>=hiX-1e-6||local.z<=loZ+1e-6||local.z>=hiZ-1e-6)return null;
+    for(const [d,axis,sign] of [[local.x-loX,'x',-1],[hiX-local.x,'x',1],[local.z-loZ,'z',-1],[hiZ-local.z,'z',1]]){
+      if(d<depth){depth=d;normal={x:0,y:0,z:0};normal[axis]=sign;}
+    }
+    if(box.rotation&&normal.y===0){
+      const c=Math.cos(box.rotation),s=Math.sin(box.rotation);
+      normal={x:c*normal.x+s*normal.z,y:0,z:-s*normal.x+c*normal.z};
+    }
+  }
+  return {t:0,overlapping:true,depth,normal};
+}
+function baseFloor(box){
+  return !box.rotation&&!box.radius&&(box.minY??0)<-.15&&(box.maxY??4)<=.045&&
+    box.maxX-box.minX>3&&box.maxZ-box.minZ>3;
+}
+
 export class Simulation {
   constructor({ random = Math.random, onEvent = () => {}, world = DEFAULT_WORLD } = {}) {
     this.random = random;
@@ -266,7 +299,7 @@ export class Simulation {
     return { nearest, obstacle };
   }
 
-  sweepEnvironment(p, d, radius, detectOverlap = false) {
+  sweepEnvironment(p, d, radius, detectOverlap = false, fragment = false) {
     this._ensureCollisionIndex();
     let first = null;
     const end = { x:p.x+d.x, z:p.z+d.z };
@@ -274,8 +307,16 @@ export class Simulation {
     for (const box of nearbyBoxes(this.surfaceCells, p, end, radius * Math.SQRT2)) {
       if (p.y + Math.max(0,d.y) + radius < (box.minY ?? 0) ||
           p.y + Math.min(0,d.y) - radius > (box.maxY ?? 4) || !this._surfaceActive(box)) continue;
-      const hit = box.radius ? cylinderHit(p,d,box,radius,1) : sweepBox(p,d,box,radius,detectOverlap);
-      if (hit && (!first || hit.t < first.t)) first = hit;
+      // Broad tiled floor is handled by the fragment's actual oriented voxel
+      // support, not by an oversized collision proxy; this also respects wells.
+      if(fragment&&baseFloor(box))continue;
+      const hit=(fragment?fragmentPenetration(p,box,radius):null) ||
+        (box.radius ? cylinderHit(p,d,box,radius,1) : sweepBox(p,d,box,radius,detectOverlap));
+      if(fragment&&hit&&!hit.overlapping&&hit.t<=1e-7){
+        const n=hit.normal||{x:hit.axis==='x'?hit.sign:0,y:hit.axis==='y'?hit.sign:0,z:hit.axis==='z'?hit.sign:0};
+        if(n.x*d.x+n.y*d.y+n.z*d.z>=-1e-8)continue;
+      }
+      if(hit&&(!first||hit.t<first.t||fragment&&hit.t===first.t&&(hit.depth||0)>(first.depth||0)))first=hit;
     }
     return first;
   }

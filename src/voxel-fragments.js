@@ -1,10 +1,10 @@
 import * as THREE from '../vendor/three.module.js';
-import { clusterBounds, contactImpulse, segmentSphere } from './fragment-dynamics.js';
+import { clusterBounds, contactImpulse, segmentSphere, voxelProjection } from './fragment-dynamics.js';
 
 /* Bounded cosmetic rigid voxel clusters. They never affect damage or score. */
 const CAPACITY=960, MAX_PIECES=38;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
-const vec=new THREE.Vector3(), axis=new THREE.Vector3(), q=new THREE.Quaternion();
+const vec=new THREE.Vector3(), axis=new THREE.Vector3(), q=new THREE.Quaternion(), previousOrientation=new THREE.Quaternion();
 const root=new THREE.Matrix4(), composed=new THREE.Matrix4(), rotation=new THREE.Matrix4();
 const travel=new THREE.Vector3(), center=new THREE.Vector3(), offset=new THREE.Vector3();
 const normal=new THREE.Vector3(), torque=new THREE.Vector3(), tangent=new THREE.Vector3();
@@ -13,7 +13,7 @@ const one=new THREE.Vector3(1,1,1), color=new THREE.Color();
 
 export class VoxelFragments {
   constructor(scene,simulation,quality='high'){
-    this.scene=scene;this.simulation=simulation;this.pieces=[];this.clock=0;this.serial=0;this.lastPlayer=null;
+    this.scene=scene;this.simulation=simulation;this.pieces=[];this.clock=0;this.serial=0;this.lastPlayer=null;this.layoutDirty=true;this.matrixDirty=true;
     this.geometry=new THREE.BoxGeometry(1,1,1);
     this.material=new THREE.MeshStandardMaterial({roughness:.71,metalness:.03});
     this.mesh=new THREE.InstancedMesh(this.geometry,this.material,CAPACITY);
@@ -28,6 +28,7 @@ export class VoxelFragments {
     this.cellLimit=quality==='low'?15:42;
     this.renderLimit=quality==='low'?210:CAPACITY;
     while(this.pieces.length>this.limit)this.pieces.shift();
+    this.layoutDirty=true;this.matrixDirty=true;
   }
   emit(event,posedActor=null){
     const blast=event.source==='grenade';
@@ -63,6 +64,7 @@ export class VoxelFragments {
       const velocity=vec.clone().multiplyScalar(speed).add(new THREE.Vector3((Math.random()-.5)*1.3,blast?1.2+Math.random()*1.8:.3+Math.random()*.7,(Math.random()-.5)*1.3));
       const angular=new THREE.Vector3(Math.random()-.5,Math.random()-.5,Math.random()-.5).normalize().multiplyScalar(blast?6+Math.random()*8:3+Math.random()*7);
       const shape=clusterBounds(cells);
+      this.layoutDirty=true;this.matrixDirty=true;
       this.pieces.push({id:++this.serial,name:part.name,position:p,velocity,angular,orientation:new THREE.Quaternion(),cells,
         shape,radius:shape.radius,mass:shape.mass,life:5.6+Math.random()*2.2,rest:false,age:0,quiet:0,supportClock:0,generation:0,strikes:0,scuffAt:-Infinity});
     }
@@ -105,6 +107,7 @@ export class VoxelFragments {
         rest:false,quiet:0,generation:1,strikes:0,age:0};
     });
     this.pieces.splice(index,1,...children);
+    this.layoutDirty=true;this.matrixDirty=true;
     return true;
   }
 
@@ -116,17 +119,15 @@ export class VoxelFragments {
     for(const proxy of p.shape.proxies){
       offset.fromArray(proxy.offset).applyQuaternion(p.orientation);
       center.copy(p.position).add(offset);
-      const hit=this.simulation.sweepEnvironment(center,delta,proxy.radius,false);
-      if(hit&&(!first||hit.t<first.t))first={...hit,lever:offset.clone()};
+      const hit=this.simulation.sweepEnvironment(center,delta,proxy.radius,false,true);
+      if(hit&&(!first||hit.t<first.t||hit.t===first.t&&(hit.depth||0)>(first.depth||0)))first={...hit,lever:offset.clone()};
     }
     return first;
   }
   _floorBottom(p){
-    const {center:mid,half}=p.shape;
     rotation.makeRotationFromQuaternion(p.orientation);
     const m=rotation.elements;
-    return m[1]*mid[0]+m[5]*mid[1]+m[9]*mid[2]-
-      Math.abs(m[1])*half[0]-Math.abs(m[5])*half[1]-Math.abs(m[9])*half[2];
+    return voxelProjection(p.cells,m[1],m[5],m[9]).min;
   }
   _inRecess(p){
     return this.simulation?.world?.floorRecesses?.some(r=>p.position.x>r.minX&&p.position.x<r.maxX&&p.position.z>r.minZ&&p.position.z<r.maxZ);
@@ -159,6 +160,7 @@ export class VoxelFragments {
       if(this._support(p))return;
       p.rest=false;p.quiet=0;
     }
+    this.matrixDirty=true;
     const velocity=p.velocity,position=p.position;
     velocity.y-=9.8*dt;velocity.multiplyScalar(Math.exp(-dt*.65));
     let remaining=dt,grounded=false;
@@ -171,21 +173,29 @@ export class VoxelFragments {
       const n=hit.normal||{x:0,y:0,z:0};if(hit.axis)n[hit.axis]=hit.sign;
       normal.set(n.x,n.y,n.z);
       this._contact(p,normal,hit.lever);
-      position.addScaledVector(normal,.001);
+      position.addScaledVector(normal,hit.overlapping?Math.min(.22,(hit.depth||0)+.001):.001);
       if(normal.y>.7)grounded=true;
       remaining*=1-Math.max(.01,hit.t);
     }
     const spin=p.angular.length();
-    if(spin>1e-5){axis.copy(p.angular).multiplyScalar(1/spin);q.setFromAxisAngle(axis,spin*dt);p.orientation.premultiply(q).normalize();}
+    if(spin>1e-5){
+      previousOrientation.copy(p.orientation);
+      axis.copy(p.angular).multiplyScalar(1/spin);q.setFromAxisAngle(axis,spin*dt);p.orientation.premultiply(q).normalize();
+      // Translation sweeps cannot see geometry moving solely by rotation.
+      // Reject a rotation that embeds a proxy in cover; existing overlap is
+      // resolved by the next bounded translation pass.
+      const blocked=this._sweep(p,travel.set(0,0,0));
+      if(blocked?.overlapping){
+        p.orientation.copy(previousOrientation);p.angular.multiplyScalar(.48);
+      }
+    }
     const bounds=this.simulation?.world?.bounds;
     if(bounds){
-      // Conservative world-AABB extents from the rotated local cluster box.
       rotation.makeRotationFromQuaternion(p.orientation);
-      const m=rotation.elements,{half,center:mid}=p.shape;
+      const m=rotation.elements;
       for(const [k,index,lo,hi] of [['x',0,bounds.minX,bounds.maxX],['z',2,bounds.minZ,bounds.maxZ]]){
-        const shift=m[index]*mid[0]+m[4+index]*mid[1]+m[8+index]*mid[2];
-        const extent=Math.abs(m[index])*half[0]+Math.abs(m[4+index])*half[1]+Math.abs(m[8+index])*half[2];
-        const lower=lo+extent-shift,upper=hi-extent-shift;
+        const projection=voxelProjection(p.cells,m[index],m[4+index],m[8+index]);
+        const lower=lo-projection.min,upper=hi-projection.max;
         if(lower<=upper&&(position[k]<lower||position[k]>upper)){
           position[k]=clamp(position[k],lower,upper);velocity[k]*=-.25;p.angular.multiplyScalar(.7);
         }
@@ -284,30 +294,36 @@ export class VoxelFragments {
 
   update(dt,player){
     dt=clamp(Number.isFinite(dt)?dt:0,0,.1);this.clock+=dt;
-    this.scuff(player);
+    if(dt>0)this.scuff(player);
+    else this.lastPlayer=player&&Number.isFinite(player.x)&&Number.isFinite(player.z)?{x:player.x,z:player.z}:null;
     for(let i=this.pieces.length-1;i>=0;i--){
       const p=this.pieces[i];p.life-=dt;p.age+=dt;
-      if(p.life<=0||p.position.y< -4)this.pieces.splice(i,1);
+      if(p.life<=0||p.position.y< -4){this.pieces.splice(i,1);this.layoutDirty=true;}
+      else if(p.life<.65&&dt>0)this.matrixDirty=true;
     }
     const steps=Math.max(1,Math.ceil(dt/.025));
     for(let j=0;j<steps;j++){
       for(const p of this.pieces)this.step(p,dt/steps);
       if(dt>0)this._pairContacts();
     }
+    if(!this.layoutDirty&&!this.matrixDirty)return;
     let count=0;
     for(let i=this.pieces.length-1;i>=0;i--){
       const p=this.pieces[i],scale=Math.min(1,p.life/.65);
       root.compose(p.position,p.orientation,one.setScalar(scale));
       for(let k=0;k<Math.min(this.cellLimit,p.cells.length)&&count<this.renderLimit;k++){
         const cell=p.cells[k];composed.multiplyMatrices(root,cell.matrix);
-        this.mesh.setMatrixAt(count,composed);this.mesh.setColorAt(count,color.setHex(cell.color));count++;
+        this.mesh.setMatrixAt(count,composed);
+        if(this.layoutDirty)this.mesh.setColorAt(count,color.setHex(cell.color));count++;
       }
     }
     this.mesh.count=count;this.mesh.visible=count>0;
-    if(count)for(const attr of [this.mesh.instanceMatrix,this.mesh.instanceColor]){
-      attr.clearUpdateRanges();attr.addUpdateRange(0,count*attr.itemSize);attr.needsUpdate=true;
+    if(count){
+      const attrs=this.layoutDirty?[this.mesh.instanceMatrix,this.mesh.instanceColor]:[this.mesh.instanceMatrix];
+      for(const attr of attrs){attr.clearUpdateRanges();attr.addUpdateRange(0,count*attr.itemSize);attr.needsUpdate=true;}
     }
+    this.layoutDirty=false;this.matrixDirty=false;
   }
-  reset(){this.pieces.length=0;this.clock=0;this.serial=0;this.lastPlayer=null;this.mesh.count=0;this.mesh.visible=false;}
+  reset(){this.pieces.length=0;this.clock=0;this.serial=0;this.lastPlayer=null;this.layoutDirty=true;this.matrixDirty=true;this.mesh.count=0;this.mesh.visible=false;}
   dispose(){this.reset();this.scene.remove(this.mesh);this.mesh.dispose();this.geometry.dispose();this.material.dispose();}
 }
