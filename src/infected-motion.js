@@ -1,4 +1,5 @@
 import { getAnatomy } from './infected-anatomy.js';
+import { cellPresent, partMissing } from './infected-damage.js';
 import { sampleImpactReaction } from './impact-physics.js';
 
 const clamp = (v,a,b) => Math.max(a,Math.min(b,v));
@@ -104,6 +105,16 @@ export function sampleInfectedPose(model, enemy, time = 0) {
       chest.rx-=tell*.21; head.ry+=tell*.21;
     }
   }
+  if(enemy.lostParts && type!=='crawler' && type!=='k9'){
+    const left=partMissing(model,enemy,'leftShin'),right=partMissing(model,enemy,'rightShin');
+    if(left||right){
+      root.y-=left&&right?.48:.21;chest.rx+=left&&right?.55:.24;
+      chest.rz+=left&&!right?-.18:right&&!left?.18:0;
+      for(const side of ['left','right'])if(!partMissing(model,enemy,side+'Thigh')){
+        p(side+'Thigh').rx+=.42;p(side+'Shin').rx+=.64;
+      }
+    }
+  }
   const impact=enemy.lastImpact;
   if(enemy.impactPhysics)sampleImpactReaction(model,pose,enemy.impactPhysics);
   else if(impact && enemy.impactTime>0){
@@ -170,8 +181,7 @@ export function intersectInfected(enemy, origin, ray, limit, shotCache) {
     const lo=part.min,hi=part.max;
     if(slab(u,v,w,du,dv,dw,...lo,...hi,nearest)===Infinity) continue;
     for(const cell of part.cells) {
-      if(cell.gore || (cell.gear & enemy.brokenGear) || (cell.hand & enemy.lostHands) ||
-          (cell.stump && !(cell.stump & enemy.lostHands))) continue;
+      if(!cellPresent(cell,enemy,true,true))continue;
       const a=u-cell.x,b=v-cell.y,d=w-cell.z, basis=cell.basis;
       let ex=a,ey=b,ez=d, vx=du,vy=dv,vz=dw;
       if(cell.rotated){

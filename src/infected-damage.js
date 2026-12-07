@@ -1,0 +1,76 @@
+/* DEAD SIGNAL — modular voxel damage, AGPL-3.0. Fictional game balancing units. */
+export const partBit=index=>1<<index;
+export function partMissing(model,state,name){
+  const part=model.bones[model.parts[name]];
+  return !!(part && (part.mask & (state.lostParts||0)));
+}
+export function cellPresent(cell,state,gore=true,ray=false){
+  return !(cell.mask & (state.lostParts||0)) && !(cell.gear & (state.brokenGear||0)) &&
+    !(cell.hand & (state.lostHands||0)) &&
+    (!cell.stump || !!(cell.stump & (state.lostHands||0))) &&
+    (!cell.cap || !!(cell.cap & (state.lostParts||0))) && (!cell.gore || gore&&!ray);
+}
+export function snapshotDamage(enemy){
+  return {lostParts:enemy.lostParts||0,lostHands:enemy.lostHands||0,brokenGear:enemy.brokenGear||0};
+}
+const isDigit=name=>/Finger[0-3]$|Thumb$/.test(name);
+const isLeg=name=>/Thigh$|Shin$|Foot$/.test(name);
+const isArm=name=>/Arm$|Forearm$|Hand$/.test(name);
+const threshold=name=>isDigit(name)?20:/Hand$|Foot$/.test(name)?46:/Forearm$|Shin$/.test(name)?68:/Arm$|Thigh$/.test(name)?91:name==='jaw'?62:name==='tail'||name==='tailTip'?38:Infinity;
+function select(enemy,model,name,roots){
+  const index=model.parts[name],part=model.bones[index];
+  if(!part||partMissing(model,enemy,name)||!part.cells.some(c=>!c.cap&&!c.stump&&!c.gore))return;
+  enemy.lostParts=(enemy.lostParts||0)|partBit(index);roots.push(index);
+  if(name==='leftHand')enemy.lostHands=(enemy.lostHands||0)|1;
+  if(name==='rightHand')enemy.lostHands=(enemy.lostHands||0)|2;
+  if(isLeg(name)||(model.type==='k9'&&isArm(name)))enemy.lameSide=name.startsWith('left')?-1:1;
+  if(isArm(name))enemy.weakArm=name.startsWith('left')?-1:1;
+}
+export function applyPartDamage(enemy,model,amount,{contact,source,exposure=1,lethal=false,blastDistance=Infinity,previous}={}){
+  const roots=[];
+  if(!Number.isFinite(amount)||amount<=0)return roots;
+  if(contact){
+    const part=model.bones[contact.bone];
+    if(part&&!partMissing(model,enemy,part.name)){
+      const trauma=enemy.partTrauma??={};
+      const scale=source==='shotgun'?1.28:source==='melee'?.6:1;
+      trauma[contact.bone]=Math.min(350,(trauma[contact.bone]||0)+amount*scale);
+      const resistance=model.type==='brute'?1.45:model.type==='mutant'?1.25:1;
+      if(trauma[contact.bone]>=threshold(part.name)*resistance)select(enemy,model,part.name,roots);
+      if(lethal&&contact.region==='head'&&(amount>=115||source==='shotgun'&&trauma[contact.bone]>=68))select(enemy,model,'head',roots);
+    }
+  }
+  const newHands=(enemy.lostHands||0)&~(previous?.lostHands||0);
+  if(newHands&1)select(enemy,model,'leftHand',roots);
+  if(newHands&2)select(enemy,model,'rightHand',roots);
+  if(source==='grenade'&&exposure>.5&&Number.isFinite(blastDistance)){
+    const force=amount/(model.type==='brute'?1.35:model.type==='mutant'?1.2:1);
+    const side=(enemy.id||0)%2?'left':'right',other=side==='left'?'right':'left';
+    if(lethal&&blastDistance<1.45&&force>=185){
+      enemy.shattered=true;
+      for(const name of ['jaw','head','neck','leftHand','rightHand','leftForearm','rightForearm','leftArm','rightArm',
+        'leftFoot','rightFoot','leftShin','rightShin','leftThigh','rightThigh','tailTip','tail','torso','pelvis'])select(enemy,model,name,roots);
+    }else if(force>=110&&blastDistance<3.8){
+      select(enemy,model,side+'Forearm',roots);
+      if(force>=145)select(enemy,model,other+'Foot',roots);
+      if(lethal&&force>=160)select(enemy,model,other+'Arm',roots);
+      if(lethal&&force>=195)select(enemy,model,side+'Shin',roots);
+    }else if(force>=78&&blastDistance<4.5)select(enemy,model,side+'Hand',roots);
+  }
+  if(roots.length)enemy.partVersion=(enemy.partVersion||0)+1;
+  return roots;
+}
+export function limbMovementScale(model,enemy){
+  let missing=0;
+  for(const side of ['left','right']){
+    if(partMissing(model,enemy,side+'Shin'))missing++;
+    else if(partMissing(model,enemy,side+'Foot'))missing+=.5;
+    if(model.type==='k9'&&partMissing(model,enemy,side+'Forearm'))missing+=.5;
+  }
+  return Math.max(.26,1-missing*.34);
+}
+export function limbAttackScale(model,enemy){
+  let missing=0;
+  for(const side of ['left','right'])if(partMissing(model,enemy,side+'Hand'))missing++;
+  return model.type==='k9'?1:missing===2?.45:missing===1?.78:1;
+}

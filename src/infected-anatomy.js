@@ -1,3 +1,4 @@
+import { partBit } from './infected-damage.js';
 // One set of bone-local solids drives both the character mesh and bullet intersections.
 // Forward is +Z. All measurements are in metres.
 export const SPECIES = Object.freeze({
@@ -56,6 +57,11 @@ export function getAnatomy(enemy) {
     trauma(art);
     if (type === 'mutant') buildMutation(art);
   }
+  addDamageCaps(art);
+  for(let i=0;i<model.bones.length;i++){
+    const part=model.bones[i];part.mask=partBit(i)|(part.parent>=0?model.bones[part.parent].mask:0);
+    for(const cell of part.cells)cell.mask=part.mask;
+  }
   models.set(enemy, model);
   return model;
 }
@@ -71,12 +77,12 @@ function sculptor(m, rand) {
   }
   function box(name,x,y,z,w,h,d,color, options = {}) {
     const part = m.bones[m.parts[name]];
-    const { rz = 0, rx = 0, finish = .79, gore = false, clean = null, gear = 0, stump = 0 } = options;
+    const { rz = 0, rx = 0, finish = .79, gore = false, clean = null, gear = 0, stump = 0, cap = 0 } = options;
     const cz = Math.cos(rz), sz = Math.sin(rz), cx = Math.cos(rx), sx = Math.sin(rx);
     // Rz * Rx. Store basis columns, in the same order used for baking vertices.
     const basis = [cz,sz,0, -sz*cx,cz*cx,sx, sz*sx,-cz*sx,cx];
-    const hand = name==='leftHand' ? 1 : name==='rightHand' ? 2 : 0;
-    const cell = { x,y,z,w,h,d,color,finish,gore,clean,gear,hand,stump,basis,rotated: !!(rz||rx), bone: m.parts[name] };
+    const hand = /^left(?:Hand|Finger|Thumb)/.test(name) ? 1 : /^right(?:Hand|Finger|Thumb)/.test(name) ? 2 : 0;
+    const cell = { x,y,z,w,h,d,color,finish,gore,clean,gear,hand,stump,cap,basis,rotated: !!(rz||rx), bone: m.parts[name] };
     const xyz = [x,y,z];
     for (let k=0;k<3;k++) {
       const r = (Math.abs(basis[k])*w+Math.abs(basis[k+3])*h+Math.abs(basis[k+6])*d)*.5;
@@ -157,10 +163,13 @@ function buildHuman(a) {
     course(hand,0,-.048,.004,heavy?.177:.109,heavy?.153:.105,heavy?.13:.081,skin);
     for (let f=0;f<4;f++) {
       const x=(f-1.5)*(heavy?.044:.025), len=(heavy?.157:.071)+rand()*.024;
-      box(hand,x,-(heavy?.106:.082)-len/2,.021,heavy?.035:.021,len,.031,shadow,{rx:-.17,rz:(f-1.5)*.055});
-      box(hand,x+(f-1.5)*.004,-(heavy?.106:.082)-len,.033,heavy?.025:.016,.025,.026,m.rot===3?boneWhite:pale);
+      const digit=side+'Finger'+f,base=heavy?-.106:-.082;
+      joint(digit,hand,x,base,.021,armRegion);
+      box(digit,0,-len/2,0,heavy?.035:.021,len,.031,shadow,{rx:-.17,rz:(f-1.5)*.055});
+      box(digit,(f-1.5)*.004,-len,.012,heavy?.025:.016,.025,.026,m.rot===3?boneWhite:pale);
     }
-    box(hand,s*(heavy?.11:.063),-.041,.019,.036,.071,.045,skin,{rz:s*.46});
+    joint(side+'Thumb',hand,s*(heavy?.11:.063),-.041,.019,armRegion);
+    box(side+'Thumb',0,0,0,.036,.071,.045,skin,{rz:s*.46});
     if(!crawl) {
       const stump=s<0?1:2, wrist=heavy?-.45:-.26;
       course(fore,0,wrist+.009,.009,heavy?.142:.098,.046,heavy?.121:.082,shadow,{stump});
@@ -183,6 +192,18 @@ function buildHuman(a) {
       box(foot,0,-.083,.052,.177,.029,.275,0x33332c);
       for (let i=0;i<3;i++) box(shin,0,-(crawl?.118:.253)-i*.028,.092,.074,.012,.012,0x817663,{rz:(i%2-.5)*.32});
     }
+  }
+}
+
+// Conditional end caps live on the surviving parent.
+function addDamageCaps({m,box,course}){
+  for(let i=0;i<m.bones.length;i++){
+    const child=m.bones[i];if(child.parent<0||!child.cells.length||/Hand$/.test(child.name)&&m.type!=='k9'&&m.type!=='crawler')continue;
+    const parent=m.bones[child.parent],name=child.name,digit=/Finger[0-3]$|Thumb$/.test(name);
+    if(!digit&&!/Arm$|Forearm$|Hand$|Thigh$|Shin$|Foot$|^head$|^jaw$|^neck$|^tail|^torso$/.test(name))continue;
+    const cap=partBit(i),wide=digit?.022:/Arm$|Thigh$/.test(name)?.13:/head|neck|torso/.test(name)?.12:.075,h=digit?.019:.039;
+    course(parent.name,child.x,child.y,child.z,wide,h,wide*.82,m.skin[1],{cap});
+    box(parent.name,child.x,child.y-.009,child.z,wide*.60,h*.70,wide*.56,0x69423e,{cap,gore:true,finish:.45});
   }
 }
 

@@ -1,6 +1,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { getAnatomy } from './infected-anatomy.js';
 import { MAX_WOUNDS, sampleInfectedPose } from './infected-motion.js';
+import { cellPresent, partMissing } from './infected-damage.js';
 
 const cube=new THREE.BoxGeometry(1,1,1), dummy=new THREE.Object3D(), matrix=new THREE.Matrix4();
 function rigidSkin(shader) {
@@ -239,7 +240,7 @@ function bakeModel(model, gore) {
       indices[index++]=first;indices[index++]=first+1;indices[index++]=first+2;
       if(face.points.length===4){indices[index++]=first;indices[index++]=first+2;indices[index++]=first+3;}
     }
-    ranges.push({begin,end:index,gore:c.gore,gear:c.gear,hand:c.hand,stump:c.stump});
+    ranges.push({begin,end:index,gore:c.gore,gear:c.gear,hand:c.hand,stump:c.stump,mask:c.mask,cap:c.cap});
   }
   geometry.setAttribute('position',new THREE.BufferAttribute(position,3));
   geometry.setAttribute('normal',new THREE.BufferAttribute(normal,3,true));
@@ -250,11 +251,12 @@ function bakeModel(model, gore) {
   geometry.setAttribute('skinIndex',new THREE.BufferAttribute(joints,1));
   geometry.setIndex(new THREE.BufferAttribute(indices.slice(),1));
   const full=indices;
-  function expose(gore,broken,lostHands) {
+  function expose(gore,broken,lostHands,lostParts=0) {
+    const state={brokenGear:broken,lostHands,lostParts};
     const index=geometry.index.array;
     let count=0;
     for(const range of ranges) {
-      if((range.gore&&!gore) || (range.gear&broken) || (range.hand&lostHands) || (range.stump && !(range.stump&lostHands))) continue;
+      if(!cellPresent(range,state,gore))continue;
       index.set(full.subarray(range.begin,range.end),count);count+=range.end-range.begin;
     }
     geometry.setDrawRange(0,count); geometry.index.needsUpdate=true;
@@ -288,7 +290,7 @@ export function createInfectedActor(enemy,eyeMaterial,atlas,gore=true) {
   group.add(mesh,eyes);group.scale.setScalar(model.scale);
   return {id:enemy.id,type:model.type,model,group,rig,mesh,eyes,bones,skeletonBones,uniforms,
     deathAge:-1,fallSign:model.side,fallLimit:undefined,deathPose:null,poseDirty:true,
-    expose(gore,broken,lost){
+    expose(gore,broken,lost,parts){
       if(gore&&!hasGoreGeometry){
         const next=bakeModel(model,true);
         baked.geometry.dispose();
@@ -297,7 +299,7 @@ export function createInfectedActor(enemy,eyeMaterial,atlas,gore=true) {
         mesh.boundingBox=null;
         hasGoreGeometry=true;
       }
-      baked.expose(gore,broken,lost);
+      baked.expose(gore,broken,lost,parts);
     },
     dispose(){eyes.dispose();eyeGeometry.dispose();skeleton.dispose();baked.geometry.dispose();material.dispose();}};
 }
@@ -311,11 +313,12 @@ export function syncInfectedHeadScale(actor,gore) {
 
 export function syncInfectedSurface(actor,enemy,gore) {
   const version=enemy?.woundVersion??actor.woundVersion??0, broken=enemy?.brokenGear??actor.brokenGear??0;
-  const lost=enemy?.lostHands??actor.lostHands??0;
-  if(actor.gore!==gore || actor.brokenGear!==broken || actor.lostHands!==lost){
-    actor.expose(gore,broken,lost);actor.uniforms.showGore.value=Number(gore);
+  const lost=enemy?.lostHands??actor.lostHands??0,parts=enemy?.lostParts??actor.lostParts??0;
+  if(actor.gore!==gore || actor.brokenGear!==broken || actor.lostHands!==lost || actor.lostParts!==parts){
+    actor.expose(gore,broken,lost,parts);actor.uniforms.showGore.value=Number(gore);
     syncInfectedHeadScale(actor,gore);
-    actor.gore=gore;actor.brokenGear=broken;actor.lostHands=lost;
+    actor.gore=gore;actor.brokenGear=broken;actor.lostHands=lost;actor.lostParts=parts;
+    if(partMissing(actor.model,{lostParts:parts},'head'))actor.eyes.visible=false;
   }
   if(actor.woundVersion===version || !enemy) return;
   const wounds=enemy.wounds||[], u=actor.uniforms;
