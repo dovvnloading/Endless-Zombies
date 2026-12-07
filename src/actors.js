@@ -272,9 +272,10 @@ export class ActorSystem {
       // A fatal hit emits both hit and kill; only the latter emits the heavy burst.
       if(kill || event.enemy?.health!==0){
         const count=kill?(blast?48:event.headshot?38:29):blast?23:pellet?10:event.headshot?20:14;
-        this._blood(pos,this.quality==='low'?Math.ceil(count*.55):count,event.direction,kill,event.source);
+        const budget=(this.quality==='low'?.55:1)*(blast?Math.max(.24,event.exposure??1):1);
+        this._blood(pos,Math.ceil(count*budget),event.direction,kill,event.source);
       }
-      if(blast && (kill || event.enemy?.health!==0)){
+      if(blast && (event.exposure??1)>.5 && (kill || event.enemy?.health!==0)){
         this._smoke(pos,kill?4:2,kill?.8:.42);
         for(let j=0;j<(kill?7:3);j++){
           const velocity=PARTICLE_VELOCITY.set((Math.random()-.5)*3+(event.direction?.x||0)*2.5,1+Math.random()*2.5,(Math.random()-.5)*3+(event.direction?.z||0)*2.5);
@@ -419,8 +420,9 @@ export class ActorSystem {
     }else{
       group.scale.multiplyScalar(Math.exp(-dt*3.2));
     }
-    if(actor.impactFallAmount!==fall || actor.impactWobble!==wobble){
-      actor.impactFallAmount=fall;actor.impactWobble=wobble;actor.poseDirty=true;
+    const poseAge=Math.min(actor.deathAge,duration+.12);
+    if(actor.impactFallAmount!==fall || actor.impactWobble!==wobble || actor.impactPoseAge!==poseAge){
+      actor.impactFallAmount=fall;actor.impactWobble=wobble;actor.impactPoseAge=poseAge;actor.poseDirty=true;
       const angle=(name,x,y,z,delay=0)=>{
         const bone=bones[name], rest=start[name];if(!bone||!rest)return;
         const k=Math.sin(clamp((actor.deathAge-delay)/duration,0,1)*Math.PI/2);

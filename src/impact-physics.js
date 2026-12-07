@@ -33,7 +33,7 @@ export function applyInfectedImpact(enemy,amount,{source,contact,direction,heads
   const residual=Math.exp(-8*state.age);
   const localX=c*dx-s*dz, localZ=s*dx+c*dz;
   const weight=clamp(force*(headshot?1.35:1),0,3.5);
-  state.pitch=clamp(state.pitch*residual+localZ*weight*.19,-.58,.58);
+  state.pitch=clamp(state.pitch*residual+(localZ*.19-dy*.10)*weight,-.58,.58);
   state.roll=clamp(state.roll*residual-localX*weight*.22,-.62,.62);
   state.twist=clamp(state.twist*residual+(contact?.side||0)*weight*.13,-.46,.46);
   state.age=0;
@@ -57,11 +57,12 @@ export function applyInfectedImpact(enemy,amount,{source,contact,direction,heads
   state.force=force;
   state.direction={x:dx,y:dy,z:dz};
   if(lethal){
-    state.deathForce=force;
+    const momentum=Math.hypot(state.vx,state.vz);
+    state.deathForce=Math.max(force,momentum);
     state.deathSource=source;
-    state.deathDirection={x:dx,y:dy,z:dz};
+    state.deathDirection=momentum>.05?{x:state.vx/momentum,y:dy,z:state.vz/momentum}:{x:dx,y:dy,z:dz};
     // Only the strongest fatal blasts loft bodies; living hitboxes remain grounded.
-    state.vy=blast?clamp(force*.52,0,4.0):0;
+    state.vy=blast?clamp(force*.52*clamp(.75+dy*.5,.22,1.25),0,4.0):0;
   }
   return state;
 }

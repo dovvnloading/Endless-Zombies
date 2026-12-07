@@ -733,7 +733,7 @@ export class Simulation {
       }
     }
     const hitPosition = position || { x: enemy.x, y: Math.max(.1,(enemy.y||0)+enemy.height * 0.6), z: enemy.z };
-    this._emit('hit', { id: enemy.id, enemyId: enemy.id, enemy, amount, headshot, contact, position: hitPosition, x: hitPosition.x, y: hitPosition.y, z: hitPosition.z, direction, source });
+    this._emit('hit', { id: enemy.id, enemyId: enemy.id, enemy, amount, headshot, contact, position: hitPosition, x: hitPosition.x, y: hitPosition.y, z: hitPosition.z, direction, source, exposure, impactForce:physics?.force||0 });
     if (enemy.health > 0) { this.player.points += 10; return; }
     enemy.dead = true; enemy.deathTime = this.elapsed; enemy.deathAge = 0;
     enemy.headshot = headshot; enemy.deathDirection = direction || { x: 0, y: 0, z: -1 };
@@ -741,7 +741,7 @@ export class Simulation {
     this.kills++; if (headshot) this.headshots++;
     const reward = headshot ? 110 : enemy.type === 'brute' || enemy.type === 'mutant' ? 130 : 70;
     this.player.points += reward;
-    this._emit('kill', { id: enemy.id, enemyId: enemy.id, enemy, headshot, reward, position: hitPosition, x: enemy.x, y: hitPosition.y, z: enemy.z, direction, source });
+    this._emit('kill', { id: enemy.id, enemyId: enemy.id, enemy, headshot, reward, position: hitPosition, x: enemy.x, y: hitPosition.y, z: enemy.z, direction, source, exposure, impactForce:physics?.force||0 });
     if (this.kills === NIGHT_VISION_KILLS) this._emit('nightvisionearned');
     if (this.random() < 0.16) {
       const roll = this.random(), type = roll < 0.55 ? 'ammo' : roll < 0.8 ? 'health' : 'points';
@@ -876,7 +876,7 @@ export class Simulation {
       if (d > 6.2) continue;
       const blocked = !this._blastClear(grenade, target);
       const damage = 260 * (1 - d / 7.2) * (blocked ? 0.16 : 1);
-      this._damageEnemy(enemy, damage, { position:target, direction: { x: (enemy.x - grenade.x) / Math.max(d, 0.1), y: 0.5, z: (enemy.z - grenade.z) / Math.max(d, 0.1) }, source: 'grenade', exposure:blocked?.16:1 });
+      this._damageEnemy(enemy, damage, { position:target, direction: this._normal({x:target.x-grenade.x,y:target.y-grenade.y,z:target.z-grenade.z}) || {x:0,y:1,z:0}, source: 'grenade', exposure:blocked?.16:1 });
     }
     const target = { x: this.player.x, y: this.player.y * 0.65, z: this.player.z };
     const d = Math.hypot(grenade.x - target.x, grenade.y - target.y, grenade.z - target.z);
