@@ -13,7 +13,7 @@ const one=new THREE.Vector3(1,1,1), color=new THREE.Color();
 
 export class VoxelFragments {
   constructor(scene,simulation,quality='high'){
-    this.scene=scene;this.simulation=simulation;this.pieces=[];this.clock=0;this.serial=0;
+    this.scene=scene;this.simulation=simulation;this.pieces=[];this.clock=0;this.serial=0;this.lastPlayer=null;
     this.geometry=new THREE.BoxGeometry(1,1,1);
     this.material=new THREE.MeshStandardMaterial({roughness:.71,metalness:.03});
     this.mesh=new THREE.InstancedMesh(this.geometry,this.material,CAPACITY);
@@ -64,10 +64,11 @@ export class VoxelFragments {
       const angular=new THREE.Vector3(Math.random()-.5,Math.random()-.5,Math.random()-.5).normalize().multiplyScalar(blast?6+Math.random()*8:3+Math.random()*7);
       const shape=clusterBounds(cells);
       this.pieces.push({id:++this.serial,name:part.name,position:p,velocity,angular,orientation:new THREE.Quaternion(),cells,
-        shape,radius:shape.radius,mass:shape.mass,life:5.6+Math.random()*2.2,rest:false,age:0,quiet:0,supportClock:0});
+        shape,radius:shape.radius,mass:shape.mass,life:5.6+Math.random()*2.2,rest:false,age:0,quiet:0,supportClock:0,generation:0,strikes:0,scuffAt:-Infinity});
     }
   }
   disturb(event){
+    const split=[];
     for(const p of this.pieces){
       vec.set(p.position.x-event.x,p.position.y-event.y,p.position.z-event.z);
       const d=vec.length(), radius=event.radius||6.2;
@@ -77,8 +78,36 @@ export class VoxelFragments {
       p.velocity.addScaledVector(vec,Math.min(4,4*(1-d/radius)));
       p.velocity.y+=.45;p.velocity.clampLength(0,8.5);
       p.angular.multiplyScalar(1.5).add(torque.set(vec.z,0,-vec.x).multiplyScalar(1.6)).clampLength(0,14);p.rest=false;p.quiet=0;
+      if(d<1.8&&p.age>.20&&p.generation===0&&p.cells.length>=12)split.push(p);
     }
+    for(const p of split)this._split(p);
   }
+  _split(p){
+    const index=this.pieces.indexOf(p);
+    if(index<0||p.generation!==0||p.cells.length<12||this.pieces.length>=this.limit)return false;
+    const major=p.shape.half.indexOf(Math.max(...p.shape.half));
+    const sorted=p.cells.slice().sort((a,b)=>a.matrix.elements[12+major]-b.matrix.elements[12+major]);
+    const half=Math.floor(sorted.length/2);
+    const children=[sorted.slice(0,half),sorted.slice(half)].map((cells,i)=>{
+      const shapeBefore=clusterBounds(cells);
+      const shift=new THREE.Vector3().fromArray(shapeBefore.center);
+      const position=shift.clone().applyQuaternion(p.orientation).add(p.position);
+      const localCells=cells.map(cell=>{
+        const matrix=cell.matrix.clone();
+        matrix.elements[12]-=shift.x;matrix.elements[13]-=shift.y;matrix.elements[14]-=shift.z;
+        return {matrix,color:cell.color};
+      });
+      const shape=clusterBounds(localCells);
+      const direction=new THREE.Vector3();direction.setComponent(major,i===0?-1:1);direction.applyQuaternion(p.orientation);
+      return {...p,id:++this.serial,name:p.name+'.'+i,cells:localCells,shape,radius:shape.radius,mass:shape.mass,
+        position,velocity:p.velocity.clone().addScaledVector(direction,.72).clampLength(0,8.5),
+        angular:p.angular.clone().addScaledVector(direction,1.2).clampLength(0,16),orientation:p.orientation.clone(),
+        rest:false,quiet:0,generation:1,strikes:0,age:0};
+    });
+    this.pieces.splice(index,1,...children);
+    return true;
+  }
+
   // The same local collision proxies are rotated with the cluster. They
   // approximate long pieces better than a single center sphere.
   _sweep(p,delta){
@@ -203,7 +232,7 @@ export class VoxelFragments {
   strikeTraces(traces=[]){
     // Only react along existing simulation trace segments. No new ray or
     // damage is created, and fragments never shorten the gameplay trace.
-    const touched=new Set();
+    const touched=new Set(),split=[];
     for(const trace of traces.slice(0,9)){
       if(!trace.origin||!trace.end)continue;
       let nearest=null,limit=Infinity;
@@ -221,13 +250,41 @@ export class VoxelFragments {
       const kick=clamp(.7/nearest.mass,.35,2.7);
       nearest.velocity.addScaledVector(vec,kick).clampLength(0,8.5);
       nearest.angular.add(torque.set(vec.z,.3,-vec.x).multiplyScalar(kick*2)).clampLength(0,16);
-      nearest.rest=false;nearest.quiet=0;
+      nearest.rest=false;nearest.quiet=0;nearest.strikes=(nearest.strikes||0)+1;
+      if(nearest.strikes>=3)split.push(nearest);
     }
+    for(const p of split)this._split(p);
     return touched.size;
   }
 
-  update(dt){
+  scuff(player){
+    if(!player||!Number.isFinite(player.x)||!Number.isFinite(player.z)){this.lastPlayer=null;return;}
+    const old=this.lastPlayer;this.lastPlayer={x:player.x,z:player.z};
+    if(!old)return;
+    const dx=player.x-old.x,dz=player.z-old.z,length=Math.hypot(dx,dz);
+    if(length<.006||length>1.2)return;
+    let budget=3;
+    for(const p of this.pieces){
+      if(budget<=0)break;
+      if(p.age<.22||this.clock-p.scuffAt<.28||p.position.y>.40||Math.hypot(p.velocity.x,p.velocity.z)>2.2)continue;
+      const radius=.23+Math.min(.18,p.radius*.65);
+      const t=segmentSphere({x:old.x,y:p.position.y,z:old.z},{x:player.x,y:p.position.y,z:player.z},p.position,radius);
+      if(t===null)continue;
+      if(this.simulation?._lineOpen&&!this.simulation._lineOpen({x:old.x+dx*t,z:old.z+dz*t},p.position,.02))continue;
+      vec.set(p.position.x-(old.x+dx*t),0,p.position.z-(old.z+dz*t));
+      if(vec.lengthSq()<1e-6)vec.set(dx,0,dz);
+      vec.normalize();
+      const impulse=clamp(.35/p.mass,.18,1.2);
+      p.velocity.addScaledVector(vec,impulse).addScaledVector(tangent.set(dx,0,dz).normalize(),.32);
+      p.velocity.y=Math.max(p.velocity.y,.12);
+      p.angular.add(torque.set(vec.z,0,-vec.x).multiplyScalar(impulse*2)).clampLength(0,16);
+      p.rest=false;p.quiet=0;p.scuffAt=this.clock;budget--;
+    }
+  }
+
+  update(dt,player){
     dt=clamp(Number.isFinite(dt)?dt:0,0,.1);this.clock+=dt;
+    this.scuff(player);
     for(let i=this.pieces.length-1;i>=0;i--){
       const p=this.pieces[i];p.life-=dt;p.age+=dt;
       if(p.life<=0||p.position.y< -4)this.pieces.splice(i,1);
@@ -251,6 +308,6 @@ export class VoxelFragments {
       attr.clearUpdateRanges();attr.addUpdateRange(0,count*attr.itemSize);attr.needsUpdate=true;
     }
   }
-  reset(){this.pieces.length=0;this.clock=0;this.serial=0;this.mesh.count=0;this.mesh.visible=false;}
+  reset(){this.pieces.length=0;this.clock=0;this.serial=0;this.lastPlayer=null;this.mesh.count=0;this.mesh.visible=false;}
   dispose(){this.reset();this.scene.remove(this.mesh);this.mesh.dispose();this.geometry.dispose();this.material.dispose();}
 }

@@ -833,7 +833,7 @@ export class ActorSystem {
     for (const [id, actor] of this.actors) { if (!present.has(id)) { if (actor.deathAge < 0) actor.deathAge = 0; this._animate(actor, null, dt, player, this.time); } if (actor.deathAge >= 0) corpses.push(actor); }
     corpses.sort((a, b) => b.deathAge - a.deathAge); const limit = this.quality === 'low' ? 5 : 12;
     for (let i = 0; i < corpses.length; i++) { const actor = corpses[i]; if (actor.deathAge > 8.2 || corpses.length - i > limit) { this.scene.remove(actor.group); actor.dispose(); this.actors.delete(actor.id); if (simulationIds.has(actor.id)) this.retired.add(actor.id); } }
-    this.fragments.update(dt);
+    this.fragments.update(dt,player);
     this._updateParticles(this.particles, this.debrisMesh, dt); this._updateParticles(this.sparks, this.sparkMesh, dt);
     this._updateSmoke(dt, camera);
     let growing=this.puddlesDirty, tintDirty=this.puddlesDirty;

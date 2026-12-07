@@ -245,7 +245,7 @@ export function deathFallClear(origin,fall,pathOpen){
 }
 
 export function chooseDeathFall(enemy,pathOpen){
-  const low=enemy.type==='k9'||enemy.type==='crawler', large=enemy.type==='brute'||enemy.type==='mutant';
+  const low=enemy.type==='k9'||enemy.type==='crawler'||enemy.damageGaitMode==='crawl', large=enemy.type==='brute'||enemy.type==='mutant';
   const direction=enemy.impactPhysics?.deathDirection, yaw=finite(enemy.yaw);
   const preferred=direction&&Math.hypot(direction.x,direction.z)>.03?Math.atan2(-direction.x,-direction.z):yaw;
   const sign=direction&&(Math.cos(yaw)*direction.x-Math.sin(yaw)*direction.z)>0?-1:1;

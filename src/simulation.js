@@ -805,11 +805,13 @@ export class Simulation {
     const model=getAnatomy(enemy), before=damageGait(model,enemy).mode;
     const roots=applyPartDamage(enemy,model,amount,{...options,previous});
     if(!roots.length)return;
-    if(before!==damageGait(model,enemy).mode)enemy.damagePoseBlend=0;
+    const pieces=captureDetachedParts(enemy,model,roots,previous);
+    const after=damageGait(model,enemy).mode;
+    if(before!==after)enemy.damagePoseBlend=0;
+    enemy.damageGaitMode=after;
     if(!enemy.dead&&enemy.action&&enemy.action!=='recover'&&!canUseCreatureSpecial(model,enemy)){
       enemy.action='recover';enemy.actionTime=.64;enemy.specialCooldown=2.4;enemy.attackTimer=1.15;
     }
-    const pieces=captureDetachedParts(enemy,model,roots,previous);
     if(pieces.length)this._emit('partbreak',{id:enemy.id,enemyId:enemy.id,enemy,pieces,source:options.source,direction:options.direction,
       origin:options.blastOrigin,shattered:!!enemy.shattered});
   }
@@ -986,7 +988,9 @@ export class Simulation {
         continue;
       }
       if ((enemy.y || 0) + enemy.height < .35) continue;
-      const target = { x: enemy.x, y: Math.max(.15,(enemy.y || 0) + enemy.height * 0.55), z: enemy.z };
+      const stance=enemy.damageGaitMode,blend=enemy.damagePoseBlend??1;
+      const standing=enemy.height*.55, lowered=stance==='crawl'?.37:stance==='kneel'?enemy.height*.41:stance==='low'?enemy.height*.39:standing;
+      const target = { x: enemy.x, y: Math.max(.15,(enemy.y || 0) + standing+(lowered-standing)*blend), z: enemy.z };
       const d = Math.hypot(grenade.x - target.x, grenade.y - target.y, grenade.z - target.z);
       if (d > 6.2) continue;
       const blocked = !this._blastClear(grenade, target);

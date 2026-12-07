@@ -119,3 +119,15 @@ test('simulation transitions to the damaged pose, then keeps a legless survivor 
   assert.equal(e.dead,false);assert.ok(e.z>0&&e.z<2);
   assert.ok(sampleInfectedPose(m,e)[m.parts.pelvis].y<.4);
 });
+
+test('a legless survivor retains its low stance when dying',()=>{
+  const sim=new Simulation({random:()=>.5});sim.start();sim.round=1;
+  const e=sim._spawnEnemy();assert.ok(e);
+  Object.assign(e,{type:'shambler',x:0,z:0,y:0,yaw:0,arrival:0,health:500,maxHealth:500});
+  const m=getAnatomy(e);
+  for(const side of ['left','right'])sim._damageEnemy(e,90,{source:'pistol',direction:{x:0,y:0,z:1},contact:{bone:m.parts[side+'Shin'],region:side+'Leg',gear:0,x:0,y:-.15,z:0,nx:0,ny:0,nz:1,side:side==='left'?-1:1}});
+  for(let i=0;i<12;i++)sim._updateEnemies(.04);
+  sim._damageEnemy(e,500,{source:'pistol',direction:{x:1,y:0,z:0}});
+  assert.equal(e.dead,true);
+  assert.equal(e.deathFall.low,true);
+});
