@@ -141,7 +141,7 @@ test('short-lived wound droplets follow the animated bone and stop with gore dis
     actors.update(0,{enemies:[enemy]});
     const actor=actors.actors.get(enemy.id),bone=actor.model.parts.torso;
     enemy.woundVersion=1;enemy.impactTime=.24;
-    enemy.lastImpact={bone,x:0,y:.12,z:.17,nx:0,ny:0,nz:1};
+    enemy.lastImpact={bone,x:0,y:.12,z:.17,nx:0,ny:0,nz:1,impulse:1,region:'torso',side:1};
     for(let i=0;i<4;i++){
       enemy.x+=.15;enemy.poseTime+=.05;actors.update(.05,{enemies:[enemy]});
     }

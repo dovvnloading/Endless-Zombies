@@ -331,7 +331,8 @@ export class ActorSystem {
       // A fatal hit emits both hit and kill; only the latter emits the heavy burst.
       if(kill || event.enemy?.health!==0){
         const count=kill?(blast?48:event.headshot?38:29):blast?23:pellet?10:event.headshot?20:14;
-        const budget=(this.quality==='low'?.55:1)*(blast?Math.max(.24,event.exposure??1):1);
+        // Gear contact gives a smaller liquid burst and more neutral fragments.
+        const budget=(this.quality==='low'?.55:1)*(blast?Math.max(.24,event.exposure??1):1)*(event.contact?.gear ? .55 : 1);
         this._blood(pos,Math.ceil(count*budget),event.direction,kill,event.source,event.contact?.worldNormal,event.impactForce);
       }
       if(blast && (event.exposure??1)>.5 && (kill || event.enemy?.health!==0)){
@@ -505,6 +506,7 @@ export class ActorSystem {
     if(actor.deathAge>=0){
       actor.trailRemaining=0;
       if(!actor.impactFall||!actor.impactSettled)return;
+      if(!actor.pendingPool&&(!enemy?.impactPhysics||!actor.lastSmear||Math.hypot(enemy.impactPhysics.vx||0,enemy.impactPhysics.vz||0)<.025))return;
       const lift=enemy?.impactPhysics?.lift||0;
       if(lift>.04)return;
       const bone=actor.bones.torso;
