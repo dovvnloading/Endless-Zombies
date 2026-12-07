@@ -325,8 +325,9 @@ export class ActorSystem {
       }
     } else if(event.type==='corpseimpact'){
       const pos=pointFor(event,camera,.3),force=clamp(event.impactForce||0,0,8.5);
-      this._blood(pos,this.quality==='low'?5:Math.min(18,5+Math.ceil(force*1.5)),event.direction,false,event.source);
-      if((event.exposure??1)>.5)this._smoke(pos,this.quality==='low'?1:3,.38+force*.06);
+      const blast=event.source==='grenade';
+      this._blood(pos,this.quality==='low'?3:Math.min(blast?18:8,3+Math.ceil(force*1.5)),event.direction,false,event.source);
+      if(blast&&(event.exposure??1)>.5)this._smoke(pos,this.quality==='low'?1:3,.38+force*.06);
     } else if (event.type === 'explosion') {
       const pos = pointFor(event, camera, .25); this._sparks(pos, 65, 11); this._smoke(pos, 16, 2.2);
       for (let i = 0; i < 30; i++) {

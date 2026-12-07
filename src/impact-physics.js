@@ -137,13 +137,13 @@ export function recordBodyContact(enemy,normal,speed,kind){
 
 // A second explosion can disturb a recent corpse without re-entering damage,
 // scoring or pickup logic. Its checked fall corridor is retained.
-export function disturbCorpse(enemy,amount,direction,exposure){
+export function disturbCorpse(enemy,amount,direction,exposure,source='grenade'){
   const state=enemy.impactPhysics;if(!enemy.dead||!state||!enemy.deathFall)return null;
-  const physics=applyInfectedImpact(enemy,amount,{source:'grenade',direction,exposure});
+  const physics=applyInfectedImpact(enemy,amount,{source,direction,exposure});
   if(!physics)return null;
-  physics.vy=Math.max(physics.vy,clamp(physics.force*.39*clamp(.8+direction.y*.45,.2,1.25),0,2.9));
-  physics.disturbance={age:0,sequence:(physics.disturbance?.sequence||0)+1,force:physics.force};
-  physics.slideTime=.85;
+  if(source==='grenade')physics.vy=Math.max(physics.vy,clamp(physics.force*.39*clamp(.8+direction.y*.45,.2,1.25),0,2.9));
+  physics.disturbance={age:0,sequence:(physics.disturbance?.sequence||0)+1,force:physics.force,source};
+  physics.slideTime=Math.max(physics.slideTime||0,source==='grenade'?.85:.28);
   return physics;
 }
 
@@ -196,6 +196,40 @@ export function sampleImpactReaction(model,pose,state){
     const p=pose[j.bone];if(!p)continue;
     const w=envelope(j.age);p.rx+=j.rx*w;p.ry+=j.ry*w;p.rz+=j.rz*w;
   }
+}
+
+// Cosmetic follow-up shots use a small union of spheres along the same
+// checked fall direction. This is deliberately not an authoritative damage
+// hitbox: living targets and cover retain priority in the shooter.
+export function intersectCorpse(enemy,origin,ray,limit){
+  if(!enemy.dead||!enemy.deathFall||!enemy.impactPhysics||enemy.deathAge>2.8)return null;
+  const f=enemy.deathFall, state=enemy.impactPhysics;
+  const duration=f.low?.46:clamp(.72-(state.deathForce||0)*.035,.40,.71);
+  const t=clamp(enemy.deathAge/duration,0,1);
+  const fall=Math.sin(t*Math.PI/2);
+  const theta=f.clear?fall*Math.PI/2:0;
+  const dx=f.low?-Math.cos(f.yaw)*f.sign:-Math.sin(f.yaw);
+  const dz=f.low?Math.sin(f.yaw)*f.sign:-Math.cos(f.yaw);
+  let nearest=limit;
+  const height=enemy.height||1.8, radius=enemy.radius||.32;
+  const broad=height+radius+.4;
+  // Cheap ray-to-root broad phase, including low and airborne actors.
+  const rootX=enemy.x-origin.x,rootY=(state.lift||0)+height*.45-origin.y,rootZ=enemy.z-origin.z;
+  const projected=clamp(rootX*ray.x+rootY*ray.y+rootZ*ray.z,0,limit);
+  if((rootX-ray.x*projected)**2+(rootY-ray.y*projected)**2+(rootZ-ray.z*projected)**2>broad*broad)return null;
+  for(const [fraction,scale] of [[.22,.68],[.45,.85],[.68,.82],[.88,.56]]){
+    const reach=f.low?height*fraction*.34*fall:height*fraction*Math.sin(theta);
+    const y=(state.lift||0)+(f.low?.19+height*fraction*(1-fall)*.65:
+      f.clear?.15*fall+height*fraction*Math.cos(theta):.15+height*fraction*(1-.55*fall));
+    const x=enemy.x+dx*reach,z=enemy.z+dz*reach;
+    const ox=origin.x-x,oy=origin.y-y,oz=origin.z-z,r=radius*scale;
+    const b=ox*ray.x+oy*ray.y+oz*ray.z,c=ox*ox+oy*oy+oz*oz-r*r,disc=b*b-c;
+    if(disc<0)continue;
+    const entry=-b-Math.sqrt(disc),exit=-b+Math.sqrt(disc);
+    const distance=entry>=0?entry:exit>=0?0:Infinity;
+    if(distance<nearest)nearest=distance;
+  }
+  return nearest<limit?{distance:nearest}:null;
 }
 
 // A corpse's projected fall corridor is checked both at death and when sliding.

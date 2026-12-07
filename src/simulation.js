@@ -2,7 +2,7 @@
 import { VAULT } from './vault-layout.js';
 import { SPECIES } from './infected-anatomy.js';
 import { intersectInfected, recordGunWound, HEAVE_TELL, POUNCE_TELL, POUNCE_TIME } from './infected-motion.js';
-import { applyInfectedImpact, advanceInfectedImpact, chooseDeathFall, deathFallClear, impactMass, sweepImpactBody, recordBodyContact, disturbCorpse, corpseContactPoint } from './impact-physics.js';
+import { applyInfectedImpact, advanceInfectedImpact, chooseDeathFall, deathFallClear, impactMass, sweepImpactBody, recordBodyContact, disturbCorpse, corpseContactPoint, intersectCorpse } from './impact-physics.js';
 
 export const WEAPONS = Object.freeze([
   Object.freeze({ id: 'pistol', name: 'M1911', subtitle: 'SERVICE PISTOL', magSize: 8, reserve: 64, maxReserve: 112, damage: 38, interval: 0.25, reload: 1.55, pellets: 1, spread: 0.014, aimSpread: 0.0025, range: 65, cost: 0, automatic: false }),
@@ -533,11 +533,13 @@ export class Simulation {
     // Transfer only a bounded portion of strong impact momentum. Resolve at
     // most one swept body contact per moving actor and never push through cover.
     let nearest=null;
-    if(speed>1.15 && Math.hypot(delta.x,delta.z)>.0001 && (state.contactCooldown||0)<=0){
+    if(speed>1.15 && Math.hypot(delta.x,delta.z)>.0001){
       for(const other of this.enemies){
         if(other===enemy||other.dead||other.arrival>0||other.listening||other.action&&other.action!=='recover')continue;
-        if(!this._lineOpen(origin,other,.02))continue;
-        const hit=sweepImpactBody(origin,delta,other,(enemy.radius||.32)+(other.radius||.32));
+        const combined=(enemy.radius||.32)+(other.radius||.32);
+        if(distance(origin,other)>combined+Math.hypot(delta.x,delta.z))continue;
+        const hit=sweepImpactBody(origin,delta,other,combined);
+        if(hit&&!this._lineOpen(origin,other,.02))continue;
         if(hit&&(!nearest||hit.t<nearest.t||hit.t===nearest.t&&other.id<nearest.other.id))nearest={...hit,other};
       }
     }
@@ -765,6 +767,14 @@ export class Simulation {
         const hit = intersectInfected(enemy,origin,ray,nearest,shotCache);
         if (hit) { nearest=hit.distance; hitEnemy=enemy; contact=hit; }
       }
+      let corpse=null;
+      if(!hitEnemy){
+        for(const enemy of this.enemies){
+          if(!enemy.dead)continue;
+          const hit=intersectCorpse(enemy,origin,ray,nearest);
+          if(hit){nearest=hit.distance;corpse=enemy;}
+        }
+      }
       const headshot = contact?.region === 'head';
       const position = { x: origin.x + ray.x * nearest, y: origin.y + ray.y * nearest, z: origin.z + ray.z * nearest };
       if (hitEnemy) {
@@ -772,9 +782,12 @@ export class Simulation {
         const falloff = weapon.id === 'shotgun' ? clamp(1 - nearest / 55, 0.35, 1) : 1;
         const locationScale=headshot?2.65:contact.region.endsWith('Leg')?.80:contact.region.endsWith('Arm')?.88:1;
         this._damageEnemy(hitEnemy, weapon.damage * (weapon.upgraded ? 1.85 : 1) * locationScale * falloff, { headshot, position, direction: ray, source: weapon.id, contact });
+      }else if(corpse){
+        const state=disturbCorpse(corpse,weapon.damage*(weapon.upgraded?1.85:1)*.6,ray,1,weapon.id);
+        if(state)this._emit('corpseimpact',{id:corpse.id,enemyId:corpse.id,position,direction:ray,source:weapon.id,impactForce:state.force});
       }
       traces.push({ origin: { ...origin }, end: position, hit: !!hitEnemy, headshot,
-        impact: hitEnemy ? 'enemy' : worldHit.obstacle ? 'world' : 'range', material: !hitEnemy && worldHit.obstacle ? worldHit.obstacle.soundMaterial || 'masonry' : null, enemyId: hitEnemy?.id ?? null, region:contact?.region });
+        impact: hitEnemy ? 'enemy' : corpse ? 'corpse' : worldHit.obstacle ? 'world' : 'range', material: !hitEnemy && !corpse && worldHit.obstacle ? worldHit.obstacle.soundMaterial || 'masonry' : null, enemyId: hitEnemy?.id ?? null, corpseId:corpse?.id??null, region:contact?.region });
     }
     if (shotConnected) this.shotsHit++;
     this._emit('shoot', { weapon: weapon.id, weaponId: weapon.id, upgraded: weapon.upgraded, origin: { ...origin }, direction: { ...direction }, aiming, traces, hits: traces.filter(t => t.hit), endPoint: traces[0].end, ammo: weapon.ammo });

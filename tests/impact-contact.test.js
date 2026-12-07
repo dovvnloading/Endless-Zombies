@@ -76,3 +76,32 @@ test('cover attenuates a secondary blast on a corpse',()=>{
   assert.ok(clear>1);
   assert.ok(blocked<clear*.2);
 });
+
+test('follow-up rounds react with a corpse without counting as hits or giving rewards',()=>{
+  const {sim,events}=arena(),e=creature(sim,0,0,'shambler',30);
+  sim._damageEnemy(e,100,{source:'pistol',direction:dir});
+  for(let i=0;i<25;i++)sim._updateEnemies(.04);
+  const points=sim.player.points,hits=sim.shotsHit;
+  assert.equal(sim.shoot({origin:{x:e.x+.84,y:.22,z:3},direction:{x:0,y:0,z:-1},aiming:true}),true);
+  const trace=events.findLast(ev=>ev.type==='shoot').traces[0];
+  assert.equal(trace.impact,'corpse');assert.equal(trace.hit,false);
+  assert.equal(trace.corpseId,e.id);
+  assert.equal(sim.shotsHit,hits);assert.equal(sim.player.points,points);
+  assert.equal(e.impactPhysics.disturbance.source,'pistol');
+  assert.equal(e.impactPhysics.lift,0);
+});
+test('corpse reactions never mask a living target or world cover',()=>{
+  for(const cover of [false,true]){
+    const {sim,events}=arena(cover?[{minX:-3,maxX:3,minZ:1,maxZ:1.1,maxY:2}]:[]);
+    const e=creature(sim,0,0,'shambler',30);
+    sim._damageEnemy(e,100,{source:'pistol',direction:dir});
+    for(let i=0;i<25;i++)sim._updateEnemies(.04);
+    const x=e.x+.84;
+    if(!cover)creature(sim,x,-2,'crawler',500);
+    sim.shoot({origin:{x,y:.26,z:3},direction:{x:0,y:0,z:-1},aiming:true});
+    const trace=events.findLast(ev=>ev.type==='shoot').traces[0];
+    assert.equal(trace.impact,cover?'world':'enemy');
+    assert.equal(trace.corpseId,null);
+    assert.equal(events.filter(ev=>ev.type==='corpseimpact').length,0);
+  }
+});
