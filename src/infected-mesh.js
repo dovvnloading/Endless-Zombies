@@ -368,3 +368,28 @@ export function finishInfectedPose(actor) {
   actor.eyes.computeBoundingSphere();
   actor.eyes.instanceMatrix.needsUpdate=true;
 }
+
+// Minimum height of the actual visible voxel solids relative to the actor
+// root. Bone matrices are in rig space; the root's current rotation and scale
+// project each cell onto world Y. Missing parts do not hold the body aloft.
+export function infectedFloorOffset(actor){
+  finishInfectedPose(actor);
+  actor.group.updateMatrix();
+  const e=actor.group.matrix.elements;
+  const ux=e[1],uy=e[5],uz=e[9];
+  let min=Infinity;
+  const state={lostParts:actor.lostParts||0,lostHands:actor.lostHands||0,brokenGear:actor.brokenGear||0};
+  for(let i=0;i<actor.model.bones.length;i++){
+    const part=actor.model.bones[i],m=actor.skeletonBones[i].matrixWorld.elements;
+    const x=ux*m[0]+uy*m[1]+uz*m[2],y=ux*m[4]+uy*m[5]+uz*m[6],z=ux*m[8]+uy*m[9]+uz*m[10];
+    const base=ux*m[12]+uy*m[13]+uz*m[14];
+    for(const cell of part.cells){
+      if(!cellPresent(cell,state,actor.gore))continue;
+      const b=cell.basis,mid=base+x*cell.x+y*cell.y+z*cell.z;
+      const half=.5*(Math.abs(x*b[0]+y*b[1]+z*b[2])*cell.w+Math.abs(x*b[3]+y*b[4]+z*b[5])*cell.h+
+        Math.abs(x*b[6]+y*b[7]+z*b[8])*cell.d);
+      min=Math.min(min,mid-half);
+    }
+  }
+  return Number.isFinite(min)?Math.max(0,.038-min):0;
+}

@@ -1,9 +1,9 @@
 import * as THREE from '../vendor/three.module.js';
-import { createInfectedActor, poseInfectedActor, finishInfectedPose, syncInfectedSurface, syncInfectedHeadScale, loadInfectedSurfaces } from './infected-mesh.js';
+import { createInfectedActor, poseInfectedActor, finishInfectedPose, syncInfectedSurface, syncInfectedHeadScale, loadInfectedSurfaces, infectedFloorOffset } from './infected-mesh.js';
 import { getWeaponProfile, sampleReloadPose, sampleShotPose, ShotMotion } from './weapon-motion.js';
 import { sprayFrame, sampleSpray, integrateDroplet, depositShape } from './impact-spray.js';
 import { VoxelFragments } from './voxel-fragments.js';
-import { deathFallProgress } from './impact-physics.js';
+import { deathFallProgress, deathOrientation } from './impact-physics.js';
 import { surfaceProfile, surfaceScatter } from './surface-response.js';
 import { SurfaceMarks } from './surface-marks.js';
 
@@ -628,11 +628,10 @@ export class ActorSystem {
     const {group,bones}=actor;
     if(!actor.impactFall){
       const fall=enemy.deathFall, physics=enemy.impactPhysics;
-      actor.impactFall={...fall,force:physics?.deathForce||0,source:physics?.deathSource};
+      actor.impactFall={...fall,startYaw:fall.startYaw??enemy.yaw??group.rotation.y,force:physics?.deathForce||0,source:physics?.deathSource};
       poseInfectedActor(actor,enemy,time);
       actor.impactDeathPose=Object.fromEntries(Object.entries(bones).map(([name,b])=>[name,{x:b.rotation.x,y:b.rotation.y,z:b.rotation.z,hip:b.position.y}]));
       group.rotation.order='YXZ';
-      group.rotation.y=fall.yaw;
       actor.eyes.visible=false;
     }
     const f=actor.impactFall, start=actor.impactDeathPose;
@@ -648,18 +647,14 @@ export class ActorSystem {
     const wobble=(this.reducedMotion||settleTime>1.1?0:
       t*Math.sin(settleTime*18)*Math.exp(-settleTime*6)*Math.min(.23,.06+f.force*.018))+secondary;
     const lift=enemy?.impactPhysics?.lift||0;
-    const floorOffset=f.low?(actor.type==='k9'?.14:.075):.17;
-    group.position.y=lift+(f.clear?floorOffset*fall:0);
-    // The root follows a checked fall corridor; each limb settles separately
-    // from the actual final attack/gait pose rather than snapping to a stock pose.
-    if(f.clear){
-      if(f.low){group.rotation.z=f.sign*(fall*(actor.type==='k9'?1.36:.68)-Math.abs(wobble)*.3);}
-      else {group.rotation.x=-Math.PI*.5*fall+Math.abs(wobble)*.22;group.rotation.z=f.sign*.035*fall;}
-    }else{
-      group.scale.multiplyScalar(Math.exp(-dt*3.2));
-    }
+    // Preserve original heading and tip around the world-space fall axis.
+    // A confined body folds rather than shrinking out of existence.
+    group.quaternion.fromArray(deathOrientation(f,fall,wobble,actor.type));
+    const shrink=actor.deathAge>7?Math.max(.03,1-(actor.deathAge-7)/1.2):1;
+    group.scale.setScalar(actor.model.scale*(f.clear?1:1-.19*fall)*shrink);
     const poseAge=Math.min(actor.deathAge,duration+.12);
-    if(actor.impactFallAmount!==fall || actor.impactWobble!==wobble || actor.impactPoseAge!==poseAge){
+    const poseChanged=actor.impactFallAmount!==fall || actor.impactWobble!==wobble || actor.impactPoseAge!==poseAge;
+    if(poseChanged){
       actor.impactFallAmount=fall;actor.impactWobble=wobble;actor.impactPoseAge=poseAge;actor.poseDirty=true;
       const angle=(name,x,y,z,delay=0)=>{
         const bone=bones[name], rest=start[name];if(!bone||!rest)return;
@@ -676,21 +671,27 @@ export class ActorSystem {
       angle('head',lowHuman?-.80:f.low?-.15:.04,0,f.sign*.10,.04);
       angle('jaw',.16,0,0,.06);
       for(const [side,sign] of [['left',-1],['right',1]]){
-        angle(side+'Arm',f.low?-.55:-.30,0,sign*.13,.045);
-        angle(side+'Forearm',f.low?-.70:-.46,0,-sign*.06,.085);
+        angle(side+'Arm',!f.clear?-.35:f.low?-.55:-.30,0,f.clear?sign*.13:sign*.06,.045);
+        angle(side+'Forearm',!f.clear?-1.20:f.low?-.70:-.46,0,-sign*.06,.085);
         angle(side+'Hand',.13,0,sign*.08,.11);
         angle(side+'Thigh',f.low?.35:f.clear?-.12:.68,0,sign*.055,.025);
         angle(side+'Shin',f.low?.56:f.clear?.20:1.1,0,0,.065);
         angle(side+'Foot',f.low?-.18:.08,0,0,.095);
       }
     }
+    // Ground clearance is measured from the rotated, visible solids, not a
+    // fixed root offset. Recalculate only while pose, damage or scale changes.
+    const supportKey=[actor.lostParts,actor.lostHands,actor.brokenGear,actor.gore,shrink].join(':');
+    if(poseChanged||actor.poseDirty||actor.floorSupportKey!==supportKey||actor.floorSupport===undefined){
+      actor.floorSupport=infectedFloorOffset(actor);actor.floorSupportKey=supportKey;
+    }
+    group.position.y=lift+actor.floorSupport;
     const landed=(actor.lastDeathLift||0)>.025&&lift<=.025;
     if(landed&&(f.source==='grenade'||f.force>2.5))this._smoke(new THREE.Vector3(group.position.x,.14,group.position.z),this.quality==='low'?1:3,.52);
     if(!actor.impactSettled&&t===1&&lift<=.025){
       actor.impactSettled=true;actor.pendingPool=this.gore;
     }
     actor.lastDeathLift=lift;
-    if(actor.deathAge>7)group.scale.multiplyScalar(Math.max(0,1-dt*1.6));
   }
   _updateParticles(list, mesh, dt) {
     for (let i = list.length - 1; i >= 0; i--) {

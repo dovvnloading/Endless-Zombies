@@ -254,7 +254,7 @@ export function chooseDeathFall(enemy,pathOpen){
   const direction=enemy.impactPhysics?.deathDirection, yaw=finite(enemy.yaw);
   const preferred=direction&&Math.hypot(direction.x,direction.z)>.03?Math.atan2(-direction.x,-direction.z):yaw;
   const sign=direction&&(Math.cos(yaw)*direction.x-Math.sin(yaw)*direction.z)>0?-1:1;
-  const fall={yaw:low?yaw:preferred,low,sign,clear:true,stanceHeight:stanceHeight(enemy),length:low?.85:large?2.48:2.08,radius:low?.36:large?.48:.36};
+  const fall={yaw:low?yaw:preferred,startYaw:yaw,low,sign,clear:true,stanceHeight:stanceHeight(enemy),length:low?.85:large?2.48:2.08,radius:low?.36:large?.48:.36};
   if(low){
     for(const side of [sign,-sign]){
       const candidate={...fall,sign:side};
@@ -267,4 +267,26 @@ export function chooseDeathFall(enemy,pathOpen){
     }
   }
   return {...fall,clear:false};
+}
+
+// Quaternion composition in world space: tip along the selected fall
+// corridor while preserving the original facing at the beginning. This avoids
+// turning every upright infected into a backwards-facing stock death.
+function multiplyQuat(a,b){
+  return [a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1],
+    a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0],
+    a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3],
+    a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]];
+}
+const yawQuat=y=>[0,Math.sin(y*.5),0,Math.cos(y*.5)];
+export function deathOrientation(fall,progress,wobble=0,type='shambler'){
+  const yaw=finite(fall.yaw),start=Number.isFinite(fall.startYaw)?fall.startYaw:yaw;
+  if(!fall.clear)return yawQuat(start);
+  const t=clamp(progress,0,1);
+  if(fall.low){
+    const angle=fall.sign*(t*(type==='k9'?1.36:.68)-Math.abs(wobble)*.3);
+    return multiplyQuat(yawQuat(start),[0,0,Math.sin(angle*.5),Math.cos(angle*.5)]);
+  }
+  const angle=-Math.PI*.5*t+Math.abs(wobble)*.22;
+  return multiplyQuat(multiplyQuat(yawQuat(yaw),[Math.sin(angle*.5),0,0,Math.cos(angle*.5)]),yawQuat(start-yaw));
 }

@@ -4,6 +4,8 @@ import * as THREE from '../vendor/three.module.js';
 import { ActorSystem } from '../src/actors.js';
 import { Simulation } from '../src/simulation.js';
 import { SPECIES } from '../src/infected-anatomy.js';
+import { deathOrientation, deathFallProgress } from '../src/impact-physics.js';
+import { infectedFloorOffset } from '../src/infected-mesh.js';
 
 test('impact-driven corpse reconstruction follows physical root and respects gore settings',()=>{
   const sim=new Simulation({random:()=>.5});
@@ -16,7 +18,9 @@ test('impact-driven corpse reconstruction follows physical root and respects gor
   try{
     actors.update(0,{enemies:[enemy]});
     const actor=actors.actors.get(enemy.id);
-    assert.equal(actor.group.rotation.y,enemy.deathFall.yaw);
+    const progress=deathFallProgress(enemy.deathFall,enemy.impactPhysics.deathForce,enemy.deathAge).fall;
+    const expected=new THREE.Quaternion().fromArray(deathOrientation(enemy.deathFall,progress,0,enemy.type));
+    assert.ok(Math.abs(actor.group.quaternion.dot(expected))>.999);
     assert.equal(actor.group.position.x,enemy.x);
     assert.ok(actor.group.position.y>=enemy.impactPhysics.lift);
     assert.equal(actor.eyes.visible,false);
@@ -207,4 +211,26 @@ test('dynamic barricade deposits disappear with their supporting plank',()=>{
     sim.barricades[0].integrity=0;actors.update(0,{});
     assert.equal(actors.puddles.length,0);assert.equal(actors.puddleMesh.count,0);
   }finally{actors.dispose();}
+});
+
+test('settled impact deaths preserve visible voxel support and a confined death keeps its scale',()=>{
+  for(const type of ['shambler','runner','brute','crawler','k9','mutant']){
+    const sim=new Simulation({random:()=>.5});sim.start();sim.round=1;
+    const enemy=sim._spawnEnemy();assert.ok(enemy);
+    Object.assign(enemy,SPECIES[type],{type,x:0,z:0,y:0,yaw:.8,arrival:0,health:30,maxHealth:30});
+    sim._damageEnemy(enemy,300,{source:'pistol',direction:{x:1,y:0,z:0}});
+    enemy.deathAge=1.8;
+    if(type==='brute')enemy.deathFall.clear=false;
+    const actors=new ActorSystem(new THREE.Scene(),{simulation:sim});
+    try{
+      actors.update(0,{enemies:[enemy]});
+      const actor=actors.actors.get(enemy.id);
+      assert.ok(Number.isFinite(actor.floorSupport)&&actor.floorSupport>=0);
+      assert.ok(Math.abs(actor.group.position.y-infectedFloorOffset(actor))<1e-6);
+      const scale=actor.group.scale.x;
+      assert.ok(scale>=actor.model.scale*.80);
+      for(let i=0;i<5;i++)actors.update(.04,{enemies:[enemy]});
+      assert.equal(actor.group.scale.x,scale);
+    }finally{actors.dispose();}
+  }
 });

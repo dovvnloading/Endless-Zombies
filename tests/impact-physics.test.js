@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Simulation } from '../src/simulation.js';
 import { SPECIES, getAnatomy } from '../src/infected-anatomy.js';
 import { sampleInfectedPose } from '../src/infected-motion.js';
-import { applyInfectedImpact, advanceInfectedImpact, deathFallClear, MAX_IMPACT_JOINTS } from '../src/impact-physics.js';
+import { applyInfectedImpact, advanceInfectedImpact, deathFallClear, MAX_IMPACT_JOINTS, deathOrientation } from '../src/impact-physics.js';
 
 function arena(obstacles=[]){
   const events=[],sim=new Simulation({random:()=>.5,onEvent:e=>events.push(e),world:{
@@ -122,4 +122,16 @@ test('committed lunges keep their heading after ordinary hits but strong clear b
   assert.equal(e.x,0);assert.ok(e.z>0);assert.equal(e.action,'bound');
   sim._damageEnemy(e,200,{source:'grenade',direction:dir,exposure:1});
   assert.equal(e.action,'recover');
+});
+
+test('death orientation starts at the original heading and tips along the checked corridor',()=>{
+  const f={yaw:-Math.PI/2,startYaw:.6,clear:true,low:false,sign:1};
+  const start=deathOrientation(f,0,0);
+  assert.ok(Math.abs(start[1]-Math.sin(.3))<1e-9);
+  const q=deathOrientation(f,1,0);
+  // Rotate local up by q. It should point along +X regardless of startYaw.
+  const [x,y,z,w]=q;
+  const up={x:2*(x*y-w*z),y:1-2*(x*x+z*z),z:2*(y*z+w*x)};
+  assert.ok(up.x>.999&&Math.abs(up.y)<1e-9&&Math.abs(up.z)<1e-9);
+  assert.ok(Math.abs(Math.hypot(...q)-1)<1e-9);
 });
