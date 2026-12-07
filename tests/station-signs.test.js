@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three.module.js';
 import { BunkerWorld, BUNKER_LAYOUT_SEED, createBunkerLayout } from '../src/world.js';
 import { Simulation } from '../src/simulation.js';
+import { signTextureSize } from '../src/procedural-signs.js';
 
 // Exercise the real station builder, sign canvas drawing and materials without
 // needing WebGL. Record text and weathering operations on each canvas.
@@ -10,12 +11,19 @@ function withCanvas(run) {
   const previousDocument = globalThis.document;
   globalThis.document = { createElement(tag) {
     assert.equal(tag, 'canvas');
-    const text = [], rectangles = [];
-    return { text, rectangles, getContext() {
-      return { fillRect(...args) { rectangles.push(args); }, strokeRect() {},
-        fillText(value) { text.push(value); }, translate() {},
-        drawImage(image) { text.push(image.text.at(-1)); } };
-    } };
+    const text = [], rectangles = [], glyphs = [];
+    const context = {
+      fillRect(...args) { rectangles.push(args); }, strokeRect() {}, clearRect() {},
+      createLinearGradient() { return { addColorStop() {} }; },
+      beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, fill() {},
+      setTransform() {},
+      measureText(value) { return { width: value.length * (Number(/(\d+)px/.exec(this.font)?.[1]) || 1) * .6 }; },
+      fillText(value, x, y, ...rest) {
+        text.push(value); glyphs.push({ value, x, y, font: this.font, rest });
+      },
+      drawImage(image) { text.push(image.text.at(-1)); },
+    };
+    return { text, rectangles, glyphs, getContext() { return context; } };
   } };
   try {
     return run();
@@ -78,6 +86,43 @@ test('static signs retain their seed order and rasterize once on first render', 
   assert.equal(world.randomCalls(), seedBeforeSign + 160 * 5);
 });
 
+test('procedural profiles preserve world-space aspect, fit text, and build opaque hardware only for plates', () => {
+  const world = stationWorld();
+  const seed = world.randomCalls();
+  const wide = world._sign('PATIENT 117', 'PRONOUNCED DEAD  03:11  /  SECOND TAKE  03:19',
+    0, 2, 0, 6.8, .48, Math.PI, { style: 'archive' });
+  const warn = world._sign('ACHTUNG', 'HOCHSPANNUNG / LEBENSGEFAHR', 0, 2, 0, 2.8, 1.2, 0, { style: 'warning' });
+  const painted = world._sign('THE DEAD', 'DO NOT SLEEP.', 0, 2, 0, 3.3, 1.5, 0, { style: 'graffiti' });
+  assert.equal(world.randomCalls(), seed + 3 * 160 * 5);
+  for (const mesh of [wide, warn, painted]) {
+    assert.equal(mesh.material.map.image, null);
+    assert.equal(mesh.material.side, THREE.FrontSide);
+    assert.equal(mesh.material.map.anisotropy, 4);
+    withCanvas(() => mesh.onBeforeRender());
+    assert.equal(mesh.material.map.image.glyphs.length, 2);
+    for (const line of mesh.material.map.image.glyphs) {
+      assert.equal(line.rest.length, 0, 'do not squash the font with Canvas maxWidth');
+    }
+  }
+  const image = wide.material.map.image;
+  assert.ok(Math.abs(image.width / image.height - 6.8 / .48) < .02);
+  assert.ok(image.width <= 2048);
+  assert.deepEqual(signTextureSize(2.55, .75), { width: 1306, height: 384 });
+  assert.equal(image.glyphs[0].y, image.glyphs[1].y, 'wide labels use two columns');
+  assert.ok(image.glyphs[0].x < image.glyphs[1].x);
+  assert.ok(warn.material.map.image.glyphs[0].y < warn.material.map.image.glyphs[1].y);
+  assert.equal(wide.children.length, 1);
+  assert.equal(wide.children[0].material.vertexColors, true);
+  wide.children[0].geometry.computeBoundingBox();
+  assert.ok(wide.children[0].geometry.boundingBox.min.z < -.035);
+  assert.ok(wide.children[0].geometry.boundingBox.max.z > 0);
+  assert.equal(warn.children.length, 1);
+  assert.equal(painted.children.length, 0);
+  assert.equal(painted.material.transparent, true);
+  assert.equal(painted.material.depthWrite, false);
+  assert.equal(painted.material.emissiveIntensity, .12);
+});
+
 test('all production station sign fronts face their interaction anchors', () => {
   const { world, sign } = fixture();
   assert.equal(world.stationSigns.size, 11);
@@ -87,6 +132,18 @@ test('all production station sign fronts face their interaction anchors', () => 
     const toward = new THREE.Vector3(station.x - mesh.position.x, 0, station.z - mesh.position.z).normalize();
     assert.ok(normal.dot(toward) > 0.95, station.id + ' sign is back-facing');
     assert.equal(mesh.material.side, THREE.FrontSide, station.id + ' should never display mirrored text');
+    assert.equal(mesh.userData.signStyle, 'station');
+    assert.equal(mesh.children.length, 1, station.id + ' missing physical mount');
+  }
+  for (const id of ['power', 'ammo', 'health']) {
+    const body = sign(id).children[0].geometry;
+    body.computeBoundingBox();
+    assert.ok(body.boundingBox.min.y < -.375 - .20, id + ' needs legs below the plaque');
+  }
+  for (const id of ['upgrade', 'repair']) {
+    const body = sign(id).children[0].geometry;
+    body.computeBoundingBox();
+    assert.ok(body.boundingBox.min.z < -.55, id + ' needs rear wall brackets');
   }
   assert.equal(sign('ammo').material.map.image.text.at(-2), 'AMMUNITION');
   assert.equal(sign('health').material.map.image.text.at(-2), 'FIELD MEDIC');
@@ -134,6 +191,7 @@ test('a resident station sign only uploads the changed subtitle band', () => {
   assert.equal(uploads.length, 1);
   assert.equal(uploads[0].target, map);
   assert.equal(uploads[0].patch.image.width, map.image.width);
+  assert.equal(uploads[0].patch.colorSpace, map.colorSpace);
   assert.equal(uploads[0].patch.image.height, 84);
   assert.equal(uploads[0].offset.y, 74);
   assert.equal(map.version, fullVersion);

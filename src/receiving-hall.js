@@ -413,7 +413,7 @@ function infirmary(w) {
     for(let i=0;i<8;i++)w._box(cx+dx,.45+i*.55,20.97,.072,.072,.04,a.worn);
   }
   w._coverBox(cx,4.91,21.29,5.83,.4,.53,a.enamel);
-  w._sign('LASTENAUFZUG','GESPERRT',cx,3.44,21.21,2.2,.65,Math.PI);
+  w._sign('LASTENAUFZUG','GESPERRT',cx,3.44,21.17,2.2,.65,Math.PI,{ style: 'warning', mount: { standoff: .085 } });
   for (const x of [5.9,6.36]) {
     // Convex shoulders, neck, tap, valve wheel, collar and steel rack.
     w._mesh(new THREE.CylinderGeometry(.18,.18,.98,16),a.enamel,x,.69,21.09);

@@ -1,4 +1,5 @@
 import * as THREE from '../vendor/three.module.js';
+import { buildProceduralSign } from './procedural-signs.js';
 import { buildNorthWing, lightNorthWing, northBrickPieces, northWallSpans, WING } from './north-wing.js';
 import { WATERWORKS, WELLS, waterworksMaterials, buildWaterworks, lightWaterworks, updateWaterworksLights, onWaterworksBridge } from './waterworks.js';
 import { VAULT, vaultStations } from './vault-layout.js';
@@ -16,6 +17,17 @@ const clamp = THREE.MathUtils.clamp;
 // BoxGeometry face order for the faces fully buried in the backing walls.
 const WALL_BACK_FACE = { east: 0, west: 1, south: 4, north: 5 };
 const STATION_COLORS = Object.freeze({ offline: 0x96513b, online: 0x87e8c0, unavailable: 0xdfa65b });
+// Mount the original interaction signs on the cabinet, console or wall behind
+// them. Local +Z faces the player; all hardware extends into local -Z.
+const STATION_SIGN_MOUNTS = Object.freeze({
+  power: { legs: .70, legInset: .09 },
+  smg: { legs: .13, legInset: .12 },
+  shotgun: { legs: .13, legInset: .16 },
+  ammo: { legs: .65, legInset: .12 },
+  upgrade: { standoff: .98 },
+  health: { legs: .26, legInset: .08, spread: .54 },
+  repair: { standoff: .61 },
+});
 
 function seeded(seed = 1945) {
   let s = seed >>> 0;
@@ -465,7 +477,7 @@ export class BunkerWorld {
         for (let i = 0; i < 4; i++) this._coverBox(x + (r() - 0.5) * 1.8, 8.65 - r() * 0.3, z + (r() - 0.5) * 1.8, 0.15 + r() * 0.3, 0.2 + r() * 0.45, 0.2 + r() * 0.3, m.concrete, 0.65);
       }
     }
-    this._sign('SENDEHALLE', 'SEKTOR 04  /  GLEIS 1', 0, 5.38, -21.55, 5.4, .95);
+    this._sign('SENDEHALLE', 'SEKTOR 04  /  GLEIS 1', 0, 5.38, -21.55, 5.4, .95, 0, { style: 'wayfinding', mount: { standoff: .11 } });
   }
 
   _buildBarricadePlanks() {
@@ -516,7 +528,7 @@ export class BunkerWorld {
     }
     this._pipe([7, 5.6, -17], [7, 10.9, -17], 0.72, m.rust);
     for (const y of [5.8, 7.6, 9.1, 10.5]) this._mesh(new THREE.CylinderGeometry(0.8, 0.8, 0.17, 12), m.darkSteel, 7, y, -17);
-    this._sign('VERBRENNUNG', 'KAMMER III  /  NICHT ÖFFNEN', 7, 4.2, -15.2, 3.4, 0.85);
+    this._sign('VERBRENNUNG', 'KAMMER III  /  NICHT ÖFFNEN', 7, 4.2, -15.2, 3.4, 0.85, 0, { style: 'warning', mount: { standoff: .25 } });
     // Broad low coals, tapered tips and a bent silhouette behind the fire grate.
     const flame = new THREE.ConeGeometry(.5,1,5,3);
     const vertices = flame.attributes.position, hues = [];
@@ -629,103 +641,22 @@ export class BunkerWorld {
     this._box(-16.4, 1.4, -1.6, 0.8, 2.8, 1.7, m.darkSteel);
     this._solid(-16.4, -1.6, 0.8, 1.7, 2.8);
     for (let i = 0; i < 8; i++) this._box(-15.96, 0.85 + i * 0.2, -1.6, 0.08, 0.08, 1.2, m.steel, 0.7);
-    this._sign('KEIN SIGNAL', 'EMPFÄNGER  1945 / 6', -15.93, 2.25, -1.6, 1.1, 0.55, Math.PI / 2);
-    this.graffitiSign=this._sign('THE DEAD', 'DO NOT SLEEP.', 17.57, 4.9, 11.6, 3.3, 1.5, -Math.PI / 2, true);
-    this._sign('AUSGANG', '←  NOTAUSGANG', -17.53, 4.8, 13.6, 2.5, 0.8, Math.PI / 2);
-    this._sign('ACHTUNG', 'HOCHSPANNUNG  /  LEBENSGEFAHR', -17.5, 4.1, -17, 2.8, 1.2, Math.PI / 2);
+    this._sign('KEIN SIGNAL', 'EMPFÄNGER  1945 / 6', -15.88, 2.25, -1.6, 1.1, 0.55, Math.PI / 2, { style: 'equipment', mount: { standoff: .12 } });
+    this.graffitiSign=this._sign('THE DEAD', 'DO NOT SLEEP.', 17.675, 4.9, 11.6, 3.3, 1.5, -Math.PI / 2, { style: 'graffiti' });
+    this._sign('AUSGANG', '←  NOTAUSGANG', -17.53, 4.8, 13.6, 2.5, 0.8, Math.PI / 2, { style: 'wayfinding', mount: { standoff: .18 } });
+    this._sign('ACHTUNG', 'HOCHSPANNUNG  /  LEBENSGEFAHR', -17.5, 4.1, -17, 2.8, 1.2, Math.PI / 2, { style: 'warning', mount: { standoff: .22 } });
   }
 
-  _sign(title, subtitle, x, y, z, width, height, angle = 0, graffiti = false, dynamic = false) {
-    const makeCanvas = () => {
-      const canvas = document.createElement('canvas');
-      canvas.width = 1024; canvas.height = 384;
-      return canvas;
-    };
-    // Sample the weathering once, in the original seeded order. Updating a
-    // station must not flicker its scratches or advance the world RNG.
-    const scratches = Array.from({ length: 160 }, () => [
-      this.random() * 0.45, this.random() * 1024, this.random() * 384,
-      1 + this.random() * 25, 1 + this.random() * 4,
-    ]);
-    const subtitleY = 268, subtitleFontSize = 42;
-    const bandTop = subtitleY - subtitleFontSize, bandHeight = 2 * subtitleFontSize;
-    const paint = (context, nextTitle, nextSubtitle, marks = scratches, bandOnly = false) => {
-      if (!graffiti) {
-        context.fillStyle = '#171e1c'; context.fillRect(0, 0, 1024, 384);
-        context.strokeStyle = '#737265'; context.lineWidth = 9; context.strokeRect(14, 14, 996, 356);
-        context.strokeStyle = '#b5a778'; context.lineWidth = 2; context.strokeRect(26, 26, 972, 332);
-      }
-      context.textAlign = 'center'; context.textBaseline = 'middle';
-      if (!bandOnly) {
-        context.fillStyle = graffiti ? '#86362c' : '#d0c7a7';
-        context.font = `900 ${graffiti ? 138 : 114}px Arial, sans-serif`;
-        context.fillText(nextTitle, 512, 152, 920);
-      }
-      context.font = `bold ${subtitleFontSize}px Arial, sans-serif`;
-      context.fillStyle = graffiti ? '#86362c' : '#9b9f8d';
-      context.fillText(nextSubtitle, 512, subtitleY, 925);
-      for (const [alpha, sx, sy, sw, sh] of marks) {
-        context.fillStyle = `rgba(13,20,17,${alpha})`;
-        context.fillRect(sx, sy, sw, sh);
-      }
-    };
-    const map = new THREE.Texture();
-    map.colorSpace = THREE.SRGBColorSpace;
-    const mat = new THREE.MeshStandardMaterial({ map, roughness: 0.9, transparent: graffiti, emissive: 0x293b32, emissiveIntensity: 0.16, side: dynamic ? THREE.FrontSide : THREE.DoubleSide });
-    const mesh = this._mesh(new THREE.PlaneGeometry(width, height), mat, x, y, z);
-    mesh.rotation.y = angle; mesh.castShadow = false;
-    if (!dynamic) {
-      // Static signs keep their exact raster and mipmaps without allocating a
-      // canvas during world construction for a sign the camera cannot see.
-      mesh.onBeforeRender = () => {
-        const canvas = makeCanvas();
-        paint(canvas.getContext('2d'), title, subtitle);
-        map.image = canvas;
-        map.needsUpdate = true;
-        mesh.onBeforeRender = THREE.Object3D.prototype.onBeforeRender;
-      };
-      return mesh;
-    }
-    const canvas = makeCanvas(), ctx = canvas.getContext('2d');
-    const bandScratches = scratches.filter(([, , y, , h]) => y + h > bandTop && y < bandTop + bandHeight);
-    let previousTitle, previousSubtitle, resident = false, pendingPatch = false, patchTexture;
-    map.image = canvas;
-    map.onUpdate = () => { resident = true; pendingPatch = false; };
-    const redraw = (nextTitle, nextSubtitle) => {
-      if (nextTitle === previousTitle && nextSubtitle === previousSubtitle) return;
-      if (resident && !graffiti && nextTitle === previousTitle) {
-        if (!patchTexture) {
-          const patch = document.createElement('canvas');
-          patch.width = canvas.width; patch.height = bandHeight;
-          patch.getContext('2d').translate(0, -bandTop);
-          patchTexture = new THREE.Texture(patch);
-        }
-        paint(patchTexture.image.getContext('2d'), nextTitle, nextSubtitle, bandScratches, true);
-        ctx.drawImage(patchTexture.image, 0, bandTop);
-        pendingPatch = true;
-      } else {
-        paint(ctx, nextTitle, nextSubtitle);
-        map.needsUpdate = true;
-        pendingPatch = false;
-      }
-      previousTitle = nextTitle; previousSubtitle = nextSubtitle;
-    };
-    if (subtitle) redraw(title, subtitle);
-    mesh.userData.dynamic = true;
-    mesh.userData.redrawSign = redraw;
-    const patchOffset = new THREE.Vector2(0, canvas.height - bandTop - bandHeight);
-    mesh.onBeforeRender = renderer => {
-      if (!pendingPatch) return;
-      renderer.copyTextureToTexture(patchOffset, patchTexture, map);
-      pendingPatch = false;
-    };
-    return mesh;
+  _sign(title, subtitle, x, y, z, width, height, angle = 0, options) {
+    return buildProceduralSign(this, title, subtitle, x, y, z, width, height, angle, options);
   }
 
   _stationMarker(station, x, y, z, angle = 0) {
     // Permanent equipment name above the live action, not a stale price plaque.
     const title = station.type === 'power' ? 'GENERATOR' : station.type === 'upgrade' ? 'WEAPON OVERCLOCK' : station.label;
-    const mesh = this._sign(title, '', x, y, z, 2.55, 0.75, angle, false, true);
+    const mesh = this._sign(title, '', x, y, z, 2.55, 0.75, angle, {
+      style: 'station', dynamic: true, mount: STATION_SIGN_MOUNTS[station.id],
+    });
     this.stationSigns.set(station.id, { mesh, title });
     const ring = this._mesh(new THREE.RingGeometry(0.42, 0.47, 24), new THREE.MeshBasicMaterial({ color: station.type === 'power' ? 0xdfa65b : 0x63d5b1, transparent: true, opacity: 0.45, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false }), station.x, 0.07, station.z);
     ring.rotation.x = -Math.PI / 2; ring.castShadow = false;

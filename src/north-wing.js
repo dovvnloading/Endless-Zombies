@@ -61,8 +61,8 @@ function wallJambs(w) {
   }
   w._coverBox(0, 4.51, -22, 6.42, .62, .36, m.darkSteel);
   for (let y = 4.25; y < 4.66; y += .16) w._box(0, y, -21.78, 6.35, .08, .12, m.rust);
-  w._sign('KABELGANG', 'WEST  /  RÜCKLEITUNG', -10.5, 3.89, -21.56, 3.35, .69);
-  w._sign('MASCHINENRAUM', 'ZUM GENERATOR', -10.5, 3.09, -22.51, 2.8, .30, Math.PI);
+  w._sign('KABELGANG', 'WEST  /  RÜCKLEITUNG', -10.5, 3.89, -21.56, 3.35, .69, 0, { style: 'wayfinding', mount: { standoff: .10 } });
+  w._sign('MASCHINENRAUM', 'ZUM GENERATOR', -10.5, 3.09, -22.51, 2.8, .30, Math.PI, { style: 'wayfinding', mount: { standoff: .07 } });
 }
 
 function wingShell(w) {
@@ -259,7 +259,7 @@ function galleryEquipment(w) {
       w._pipe([x + offset + .07, y - .17, -38.53], [x + offset + .21, y + .04, -38.66], .024, m.copper);
     }
     for (let j = 0; j < 5; j++) w._box(x, .36 + .08 * j, -38.8, 1.14, .04, .078, m.grime);
-    w._sign(['FERNLINIE', 'VERTEILER', 'ERDUNG'][i], 'POST  /  ' + (i + 1), x, 2.54, -38.78, 1.19, .36);
+    w._sign(['FERNLINIE', 'VERTEILER', 'ERDUNG'][i], 'POST  /  ' + (i + 1), x, 2.54, -38.738, 1.19, .36, 0, { style: 'equipment' });
   }
   for (const z of [-24.6, -28.1, -31.6]) {
     solid(w, -13.67, 1.1, z, .64, 2.12, 1.5, m.enamel);
@@ -267,7 +267,7 @@ function galleryEquipment(w) {
     for (let j = 0; j < 7; j++) w._box(-13.277, .56 + j * .115, z, .065, .065, .93, m.grime);
     w._box(-13.26, 1.77, z, .07, .19, .58, m.ochre);
   }
-  w._sign('SENDEHALLE  →', 'GLEIS 1', -10.52, 3.2, -39.90, 3.38, .54);
+  w._sign('SENDEHALLE  →', 'GLEIS 1', -10.52, 3.28, -39.90, 3.38, .54, 0, { style: 'wayfinding', mount: { standoff: .10 } });
 }
 
 // The ventilation plant fills the end elevation above the turnaround. Its two
@@ -301,7 +301,7 @@ function ventilationPlant(w) {
     for(let k=-2;k<=2;k++)w._box(x+k*.32,5.26,-39.44,.047,.60,.07,a.brass);
   }
   for(const y of [1.38,5.0]) w._coverBox(.62,y,-39.53,6.98,.12,.25,a.cast);
-  w._sign('ABLUFTWERK', 'MASCHINENSATZ  1  /  2',.64,1.02,-39.87,2.37,.46);
+  w._sign('ABLUFTWERK', 'MASCHINENSATZ  1  /  2',.64,1.02,-39.87,2.37,.46,0,{ style: 'equipment', mount: { standoff: .11 } });
   // Cooler daylight high above the fans reads past the warm transmitter from the gate.
   for (let j=0;j<8;j++) {
     const x=-2.45+j*.86;

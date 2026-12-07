@@ -67,8 +67,8 @@ export function buildWaterworksThresholds(w,left,right,z,roof) {
     }
     w._coverBox(x,height-.07,z-.20,width,.14,.73,a.iron);
     w._coverBox(x,.035,z-.22,width-.25,.06,.85,a.tread);
-    w._sign(name, x>0?'KÜHLWASSER  /  PUMPENHALLE':'WASSERWERK  /  WEST',x,height+.42,z+.08,width+.05,.62);
-    w._sign(x>0?'SENDEHALLE':'KABELGANG','ZURÜCK  /  SEKTOR 04',x,height+.40,z-.547,width,.57,Math.PI);
+    w._sign(name, x>0?'KÜHLWASSER  /  PUMPENHALLE':'WASSERWERK  /  WEST',x,height+.42,z+.08,width+.05,.62,0,{ style: 'waterworks', mount: { standoff: .08 } });
+    w._sign(x>0?'SENDEHALLE':'KABELGANG','ZURÜCK  /  SEKTOR 04',x,height+.40,z-.547,width,.57,Math.PI,{ style: 'wayfinding' });
     start=hi;
   }
   bulk(w,(start+right)/2,roof/2,z-.22,right-start,roof,.44,m.concrete);
@@ -257,7 +257,7 @@ function operatorBoard(w) {
     disc(w,x+dx,1.44,z+.22,.093,.09,a.brass,14);
     w._pipe([x+dx,1.44,z+.26],[x+dx+.04,1.62,z+.38],.033,a.seal);
   }
-  w._sign('PEGELSTAND','SAUGDRUCK  /  RÜCKLAUF',x,2.90,z+.12,2.04,.38);
+  w._sign('PEGELSTAND','SAUGDRUCK  /  RÜCKLAUF',x,2.90,z+.235,2.04,.38,0,{ style: 'waterworks' });
   for(const dx of [-.67,.61])w._pipe([x+dx,.10,z],[x+dx,1.03,z],.068,a.iron);
   for(const [pz,design] of [[-47.38,1],[-49.20,3]]){
     w._coverBox(-13.78,2.62,pz,.19,1.77,1.58,a.timber);
@@ -339,7 +339,7 @@ function levelRecorder(w) {
   w._pipe([x+.31,1.44,z+.54],[x+.31,1.02,z+.54],.11,a.brass);
   w._coverBox(x+.13,3.54,z,.30,.22,1.85,a.cast);
   w._box(x+.297,3.47,z,.036,.069,1.43,m.lamp,.67);
-  w._sign('WASSERSTAND','BECKEN  I  /  II',x+.178,3.99,z,2.31,.47,Math.PI/2);
+  w._sign('WASSERSTAND','BECKEN  I  /  II',x+.32,3.99,z,2.31,.47,Math.PI/2,{ style: 'waterworks', mount: { legs: .14, legInset: .16 } });
   for(const dz of [-.74,.74])w._coverBox(x,.29,z+dz,.48,.48,.28,a.oxide);
 }
 

@@ -167,7 +167,7 @@ function receiver(w) {
   for(let i=0;i<7;i++)disc(w,0,3.75,-90.32-i*.15,.51+(i%2)*.12,.15,i%2?a.brass:a.cast);
   disc(w,0,3.75,-91.38,.42,.08,w.mat.coldGlass);
   for(const x of [-.59,.59])w._coverBox(x,2.37,-90.57,.22,2.26,.51,a.cast);
-  w._sign('RÜCKLAUF','LISTEN ONLY AFTER BOTH CUTS',0,2.0,-90.97,2.66,.49,Math.PI);
+  w._sign('RÜCKLAUF','LISTEN ONLY AFTER BOTH CUTS',0,2.0,-90.97,2.66,.49,Math.PI,{ style: 'equipment', mount: { standoff: .16, spread: .59 } });
 }
 
 function cuttingDesk(w,station) {
@@ -192,7 +192,7 @@ function cuttingDesk(w,station) {
   w._coverBox(x,2.75,z-.56,2.72,.9,.13,a.timber);
   w._stationIndicator(station.id,x+1.47,1.43,z+.61,.18,.12,.12);
   const west=station.id==='westCut', side=west?-1:1;
-  w._sign(west?'117  /  03.11':'117  /  03.19',west?'LAST BREATH  ·  ORIGINAL CUT':'SECOND TAKE  ·  ROOM SEALED',x+.35,.81,z+.87,2.14,.53);
+  w._sign(west?'117  /  03.11':'117  /  03.19',west?'LAST BREATH  ·  ORIGINAL CUT':'SECOND TAKE  ·  ROOM SEALED',x+.35,.81,z+.895,2.14,.53,0,{ style: 'archive' });
   w._box(x-1.17,.79,z+.865,.73,.81,.06,a.dial);
   sheet(w,x-1.17,.80,z+.90,.66,.71,west?v.intakePhoto:v.paper);
   w._box(x-1.17,1.15,z+.922,.22,.065,.046,a.worn);
@@ -242,7 +242,7 @@ function galleries(w) {
         w._box(x,.23+row*.57,front,4.98,.055,.25,a.brass);
       }
       if(face===1)w._box(x,2.86,z,5.2,.31,1.12,a.cast);
-      w._sign(z<-94?'113 — 168':z<-80?'057 — 112':'001 — 056','STIMMEN  /  ARCHIV',x,2.86,front+face*.018,2.28,.30,face>0?0:Math.PI);
+      w._sign(z<-94?'113 — 168':z<-80?'057 — 112':'001 — 056','STIMMEN  /  ARCHIV',x,2.86,front+face*.018,2.28,.30,face>0?0:Math.PI,{ style: 'archive' });
     }
   }
   // Hundreds of identical sleeve ends share geometry and three instanced draws.
@@ -271,7 +271,7 @@ function galleries(w) {
     const x=side*7.9;
     w._coverBox(x,3.58,-71.35,3.25,.73,.18,a.cast);
     w._box(x,3.96,-71.25,2.93,.042,.06,side<0?w.mat.lamp:w.mat.coldGlass);
-    w._sign(side<0?'← WACHSARCHIV':'SCHREIBSAAL →',side<0?'WEST  /  CYLINDER LATHE':'EAST  /  TRANSCRIPTION',x,3.58,-71.24,3.14,.63);
+    w._sign(side<0?'← WACHSARCHIV':'SCHREIBSAAL →',side<0?'WEST  /  CYLINDER LATHE':'EAST  /  TRANSCRIPTION',x,3.58,-71.24,3.14,.63,0,{ style: 'archive' });
   }
   // Empty listening chairs with contacts and twin ear trumpets at numbered places.
   for(const [x,z] of [[-4.8,-96.8],[4.8,-96.8],[-6.88,-84.8],[6.88,-84.8]]){
@@ -287,7 +287,7 @@ function galleries(w) {
   }
   w._coverBox(0,3.94,-103.74,9.85,6.54,.24,a.timber);
   sheet(w,0,3.94,-103.60,9.54,6.36,v.chart);
-  w._sign('PATIENT 117','PRONOUNCED DEAD  03:11   /   SECOND TAKE  03:19',0,.62,-103.52,6.8,.48);
+  w._sign('PATIENT 117','PRONOUNCED DEAD  03:11   /   SECOND TAKE  03:19',0,.62,-103.52,6.8,.48,0,{ style: 'archive', mount: { standoff: .10 } });
   for(const side of [-1,1]){
     for(let i=0;i<5;i++){
       const x=side*(6.4+i*2.04),h=3.9+2.5*Math.sin(i*.73+.32);
@@ -317,7 +317,7 @@ export function buildListeningVault(w){
   w.root.add(lever);w.masterLever=lever;
   disc(w,.54,1.48,-82.05,.145,.13,a.oxide);
   w._stationIndicator('playback',1.17,1.50,-81.81,.24,.11,.16);
-  w._sign('TOTENSTIMMENARCHIV','WIND BOTH LATHES   /   RELEASE AT MASTER NEEDLE',0,5.0,-67.55,6.78,.85);
+  w._sign('TOTENSTIMMENARCHIV','WIND BOTH LATHES   /   RELEASE AT MASTER NEEDLE',0,5.0,-67.55,6.78,.85,0,{ style: 'archive' });
   w._coverBox(0,5.0,-67.65,6.96,1,.16,a.cast);
   for(const x of [-2.95,2.95])w._pipe([x,5.46,-67.65],[x,9.55,-67.65],.031,a.cable);
   for(const f of vaultLamps.slice(0,4)){
