@@ -27,7 +27,7 @@ export function vaultThreshold(w) {
     for(const side of [-1,1]){
       const pz=z+side*.4;
       w._box(x,3.95,pz,width+.22,.78,.10,a.cast);
-      w._sign(side>0?'HÖRARCHIV IV':'WASSERWERK III',side>0?(x<0?'WEST  /  CYLINDER LIBRARY':'EAST  /  MASTER NEEDLE'):'RETURN  /  PUMP FLOOR',x,3.95,pz+side*.061,width,.68,side>0?0:Math.PI);
+      w._sign(side>0?'HÖRARCHIV IV':'WASSERWERK III',side>0?(x<0?'WEST  /  CYLINDER LIBRARY':'EAST  /  MASTER NEEDLE'):'RETURN  /  PUMP FLOOR',x,3.95,pz+side*.061,width,.68,side>0?0:Math.PI,{ style: side>0?'archive':'waterworks' });
       w._box(x,3.47,pz+side*.08,width*.68,.065,.10,w.mat.lamp);
     }
     left=hi;
