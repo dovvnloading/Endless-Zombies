@@ -189,6 +189,11 @@ export function intersectInfected(enemy, origin, ray, limit, shotCache) {
         nx:sign*basis[j], ny:sign*basis[j+1], nz:sign*basis[j+2], side:ox+dx*t<0?-1:1 };
     }
   }
+  if(hit){
+    const m=frame[hit.bone],nx=hit.nx,ny=hit.ny,nz=hit.nz;
+    const lx=m[0]*nx+m[3]*ny+m[6]*nz,ly=m[1]*nx+m[4]*ny+m[7]*nz,lz=m[2]*nx+m[5]*ny+m[8]*nz;
+    hit.worldNormal={x:c*lx+s*lz,y:ly,z:-s*lx+c*lz};
+  }
   return hit;
 }
 

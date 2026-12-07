@@ -1,6 +1,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { createInfectedActor, poseInfectedActor, finishInfectedPose, syncInfectedSurface, syncInfectedHeadScale, loadInfectedSurfaces } from './infected-mesh.js';
 import { getWeaponProfile, sampleReloadPose, sampleShotPose, ShotMotion } from './weapon-motion.js';
+import { sprayFrame, sampleSpray, integrateDroplet, depositShape } from './impact-spray.js';
 
 // Original procedural voxel art and bounded effects; no model or texture downloads.
 const CUBE = new THREE.BoxGeometry(1, 1, 1);
@@ -13,12 +14,17 @@ const SMOKE_VIEW_CENTER = new THREE.Vector3();
 const PARTICLE_VELOCITY = new THREE.Vector3();
 const PARTICLE_DELTA = new THREE.Vector3();
 const BLOOD_DIRECTION = new THREE.Vector3();
+const SPRAY_ORIGIN = new THREE.Vector3();
+const STAIN_TANGENT = new THREE.Vector3();
+const STAIN_UP = new THREE.Vector3();
+const STAIN_BASIS = new THREE.Matrix4();
 const STAIN_NORMAL = new THREE.Vector3();
 const STAIN_CONTACT = new THREE.Vector3();
 const SPARK_COLOR = new THREE.Color();
 const BLOOD_COLORS = [0x5e0f10, 0x8b2020, 0x381014, 0x70231c];
 const DEBRIS_COLORS = [0x6e6a57, 0x3d4138, 0x8c7b5a];
 const BLOOD_PARTICLE = { blood:true, gravity:9 };
+const MAX_STAINS = 128;
 const SPARK_PARTICLE = { spark:true, gravity:5, stretch:3 };
 const DEBRIS_PARTICLE = { gravity:11 };
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -156,7 +162,7 @@ export class ActorSystem {
     }
     this.puddleGeometry = new THREE.ShapeGeometry(stains);
     this.puddleMaterial = new THREE.MeshStandardMaterial({ color: 0x3a0708, roughness: .26, metalness: .10, transparent: true, opacity: .91, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
-    this.puddleMesh = new THREE.InstancedMesh(this.puddleGeometry, this.puddleMaterial, 42); this.puddleMesh.frustumCulled = false; showInstances(this.puddleMesh, 0); scene.add(this.puddleMesh);
+    this.puddleMesh = new THREE.InstancedMesh(this.puddleGeometry, this.puddleMaterial, MAX_STAINS); this.puddleMesh.frustumCulled = false; showInstances(this.puddleMesh, 0); scene.add(this.puddleMesh);
     this.tracerMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 2.7, .7), transparent: true, opacity: .65, toneMapped: false, depthWrite: false });
     this.tracerMesh = new THREE.InstancedMesh(CUBE, this.tracerMaterial, 16); this.tracerMesh.frustumCulled = false; showInstances(this.tracerMesh, 0); scene.add(this.tracerMesh);
     this.shockGeometry = new THREE.RingGeometry(.76, 1, 36); this.explosionLight = new THREE.PointLight(0xff9c38, 0, 13, 2); this.flashLife = 0; scene.add(this.explosionLight);
@@ -176,6 +182,8 @@ export class ActorSystem {
     this.maxParticles = quality === 'low' ? 180 : MAX_DEBRIS;
     this.maxSparks = quality === 'low' ? 55 : MAX_SPARKS;
     this.maxSmoke = quality === 'low' ? 24 : MAX_SMOKE;
+    this.maxStains = quality === 'low' ? 52 : MAX_STAINS;
+    if(this.puddles.length>this.maxStains){this.puddles.splice(0,this.puddles.length-this.maxStains);this.puddlesDirty=true;}
     for (const [list, limit] of [[this.particles, this.maxParticles], [this.sparks, this.maxSparks], [this.smoke, this.maxSmoke]]) {
       if (list.length <= limit) continue;
       const removed = list.splice(0, list.length - limit);
@@ -219,7 +227,7 @@ export class ActorSystem {
     }
     for (const actor of this.actors.values()) syncInfectedSurface(actor, null, this.gore);
   }
-  _particle(pos, velocity, color, size, life, { spark = false, blood = false, gravity = 7, stretch = 1, stamp = false } = {}) {
+  _particle(pos, velocity, color, size, life, { spark = false, blood = false, gravity = 7, stretch = 1, stamp = false, drag = 0, alignVelocity = false } = {}) {
     const list = spark ? this.sparks : this.particles, capacity = spark ? this.maxSparks : this.maxParticles;
     const recycled = list.length >= capacity ? list.shift() : this.particlePool.pop();
     const p = recycled ?? { color: new THREE.Color() };
@@ -229,6 +237,7 @@ export class ActorSystem {
     p.size = size; p.life = life;
     p.rx = Math.random() * 6; p.ry = Math.random() * 6; p.spin = (Math.random() - .5) * 12;
     p.gravity = gravity; p.blood = blood; p.stretch = stretch; p.stamp = stamp;
+    p.drag=drag;p.alignVelocity=alignVelocity;
     list.push(p);
   }
   _smoke(pos, count, scale = 1) {
@@ -236,29 +245,27 @@ export class ActorSystem {
     for (let i = 0; i < count; i++) { if (this.smoke.length >= this.maxSmoke) this.smoke.shift(); const life = 1.2 + Math.random() * 1.5;
       this.smoke.push({ x: pos.x + (Math.random() - .5) * .4 * scale, y: pos.y, z: pos.z + (Math.random() - .5) * .4 * scale, vx: (Math.random() - .5) * .5 * scale, vy: .22 + Math.random() * .6 * scale, vz: (Math.random() - .5) * .5 * scale, size: (.2 + Math.random() * .5) * scale, life, maxLife: life }); }
   }
-  _stain(pos, size, growing = false, normal = null) {
+  _stain(pos, size, growing = false, normal = null, shape = null) {
     if (!this.gore || !Number.isFinite(pos.x) || !Number.isFinite(pos.z)) return;
-    if (this.puddles.length >= 42) this.puddles.shift();
+    if (this.puddles.length >= this.maxStains) this.puddles.shift();
     const stain={x:pos.x,z:pos.z,size,angle:Math.random()*6.28,age:growing?0:2};
     if(normal && Number.isFinite(pos.y)){
       stain.y=pos.y;stain.normal={x:normal.x||0,y:normal.y||0,z:normal.z||0};
     }
+    if(shape){stain.stretch=shape.stretch;stain.tangent=shape.tangent;}
     this.puddles.push(stain);
     this.puddlesDirty=true;
   }
-  _blood(pos, count = 18, direction, heavy = false, source) {
-    if (!this.gore) return this._sparks(pos, 5, .65);
-    BLOOD_DIRECTION.set(direction?.x||0,direction?.y||0,direction?.z||0).normalize();
-    const blast=source==='grenade', pellet=source==='shotgun', smg=source==='smg';
-    const energy=blast?5.6:pellet?3.4:smg?2.25:3.0;
-    const spread=blast?4.8:heavy?2.7:1.5;
+  _blood(pos,count=18,direction,heavy=false,source,normal,force=1) {
+    if(!this.gore)return this._sparks(pos,5,.65);
+    const frame=sprayFrame(direction,normal,source);
+    SPRAY_ORIGIN.copy(pos);
+    if(frame.normal)SPRAY_ORIGIN.addScaledVector(BLOOD_DIRECTION.set(frame.normal.x,frame.normal.y,frame.normal.z),.024);
     count=Math.min(count,this.maxParticles);
     for(let i=0;i<count;i++){
-      const streak=i%4===0;
-      const v=PARTICLE_VELOCITY.set((Math.random()-.5)*spread,.2+Math.random()*(blast?4:1.8),(Math.random()-.5)*spread);
-      v.addScaledVector(BLOOD_DIRECTION,energy*(.4+Math.random()*.65));
-      this._particle(pos,v,BLOOD_COLORS[i%BLOOD_COLORS.length],.015+Math.random()*(heavy?.056:.028),
-        .7+Math.random()*1.35,{...BLOOD_PARTICLE,gravity:11,stretch:streak?2.5:1,stamp:i%5===0});
+      const drop=sampleSpray(frame,source,i,Math.random,heavy,force);
+      this._particle(SPRAY_ORIGIN,drop.velocity,BLOOD_COLORS[i%BLOOD_COLORS.length],drop.size,drop.life,{
+        ...BLOOD_PARTICLE,gravity:9.8,stretch:drop.stretch,drag:drop.drag,stamp:drop.stamp,alignVelocity:drop.kind!=='bead'});
     }
   }
   _sparks(pos, count = 10, speed = 3) {
@@ -279,7 +286,7 @@ export class ActorSystem {
       if(kill || event.enemy?.health!==0){
         const count=kill?(blast?48:event.headshot?38:29):blast?23:pellet?10:event.headshot?20:14;
         const budget=(this.quality==='low'?.55:1)*(blast?Math.max(.24,event.exposure??1):1);
-        this._blood(pos,Math.ceil(count*budget),event.direction,kill,event.source);
+        this._blood(pos,Math.ceil(count*budget),event.direction,kill,event.source,event.contact?.worldNormal,event.impactForce);
       }
       if(blast && (event.exposure??1)>.5 && (kill || event.enemy?.health!==0)){
         this._smoke(pos,kill?4:2,kill?.8:.42);
@@ -502,8 +509,9 @@ export class ActorSystem {
         list[i] = null;
         continue;
       }
-      p.vy -= p.gravity * dt;
-      const delta = PARTICLE_DELTA.set(p.vx*dt, p.vy*dt, p.vz*dt);
+      let delta;
+      if(p.blood && p.drag>0){const d=integrateDroplet(p,dt);delta=PARTICLE_DELTA.set(d.x,d.y,d.z);}
+      else {p.vy-=p.gravity*dt;delta=PARTICLE_DELTA.set(p.vx*dt,p.vy*dt,p.vz*dt);}
       const radius = p.size * .5 * Math.hypot(1,1,p.stretch);
       const hit = this.simulation?.sweepEnvironment(p, delta, radius, true);
       const t = hit?.t ?? 1;
@@ -521,7 +529,8 @@ export class ActorSystem {
         if(p.stamp && p.blood && dot<-.1){
           // Sphere sweep reports the center; project back to the contact plane.
           STAIN_CONTACT.set(p.x-n.x*(radius-.003),p.y-n.y*(radius-.003),p.z-n.z*(radius-.003));
-          this._stain(STAIN_CONTACT,clamp(p.size*1.85,.024,.10),false,n);
+          const shape=depositShape({x:p.vx,y:p.vy,z:p.vz},n,p.size);
+          this._stain(STAIN_CONTACT,shape.size,false,n,shape);
           p.stamp=false;
           this.particlePool.push(p);list[i]=null;continue;
         }
@@ -535,7 +544,9 @@ export class ActorSystem {
       const onFloor=p.y<=floor+.002 && (p.vy<=0 || hit?.axis==='y' && hit.sign===1);
       if(onFloor){
         if(p.stamp && p.blood){
-          this._stain(p,clamp(p.size*2.3,.035,.15));
+          const n={x:0,y:1,z:0},shape=depositShape({x:p.vx,y:p.vy,z:p.vz},n,p.size);
+          STAIN_CONTACT.set(p.x,.056,p.z);
+          this._stain(STAIN_CONTACT,shape.size,false,n,shape);
           p.stamp=false;
         }
         if(!hit && p.vy<0)p.vy=Math.abs(p.vy)>.8?-p.vy*(p.blood?.12:.28):0;
@@ -549,7 +560,12 @@ export class ActorSystem {
       if (!p) continue;
       list[visible] = p;
       const size = p.size * Math.min(1, p.life / .18);
-      TEMP.position.set(p.x, p.y, p.z); TEMP.rotation.set(p.rx, p.ry, 0); TEMP.scale.set(size, size, size * p.stretch);
+      TEMP.position.set(p.x,p.y,p.z);
+      if(p.alignVelocity && Math.hypot(p.vx,p.vy,p.vz)>.08){
+        PARTICLE_VELOCITY.set(p.vx,p.vy,p.vz).normalize();
+        TEMP.quaternion.setFromUnitVectors(FORWARD,PARTICLE_VELOCITY);
+      }else TEMP.rotation.set(p.rx,p.ry,0);
+      TEMP.scale.set(size,size,size*p.stretch);
       TEMP.updateMatrix(); mesh.setMatrixAt(visible, TEMP.matrix);
       const color = mesh.instanceColor;
       if (!color || color.getX(visible) !== Math.fround(p.color.r) || color.getY(visible) !== Math.fround(p.color.g) || color.getZ(visible) !== Math.fround(p.color.b)) {
@@ -678,11 +694,16 @@ export class ActorSystem {
       if(p.normal){
         STAIN_NORMAL.set(p.normal.x,p.normal.y,p.normal.z).normalize();
         TEMP.position.set(p.x,p.y,p.z).addScaledVector(STAIN_NORMAL,.0015+i*.000035);
-        TEMP.quaternion.setFromUnitVectors(FORWARD,STAIN_NORMAL);TEMP.rotateZ(p.angle);
+        if(p.tangent){
+          STAIN_TANGENT.set(p.tangent.x,p.tangent.y,p.tangent.z).normalize();
+          STAIN_UP.crossVectors(STAIN_NORMAL,STAIN_TANGENT).normalize();
+          STAIN_BASIS.makeBasis(STAIN_TANGENT,STAIN_UP,STAIN_NORMAL);
+          TEMP.quaternion.setFromRotationMatrix(STAIN_BASIS);
+        }else{TEMP.quaternion.setFromUnitVectors(FORWARD,STAIN_NORMAL);TEMP.rotateZ(p.angle);}
       }else{
         TEMP.position.set(p.x, .056 + i * .00015, p.z); TEMP.rotation.set(-Math.PI / 2, 0, p.angle);
       }
-      TEMP.scale.set(scale * 1.5, scale, 1); TEMP.updateMatrix(); this.puddleMesh.setMatrixAt(i, TEMP.matrix);
+      TEMP.scale.set(scale*(p.stretch||1.5),scale,1);TEMP.updateMatrix();this.puddleMesh.setMatrixAt(i,TEMP.matrix);
       growing = true;
     }
     showInstances(this.puddleMesh, this.gore ? this.puddles.length : 0);
