@@ -1,0 +1,26 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {fragmentMass,contactImpulse,segmentSphere,clusterBounds} from '../src/fragment-dynamics.js';
+
+test('fragment mass and contact impulses are bounded and conserve pair momentum',()=>{
+  assert.ok(fragmentMass(.01)<fragmentMass(.08));
+  const m1=.2,m2=1.2,v1=3,v2=0;
+  const impulse=contactImpulse(v2-v1,1/m1,1/m2,.24);
+  const a=v1-impulse/m1,b=v2+impulse/m2;
+  assert.ok(Math.abs(m1*a+m2*b-(m1*v1+m2*v2))<1e-9);
+  assert.ok(b>a);assert.equal(contactImpulse(2,1,1),0);
+});
+test('fragment collision proxies follow long cell geometry rather than a tiny root sphere',()=>{
+  const matrix=(x,sx,sy,sz)=>({elements:[sx,0,0,0,0,sy,0,0,0,0,sz,0,x,0,0,1]});
+  const shape=clusterBounds([{matrix:matrix(-.28,.19,.1,.12)},{matrix:matrix(.28,.19,.1,.12)}]);
+  assert.equal(shape.proxies.length,3);
+  assert.ok(shape.proxies[0].offset[0]<-.2);
+  assert.ok(shape.proxies[2].offset[0]>.2);
+  assert.ok(shape.radius>.3);
+});
+test('cosmetic fragment strikes are limited to the authoritative segment',()=>{
+  const a={x:0,y:0,z:0},b={x:2,y:0,z:0};
+  assert.ok(Math.abs(segmentSphere(a,b,{x:1,y:0,z:0},.2)-.4)<1e-9);
+  assert.equal(segmentSphere(a,b,{x:3,y:0,z:0},.2),null);
+  assert.equal(segmentSphere(a,b,{x:1,y:1,z:0},.2),null);
+});

@@ -328,6 +328,7 @@ export class ActorSystem {
   }
   event(event, camera) {
     if (!event?.type) return;
+    if(event.type==='shoot'&&this.gore)this.fragments.strikeTraces(event.traces);
     const actor = this.actors.get(event.enemyId ?? event.enemy?.id ?? event.id);
     if(event.type==='partbreak'){
       if(this.gore)this.fragments.emit(event,event.enemy?.dead?actor:null);

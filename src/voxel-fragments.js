@@ -1,15 +1,19 @@
 import * as THREE from '../vendor/three.module.js';
+import { clusterBounds, contactImpulse, segmentSphere } from './fragment-dynamics.js';
 
 /* Bounded cosmetic rigid voxel clusters. They never affect damage or score. */
 const CAPACITY=960, MAX_PIECES=38;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const vec=new THREE.Vector3(), axis=new THREE.Vector3(), q=new THREE.Quaternion();
-const root=new THREE.Matrix4(), local=new THREE.Matrix4(), composed=new THREE.Matrix4();
+const root=new THREE.Matrix4(), composed=new THREE.Matrix4(), rotation=new THREE.Matrix4();
+const travel=new THREE.Vector3(), center=new THREE.Vector3(), offset=new THREE.Vector3();
+const normal=new THREE.Vector3(), torque=new THREE.Vector3(), tangent=new THREE.Vector3();
+const pairA=new THREE.Vector3(),pairB=new THREE.Vector3(),pairNormal=new THREE.Vector3();
 const one=new THREE.Vector3(1,1,1), color=new THREE.Color();
 
 export class VoxelFragments {
   constructor(scene,simulation,quality='high'){
-    this.scene=scene;this.simulation=simulation;this.pieces=[];
+    this.scene=scene;this.simulation=simulation;this.pieces=[];this.clock=0;this.serial=0;
     this.geometry=new THREE.BoxGeometry(1,1,1);
     this.material=new THREE.MeshStandardMaterial({roughness:.71,metalness:.03});
     this.mesh=new THREE.InstancedMesh(this.geometry,this.material,CAPACITY);
@@ -58,8 +62,9 @@ export class VoxelFragments {
       const speed=blast?2.8+Math.random()*3.5:1.0+Math.random()*1.6;
       const velocity=vec.clone().multiplyScalar(speed).add(new THREE.Vector3((Math.random()-.5)*1.3,blast?1.2+Math.random()*1.8:.3+Math.random()*.7,(Math.random()-.5)*1.3));
       const angular=new THREE.Vector3(Math.random()-.5,Math.random()-.5,Math.random()-.5).normalize().multiplyScalar(blast?6+Math.random()*8:3+Math.random()*7);
-      this.pieces.push({name:part.name,position:p,velocity,angular,orientation:new THREE.Quaternion(),cells,
-        radius:clamp(part.radius||.06,.018,.32),life:5.6+Math.random()*2.2,rest:false,age:0});
+      const shape=clusterBounds(cells);
+      this.pieces.push({id:++this.serial,name:part.name,position:p,velocity,angular,orientation:new THREE.Quaternion(),cells,
+        shape,radius:shape.radius,mass:shape.mass,life:5.6+Math.random()*2.2,rest:false,age:0,quiet:0,supportClock:0});
     }
   }
   disturb(event){
@@ -71,53 +76,173 @@ export class VoxelFragments {
       if(d<.01)vec.set(0,1,0);else vec.multiplyScalar(1/d);
       p.velocity.addScaledVector(vec,Math.min(4,4*(1-d/radius)));
       p.velocity.y+=.45;p.velocity.clampLength(0,8.5);
-      p.angular.multiplyScalar(1.5).clampLength(0,14);p.rest=false;
+      p.angular.multiplyScalar(1.5).add(torque.set(vec.z,0,-vec.x).multiplyScalar(1.6)).clampLength(0,14);p.rest=false;p.quiet=0;
     }
   }
+  // The same local collision proxies are rotated with the cluster. They
+  // approximate long pieces better than a single center sphere.
+  _sweep(p,delta){
+    if(!this.simulation?.sweepEnvironment)return null;
+    let first=null;
+    for(const proxy of p.shape.proxies){
+      offset.fromArray(proxy.offset).applyQuaternion(p.orientation);
+      center.copy(p.position).add(offset);
+      const hit=this.simulation.sweepEnvironment(center,delta,proxy.radius,false);
+      if(hit&&(!first||hit.t<first.t))first={...hit,lever:offset.clone()};
+    }
+    return first;
+  }
+  _floorBottom(p){
+    const {center:mid,half}=p.shape;
+    rotation.makeRotationFromQuaternion(p.orientation);
+    const m=rotation.elements;
+    return m[1]*mid[0]+m[5]*mid[1]+m[9]*mid[2]-
+      Math.abs(m[1])*half[0]-Math.abs(m[5])*half[1]-Math.abs(m[9])*half[2];
+  }
+  _inRecess(p){
+    return this.simulation?.world?.floorRecesses?.some(r=>p.position.x>r.minX&&p.position.x<r.maxX&&p.position.z>r.minZ&&p.position.z<r.maxZ);
+  }
+  _support(p){
+    if(!this._inRecess(p)&&p.position.y+this._floorBottom(p)<=.047)return true;
+    const hit=this._sweep(p,travel.set(0,-.035,0));
+    return !!(hit&&(hit.normal?.y>.7||hit.axis==='y'&&hit.sign===1));
+  }
+  _contact(p,n,lever){
+    const velocity=p.velocity,into=-velocity.dot(n);
+    if(into<=0)return;
+    // Separate normal restitution from surface friction. Offset contacts
+    // exchange some translation for spin rather than a uniform rebound.
+    velocity.addScaledVector(n,into*(into>.65?1.26:1));
+    tangent.copy(velocity).addScaledVector(n,-velocity.dot(n));
+    velocity.addScaledVector(tangent,-.32);
+    if(lever){
+      torque.crossVectors(lever,n).multiplyScalar(Math.min(6,into*4)/(Math.max(.055,p.radius)));
+      p.angular.add(torque).clampLength(0,16);
+    }
+    p.angular.multiplyScalar(n.y>.7?.70:.80);
+  }
   step(p,dt){
-    if(p.rest)return;
-    const velocity=p.velocity, position=p.position;
+    if(dt<=0)return;
+    if(p.rest){
+      p.supportClock+=dt;
+      if(p.supportClock<.25)return;
+      p.supportClock=0;
+      if(this._support(p))return;
+      p.rest=false;p.quiet=0;
+    }
+    const velocity=p.velocity,position=p.position;
     velocity.y-=9.8*dt;velocity.multiplyScalar(Math.exp(-dt*.65));
-    vec.copy(velocity).multiplyScalar(dt);
-    const hit=this.simulation?.sweepEnvironment(position,vec,p.radius,false);
-    position.addScaledVector(vec,hit?.t??1);
-    if(hit){
+    let remaining=dt,grounded=false;
+    // Continue with the remaining substep after a bounce; cap contact passes.
+    for(let i=0;i<3&&remaining>1e-6;i++){
+      travel.copy(velocity).multiplyScalar(remaining);
+      const hit=this._sweep(p,travel);
+      position.addScaledVector(travel,hit?.t??1);
+      if(!hit)break;
       const n=hit.normal||{x:0,y:0,z:0};if(hit.axis)n[hit.axis]=hit.sign;
-      axis.set(n.x,n.y,n.z);
-      const dot=velocity.dot(axis);
-      if(dot<0)velocity.addScaledVector(axis,-1.32*dot).multiplyScalar(.66);
-      position.addScaledVector(axis,.001);
-      p.angular.multiplyScalar(.65);
-    }
-    const bounds=this.simulation?.world?.bounds;
-    if(bounds)for(const [k,lo,hi] of [['x',bounds.minX,bounds.maxX],['z',bounds.minZ,bounds.maxZ]]){
-      if(position[k]<lo+p.radius||position[k]>hi-p.radius){
-        position[k]=clamp(position[k],lo+p.radius,hi-p.radius);velocity[k]*=-.25;p.angular.multiplyScalar(.7);
-      }
-    }
-    const recess=this.simulation?.world?.floorRecesses?.some(r=>position.x>r.minX&&position.x<r.maxX&&position.z>r.minZ&&position.z<r.maxZ);
-    if(!recess&&position.y<.04+p.radius){
-      position.y=.04+p.radius;
-      if(velocity.y<0)velocity.y=Math.abs(velocity.y)>.65?-velocity.y*.28:0;
-      velocity.x*=.70;velocity.z*=.70;p.angular.multiplyScalar(.68);
-      if(velocity.lengthSq()<.012&&p.angular.lengthSq()<.05){velocity.set(0,0,0);p.angular.set(0,0,0);p.rest=true;}
+      normal.set(n.x,n.y,n.z);
+      this._contact(p,normal,hit.lever);
+      position.addScaledVector(normal,.001);
+      if(normal.y>.7)grounded=true;
+      remaining*=1-Math.max(.01,hit.t);
     }
     const spin=p.angular.length();
     if(spin>1e-5){axis.copy(p.angular).multiplyScalar(1/spin);q.setFromAxisAngle(axis,spin*dt);p.orientation.premultiply(q).normalize();}
+    const bounds=this.simulation?.world?.bounds;
+    if(bounds){
+      // Conservative world-AABB extents from the rotated local cluster box.
+      rotation.makeRotationFromQuaternion(p.orientation);
+      const m=rotation.elements,{half,center:mid}=p.shape;
+      for(const [k,index,lo,hi] of [['x',0,bounds.minX,bounds.maxX],['z',2,bounds.minZ,bounds.maxZ]]){
+        const shift=m[index]*mid[0]+m[4+index]*mid[1]+m[8+index]*mid[2];
+        const extent=Math.abs(m[index])*half[0]+Math.abs(m[4+index])*half[1]+Math.abs(m[8+index])*half[2];
+        const lower=lo+extent-shift,upper=hi-extent-shift;
+        if(lower<=upper&&(position[k]<lower||position[k]>upper)){
+          position[k]=clamp(position[k],lower,upper);velocity[k]*=-.25;p.angular.multiplyScalar(.7);
+        }
+      }
+    }
+    if(!this._inRecess(p)){
+      const bottom=position.y+this._floorBottom(p);
+      if(bottom<.04){
+        position.y+=.04-bottom;this._contact(p,normal.set(0,1,0),null);grounded=true;
+      }
+    }
+    if(grounded){
+      velocity.x*=.82;velocity.z*=.82;p.angular.multiplyScalar(.67);
+      if(velocity.lengthSq()<.025&&p.angular.lengthSq()<.10)p.quiet+=dt;else p.quiet=0;
+      if(p.quiet>.12){velocity.set(0,0,0);p.angular.set(0,0,0);p.rest=true;p.supportClock=0;}
+    }else p.quiet=0;
   }
+
+  _pairContacts(){
+    // Same-burst geometry is initially overlapping. Give it a brief expansion
+    // window, then transfer only approaching momentum, never score or damage.
+    for(let i=0;i<this.pieces.length;i++){
+      const a=this.pieces[i];if(a.age<.13)continue;
+      for(let j=i+1;j<this.pieces.length;j++){
+        const b=this.pieces[j];if(b.age<.13||a.rest&&b.rest)continue;
+        pairA.fromArray(a.shape.center).applyQuaternion(a.orientation).add(a.position);
+        pairB.fromArray(b.shape.center).applyQuaternion(b.orientation).add(b.position);
+        pairNormal.subVectors(pairB,pairA);
+        const d=pairNormal.length(),radius=Math.min(.30,a.radius*.7)+Math.min(.30,b.radius*.7);
+        if(d<.001||d>=radius)continue;
+        pairNormal.multiplyScalar(1/d);
+        const speed=(b.velocity.x-a.velocity.x)*pairNormal.x+(b.velocity.y-a.velocity.y)*pairNormal.y+(b.velocity.z-a.velocity.z)*pairNormal.z;
+        if(speed>-.12)continue;
+        const ia=1/a.mass,ib=1/b.mass,impulse=contactImpulse(speed,ia,ib,.20);
+        a.velocity.addScaledVector(pairNormal,-impulse*ia);
+        b.velocity.addScaledVector(pairNormal,impulse*ib);
+        a.angular.add(torque.set(pairNormal.z,0,-pairNormal.x).multiplyScalar(impulse*ia*.25)).clampLength(0,16);
+        b.angular.add(torque.set(-pairNormal.z,0,pairNormal.x).multiplyScalar(impulse*ib*.25)).clampLength(0,16);
+        a.rest=b.rest=false;a.quiet=b.quiet=0;
+      }
+    }
+  }
+
+  strikeTraces(traces=[]){
+    // Only react along existing simulation trace segments. No new ray or
+    // damage is created, and fragments never shorten the gameplay trace.
+    const touched=new Set();
+    for(const trace of traces.slice(0,9)){
+      if(!trace.origin||!trace.end)continue;
+      let nearest=null,limit=Infinity;
+      for(const p of this.pieces){
+        if(touched.has(p)||p.age<.12)continue;
+        for(const proxy of p.shape.proxies){
+          center.fromArray(proxy.offset).applyQuaternion(p.orientation).add(p.position);
+          const t=segmentSphere(trace.origin,trace.end,center,proxy.radius);
+          if(t!==null&&t<limit){nearest=p;limit=t;}
+        }
+      }
+      if(!nearest)continue;
+      touched.add(nearest);
+      vec.set(trace.end.x-trace.origin.x,trace.end.y-trace.origin.y,trace.end.z-trace.origin.z).normalize();
+      const kick=clamp(.7/nearest.mass,.35,2.7);
+      nearest.velocity.addScaledVector(vec,kick).clampLength(0,8.5);
+      nearest.angular.add(torque.set(vec.z,.3,-vec.x).multiplyScalar(kick*2)).clampLength(0,16);
+      nearest.rest=false;nearest.quiet=0;
+    }
+    return touched.size;
+  }
+
   update(dt){
-    dt=clamp(Number.isFinite(dt)?dt:0,0,.1);
-    let count=0;
+    dt=clamp(Number.isFinite(dt)?dt:0,0,.1);this.clock+=dt;
     for(let i=this.pieces.length-1;i>=0;i--){
       const p=this.pieces[i];p.life-=dt;p.age+=dt;
-      if(p.life<=0||p.position.y< -4){this.pieces.splice(i,1);continue;}
-      const steps=Math.max(1,Math.ceil(dt/.025));
-      for(let j=0;j<steps;j++)this.step(p,dt/steps);
-      const scale=Math.min(1,p.life/.65);
+      if(p.life<=0||p.position.y< -4)this.pieces.splice(i,1);
+    }
+    const steps=Math.max(1,Math.ceil(dt/.025));
+    for(let j=0;j<steps;j++){
+      for(const p of this.pieces)this.step(p,dt/steps);
+      if(dt>0)this._pairContacts();
+    }
+    let count=0;
+    for(let i=this.pieces.length-1;i>=0;i--){
+      const p=this.pieces[i],scale=Math.min(1,p.life/.65);
       root.compose(p.position,p.orientation,one.setScalar(scale));
-      for(const cell of p.cells.slice(0,this.cellLimit)){
-        if(count>=this.renderLimit)break;
-        composed.multiplyMatrices(root,cell.matrix);
+      for(let k=0;k<Math.min(this.cellLimit,p.cells.length)&&count<this.renderLimit;k++){
+        const cell=p.cells[k];composed.multiplyMatrices(root,cell.matrix);
         this.mesh.setMatrixAt(count,composed);this.mesh.setColorAt(count,color.setHex(cell.color));count++;
       }
     }
@@ -126,6 +251,6 @@ export class VoxelFragments {
       attr.clearUpdateRanges();attr.addUpdateRange(0,count*attr.itemSize);attr.needsUpdate=true;
     }
   }
-  reset(){this.pieces.length=0;this.mesh.count=0;this.mesh.visible=false;}
+  reset(){this.pieces.length=0;this.clock=0;this.serial=0;this.mesh.count=0;this.mesh.visible=false;}
   dispose(){this.reset();this.scene.remove(this.mesh);this.mesh.dispose();this.geometry.dispose();this.material.dispose();}
 }
