@@ -190,7 +190,9 @@ test('a torn-away hand leaves both the mesh and the projectile silhouette, inclu
   actors.update(0,{enemies:[e]});
   const actor=actors.actors.get(e.id);actor.group.updateMatrixWorld(true);
   const palm=new THREE.Vector3(0,-.055,.009).applyMatrix4(actor.bones.leftHand.matrixWorld).applyMatrix4(actor.group.matrixWorld);
-  const origin=palm.clone().add(new THREE.Vector3(-1,0,0)), ray={x:1,y:0,z:0};
+  // Approach the palm from its local front, rather than through the now independently targetable thumb.
+  const origin=new THREE.Vector3(0,-.055,.25).applyMatrix4(actor.bones.leftHand.matrixWorld).applyMatrix4(actor.group.matrixWorld);
+  const ray=palm.clone().sub(origin).normalize();
   const intact=actor.mesh.geometry.drawRange.count, hit=intersectInfected(e,origin,ray,2,new Map());
   assert.equal(actor.model.bones[hit.bone].name,'leftHand');
   for(let j=0;j<2;j++) recordGunWound(e,{...hit},34,'pistol');

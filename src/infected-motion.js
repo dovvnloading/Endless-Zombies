@@ -258,7 +258,7 @@ export function captureDetachedParts(enemy,model,roots,previous){
     return [c*a+s*d,b,-s*a+c*d];
   };
   for(const cell of model.cells){
-    if(cell.cap||!cellPresent(cell,old,true)||cellPresent(cell,enemy,true))continue;
+    if(!cellPresent(cell,old,true)||cellPresent(cell,enemy,true))continue;
     let parent=cell.bone;
     while(parent>=0&&!groups.has(parent))parent=model.bones[parent].parent;
     if(parent<0)continue;

@@ -2,6 +2,7 @@ import * as THREE from '../vendor/three.module.js';
 import { createInfectedActor, poseInfectedActor, finishInfectedPose, syncInfectedSurface, syncInfectedHeadScale, loadInfectedSurfaces } from './infected-mesh.js';
 import { getWeaponProfile, sampleReloadPose, sampleShotPose, ShotMotion } from './weapon-motion.js';
 import { sprayFrame, sampleSpray, integrateDroplet, depositShape } from './impact-spray.js';
+import { VoxelFragments } from './voxel-fragments.js';
 
 // Original procedural voxel art and bounded effects; no model or texture downloads.
 const CUBE = new THREE.BoxGeometry(1, 1, 1);
@@ -145,6 +146,7 @@ export class ActorSystem {
     this.materials = { eyes: new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }) };
     this.particles = []; this.sparks = []; this.smoke = []; this.puddles = []; this.tracers = []; this.shockwaves = []; this.grenades = new Map(); this.pickups = new Map(); this.time = 0;
     this.particlePool = [];
+    this.fragments=new VoxelFragments(scene,simulation,quality);
     this.debrisMaterial = new THREE.MeshStandardMaterial({ roughness: .54, metalness: .06 });
     this.sparkMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
     this.debrisMesh = new THREE.InstancedMesh(CUBE, this.debrisMaterial, MAX_DEBRIS); this.sparkMesh = new THREE.InstancedMesh(CUBE, this.sparkMaterial, MAX_SPARKS);
@@ -191,6 +193,7 @@ export class ActorSystem {
   }
   setQuality(quality) {
     this.quality = quality;
+    this.fragments.setQuality(quality);
     this.maxParticles = quality === 'low' ? 180 : MAX_DEBRIS;
     this.maxSparks = quality === 'low' ? 55 : MAX_SPARKS;
     this.maxSmoke = quality === 'low' ? 24 : MAX_SMOKE;
@@ -218,7 +221,7 @@ export class ActorSystem {
   }
   combatEffectPrograms() {
     const effects = new THREE.Group();
-    for (const mesh of [this.debrisMesh, this.sparkMesh, this.puddleMesh, this.tracerMesh]) {
+    for (const mesh of [this.debrisMesh, this.sparkMesh, this.puddleMesh, this.tracerMesh,this.fragments.mesh]) {
       const standIn = new THREE.InstancedMesh(mesh.geometry, mesh.material, 0);
       standIn.instanceColor = mesh.instanceColor;
       effects.add(standIn);
@@ -238,6 +241,7 @@ export class ActorSystem {
     if (this.gore === !!value) return;
     this.gore = !!value;
     if (!this.gore) {
+      this.fragments.reset();
       this.particles = this.particles.filter(p => {
         if (!p.blood) return true;
         this.particlePool.push(p);
@@ -325,6 +329,11 @@ export class ActorSystem {
   event(event, camera) {
     if (!event?.type) return;
     const actor = this.actors.get(event.enemyId ?? event.enemy?.id ?? event.id);
+    if(event.type==='partbreak'){
+      if(this.gore)this.fragments.emit(event);
+      if(event.shattered&&actor)actor.group.visible=false;
+      return;
+    }
     if (event.type === 'hit' || event.type === 'kill') {
       const kill = event.type === 'kill', pos = pointFor(event, camera, event.headshot ? 1.65 : 1.2);
       const blast=event.source==='grenade', pellet=event.source==='shotgun';
@@ -383,6 +392,7 @@ export class ActorSystem {
       this._blood(pos,this.quality==='low'?3:Math.min(blast?18:8,3+Math.ceil(force*1.5)),event.direction,false,event.source);
       if(blast&&(event.exposure??1)>.5)this._smoke(pos,this.quality==='low'?1:3,.38+force*.06);
     } else if (event.type === 'explosion') {
+      if(this.gore)this.fragments.disturb(event);
       const pos = pointFor(event, camera, .25); this._sparks(pos, 65, 11); this._smoke(pos, 16, 2.2);
       for (let i = 0; i < 30; i++) {
         const velocity = PARTICLE_VELOCITY.set((Math.random() - .5) * 10, 2 + Math.random() * 6, (Math.random() - .5) * 10);
@@ -798,6 +808,10 @@ export class ActorSystem {
     for (const id of this.retired) if (!simulationIds.has(id)) this.retired.delete(id);
     const present = new Set();
     for (const enemy of enemies) {
+      if(enemy.shattered){
+        const gone=this.actors.get(enemy.id);if(gone){this.scene.remove(gone.group);gone.dispose();this.actors.delete(enemy.id);}
+        this.retired.add(enemy.id);continue;
+      }
       // A burst of kills must not recreate corpses evicted by the visual budget.
       if (this.retired.has(enemy.id) && (enemy.dead || enemy.health <= 0)) continue;
       present.add(enemy.id); let actor = this.actors.get(enemy.id);
@@ -818,6 +832,7 @@ export class ActorSystem {
     for (const [id, actor] of this.actors) { if (!present.has(id)) { if (actor.deathAge < 0) actor.deathAge = 0; this._animate(actor, null, dt, player, this.time); } if (actor.deathAge >= 0) corpses.push(actor); }
     corpses.sort((a, b) => b.deathAge - a.deathAge); const limit = this.quality === 'low' ? 5 : 12;
     for (let i = 0; i < corpses.length; i++) { const actor = corpses[i]; if (actor.deathAge > 8.2 || corpses.length - i > limit) { this.scene.remove(actor.group); actor.dispose(); this.actors.delete(actor.id); if (simulationIds.has(actor.id)) this.retired.add(actor.id); } }
+    this.fragments.update(dt);
     this._updateParticles(this.particles, this.debrisMesh, dt); this._updateParticles(this.sparks, this.sparkMesh, dt);
     this._updateSmoke(dt, camera);
     let growing=this.puddlesDirty, tintDirty=this.puddlesDirty;
@@ -863,6 +878,7 @@ export class ActorSystem {
     this._objects(projectiles, pickups, dt, this.time);
   }
   reset() {
+    this.fragments.reset();
     for (const a of this.actors.values()) { this.scene.remove(a.group); a.dispose(); } this.actors.clear(); this.retired.clear();
     for (const m of this.grenades.values()) this.scene.remove(m); for (const m of this.pickups.values()) this.scene.remove(m); this.grenades.clear(); this.pickups.clear();
     for (const s of this.shockwaves) { this.scene.remove(s.mesh); s.mesh.material.dispose(); }
@@ -875,6 +891,7 @@ export class ActorSystem {
   dispose() {
     this.reset();
     this.particlePool.length = 0;
+    this.fragments.dispose();
     if (this.warmActor) { this.scene.remove(this.warmActor.group); this.warmActor.dispose(); this.warmActor = null; }
     this.infectedSurfaces?.dispose();
     for (const mesh of [this.debrisMesh, this.sparkMesh, this.smokeMesh, this.puddleMesh, this.tracerMesh, this.explosionLight]) this.scene.remove(mesh);
