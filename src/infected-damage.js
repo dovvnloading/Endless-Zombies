@@ -11,7 +11,11 @@ export function cellPresent(cell,state,gore=true,ray=false){
     (!cell.cap || !!(cell.cap & (state.lostParts||0))) && (!cell.gore || gore&&!ray);
 }
 export function snapshotDamage(enemy){
-  return {lostParts:enemy.lostParts||0,lostHands:enemy.lostHands||0,brokenGear:enemy.brokenGear||0};
+  return {lostParts:enemy.lostParts||0,lostHands:enemy.lostHands||0,brokenGear:enemy.brokenGear||0,
+    lameSide:enemy.lameSide,weakArm:enemy.weakArm,lastImpact:enemy.lastImpact,impactTime:enemy.impactTime,
+    action:enemy.action,actionTime:enemy.actionTime,attackPose:enemy.attackPose,
+    damagePoseBlend:enemy.damagePoseBlend,damagePoseFrom:enemy.damagePoseFrom,damageGaitMode:enemy.damageGaitMode,
+    damageHeightFrom:enemy.damageHeightFrom};
 }
 const isDigit=name=>/Finger[0-3]$|Thumb$/.test(name);
 const isLeg=name=>/Thigh$|Shin$|Foot$/.test(name);
@@ -94,4 +98,15 @@ export function canUseCreatureSpecial(model,enemy){
   if(model.type==='mutant')return !partMissing(model,enemy,'rightHand')&&g.mode!=='crawl'&&g.mode!=='kneel';
   if(model.type==='k9')return g.legs[0]+g.legs[1]<2&&g.support>=1.5;
   return true;
+}
+
+// Effective stance height for coarse blast targeting and body contact. The
+// detailed live shot intersection still uses the shared articulated pose.
+export function stanceHeight(enemy){
+  const height=enemy.height||1.88,mode=enemy.damageGaitMode;
+  const target=mode==='crawl'?Math.min(height,.70):mode==='kneel'?height*.75:mode==='low'?height*.73:height;
+  const from=enemy.damageHeightFrom??height;
+  const t=Math.max(0,Math.min(1,enemy.damagePoseBlend??1));
+  const blend=t*t*(3-2*t);
+  return from+(target-from)*blend;
 }

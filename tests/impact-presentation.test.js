@@ -165,3 +165,21 @@ test('ground deposits respect recesses and corpse pools follow the final torso',
     assert.equal(actors.puddles[0].pool,true);
   }finally{actors.dispose();}
 });
+
+test('corpse rendering uses simulation death age without double-advancing reconstruction',()=>{
+  const sim=new Simulation({random:()=>.5});sim.start();sim.round=1;
+  const enemy=sim._spawnEnemy();assert.ok(enemy);
+  Object.assign(enemy,SPECIES.shambler,{type:'shambler',x:0,z:0,y:0,yaw:0,arrival:0,health:30,maxHealth:30});
+  sim._damageEnemy(enemy,80,{source:'pistol',direction:{x:1,y:0,z:0}});
+  sim._updateEnemies(.12);
+  const actors=new ActorSystem(new THREE.Scene(),{simulation:sim});
+  try{
+    actors.update(.04,{enemies:[enemy]});
+    const actor=actors.actors.get(enemy.id);
+    assert.equal(actor.deathAge,enemy.deathAge);
+    actors.update(.04,{enemies:[enemy]});
+    assert.equal(actor.deathAge,enemy.deathAge);
+    sim._updateEnemies(.04);actors.update(.04,{enemies:[enemy]});
+    assert.equal(actor.deathAge,enemy.deathAge);
+  }finally{actors.dispose();}
+});

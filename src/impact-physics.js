@@ -1,3 +1,4 @@
+import { stanceHeight } from './infected-damage.js';
 /* DEAD SIGNAL — bounded, deterministic arcade impact physics (AGPL-3.0). */
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 const finite=n=>Number.isFinite(n)?n:0;
@@ -147,14 +148,20 @@ export function disturbCorpse(enemy,amount,direction,exposure,source='grenade'){
   return physics;
 }
 
+export function deathFallProgress(fall,force,age){
+  const duration=fall.low?.46:clamp(.72-force*.035,.40,.71);
+  const t=clamp(age/duration,0,1);
+  return {duration,t,fall:Math.sin(t*Math.PI/2)};
+}
+
 export function corpseContactPoint(enemy){
   const fall=enemy.deathFall, state=enemy.impactPhysics;
   if(!fall?.clear)return {x:enemy.x,y:.32+(state?.lift||0),z:enemy.z};
-  const duration=fall.low?.46:clamp(.72-(state?.deathForce||0)*.035,.40,.71);
-  const t=Math.sin(clamp(enemy.deathAge/duration,0,1)*Math.PI/2);
-  const reach=(fall.low?.28:enemy.height*.48)*t;
+  const t=deathFallProgress(fall,state?.deathForce||0,enemy.deathAge).fall;
+  const height=fall.stanceHeight||stanceHeight(enemy);
+  const reach=(fall.low?.28:height*.48)*t;
   return {x:enemy.x-(fall.low?Math.cos(fall.yaw)*fall.sign:Math.sin(fall.yaw))*reach,
-    y:(state?.lift||0)+Math.max(.22,enemy.height*.5*(1-t)),
+    y:(state?.lift||0)+Math.max(.22,height*.5*(1-t)),
     z:enemy.z+(fall.low?Math.sin(fall.yaw)*fall.sign:-Math.cos(fall.yaw))*reach};
 }
 
@@ -204,14 +211,12 @@ export function sampleImpactReaction(model,pose,state){
 export function intersectCorpse(enemy,origin,ray,limit){
   if(!enemy.dead||enemy.shattered||!enemy.deathFall||!enemy.impactPhysics||enemy.deathAge>2.8)return null;
   const f=enemy.deathFall, state=enemy.impactPhysics;
-  const duration=f.low?.46:clamp(.72-(state.deathForce||0)*.035,.40,.71);
-  const t=clamp(enemy.deathAge/duration,0,1);
-  const fall=Math.sin(t*Math.PI/2);
+  const fall=deathFallProgress(f,state.deathForce||0,enemy.deathAge).fall;
   const theta=f.clear?fall*Math.PI/2:0;
   const dx=f.low?-Math.cos(f.yaw)*f.sign:-Math.sin(f.yaw);
   const dz=f.low?Math.sin(f.yaw)*f.sign:-Math.cos(f.yaw);
   let nearest=limit;
-  const height=enemy.height||1.8, radius=enemy.radius||.32;
+  const height=f.stanceHeight||stanceHeight(enemy),radius=enemy.radius||.32;
   const broad=height+radius+.4;
   // Cheap ray-to-root broad phase, including low and airborne actors.
   const rootX=enemy.x-origin.x,rootY=(state.lift||0)+height*.45-origin.y,rootZ=enemy.z-origin.z;
@@ -249,7 +254,7 @@ export function chooseDeathFall(enemy,pathOpen){
   const direction=enemy.impactPhysics?.deathDirection, yaw=finite(enemy.yaw);
   const preferred=direction&&Math.hypot(direction.x,direction.z)>.03?Math.atan2(-direction.x,-direction.z):yaw;
   const sign=direction&&(Math.cos(yaw)*direction.x-Math.sin(yaw)*direction.z)>0?-1:1;
-  const fall={yaw:low?yaw:preferred,low,sign,clear:true,length:low?.85:large?2.48:2.08,radius:low?.36:large?.48:.36};
+  const fall={yaw:low?yaw:preferred,low,sign,clear:true,stanceHeight:stanceHeight(enemy),length:low?.85:large?2.48:2.08,radius:low?.36:large?.48:.36};
   if(low){
     for(const side of [sign,-sign]){
       const candidate={...fall,sign:side};

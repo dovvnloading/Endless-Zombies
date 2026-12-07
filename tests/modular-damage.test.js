@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {getAnatomy} from '../src/infected-anatomy.js';
-import {applyPartDamage,cellPresent,partMissing,snapshotDamage,limbMovementScale,damageGait,canUseCreatureSpecial} from '../src/infected-damage.js';
+import {applyPartDamage,cellPresent,partMissing,snapshotDamage,limbMovementScale,damageGait,canUseCreatureSpecial,stanceHeight} from '../src/infected-damage.js';
 import {intersectInfected,captureDetachedParts,sampleInfectedPose} from '../src/infected-motion.js';
 import {Simulation} from '../src/simulation.js';
 function enemy(type='shambler'){return {id:11,type,x:0,y:0,z:0,yaw:0,height:1.88,health:500};}
@@ -130,4 +130,21 @@ test('a legless survivor retains its low stance when dying',()=>{
   sim._damageEnemy(e,500,{source:'pistol',direction:{x:1,y:0,z:0}});
   assert.equal(e.dead,true);
   assert.equal(e.deathFall.low,true);
+});
+
+test('second mobility injury starts from the current kneeling pose instead of jumping upright',()=>{
+  const sim=new Simulation({random:()=>.5});sim.start();sim.round=1;
+  const e=sim._spawnEnemy();assert.ok(e);
+  Object.assign(e,{type:'shambler',x:0,z:0,y:0,yaw:0,arrival:0,health:500,maxHealth:500});
+  const m=getAnatomy(e),hit=side=>sim._damageEnemy(e,90,{source:'pistol',direction:{x:0,y:0,z:1},contact:{bone:m.parts[side+'Shin'],region:side+'Leg',gear:0,x:0,y:-.15,z:0,nx:0,ny:0,nz:1,side:side==='left'?-1:1}});
+  hit('left');
+  for(let i=0;i<12;i++)sim._updateEnemies(.04);
+  const before=sampleInfectedPose(m,e,e.poseTime,false)[m.parts.pelvis].y,oldHeight=stanceHeight(e);
+  assert.equal(damageGait(m,e).mode,'kneel');
+  hit('right');
+  const after=sampleInfectedPose(m,e,e.poseTime,false)[m.parts.pelvis].y;
+  assert.ok(Math.abs(before-after)<1e-8);
+  assert.ok(Math.abs(oldHeight-stanceHeight(e))<1e-8);
+  for(let i=0;i<12;i++)sim._updateEnemies(.04);
+  assert.ok(stanceHeight(e)<oldHeight);assert.equal(e.damagePoseFrom,null);
 });

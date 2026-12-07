@@ -1,8 +1,8 @@
 /* ENDLESS / DEAD SIGNAL — original game systems, AGPL-3.0. */
 import { VAULT } from './vault-layout.js';
 import { SPECIES, getAnatomy } from './infected-anatomy.js';
-import { snapshotDamage, applyPartDamage, partMissing, limbMovementScale, limbAttackScale, damageGait, canUseCreatureSpecial } from './infected-damage.js';
-import { intersectInfected, recordGunWound, captureDetachedParts, HEAVE_TELL, POUNCE_TELL, POUNCE_TIME } from './infected-motion.js';
+import { snapshotDamage, applyPartDamage, partMissing, limbMovementScale, limbAttackScale, damageGait, canUseCreatureSpecial, stanceHeight } from './infected-damage.js';
+import { intersectInfected, recordGunWound, captureDetachedParts, sampleInfectedPose, HEAVE_TELL, POUNCE_TELL, POUNCE_TIME } from './infected-motion.js';
 import { applyInfectedImpact, advanceInfectedImpact, chooseDeathFall, deathFallClear, impactMass, sweepImpactBody, recordBodyContact, disturbCorpse, corpseContactPoint, intersectCorpse } from './impact-physics.js';
 
 export const WEAPONS = Object.freeze([
@@ -602,7 +602,7 @@ export class Simulation {
         if(this._impactTransfers)this._impactTransfers.push(queued);
         else this._transferBodyImpact(queued);
         this._emit('bodycontact',{id:enemy.id,enemyId:enemy.id,kind:'body',speed:into,
-          x:(enemy.x+other.x)*.5,y:Math.min(enemy.height,other.height)*.55,z:(enemy.z+other.z)*.5,normal});
+          x:(enemy.x+other.x)*.5,y:Math.min(stanceHeight(enemy),stanceHeight(other))*.55,z:(enemy.z+other.z)*.5,normal});
       }
       return {normal};
     }
@@ -613,7 +613,7 @@ export class Simulation {
       if(recordBodyContact(enemy,normal,into,'wall')){
         const radius=enemy.radius||.32;
         this._emit('bodycontact',{id:enemy.id,enemyId:enemy.id,kind:'wall',speed:into,
-          x:enemy.x-normal.x*radius,y:enemy.dead?.35:enemy.height*.55,z:enemy.z-normal.z*radius,normal});
+          x:enemy.x-normal.x*radius,y:enemy.dead?.35:stanceHeight(enemy)*.55,z:enemy.z-normal.z*radius,normal});
       }
       return {normal};
     }
@@ -652,7 +652,10 @@ export class Simulation {
       enemy.impactTime = Math.max(0,(enemy.impactTime || 0)-dt);
       enemy.specialCooldown = Math.max(0,(enemy.specialCooldown || 0)-dt);
       enemy.motion = (enemy.motion || 0)*Math.exp(-dt*9);
-      if(enemy.lostParts)enemy.damagePoseBlend=Math.min(1,(enemy.damagePoseBlend??1)+dt*4.5);
+      if(enemy.lostParts){
+        enemy.damagePoseBlend=Math.min(1,(enemy.damagePoseBlend??1)+dt*4.5);
+        if(enemy.damagePoseBlend===1){enemy.damagePoseFrom=null;enemy.damageHeightFrom=undefined;}
+      }
       if (enemy.arrival > 0) {
         enemy.arrival = Math.max(0, enemy.arrival-dt);
         enemy.y = -(enemy.height+.2)*enemy.arrival/.65;
@@ -848,7 +851,12 @@ export class Simulation {
     if(!roots.length)return;
     const pieces=captureDetachedParts(enemy,model,roots,previous);
     const after=damageGait(model,enemy).mode;
-    if(before!==after)enemy.damagePoseBlend=0;
+    if(before!==after){
+      const old={...enemy,...previous};
+      enemy.damagePoseFrom=sampleInfectedPose(model,old,enemy.poseTime,false).map(p=>({...p}));
+      enemy.damageHeightFrom=stanceHeight(old);
+      enemy.damagePoseBlend=0;
+    }
     enemy.damageGaitMode=after;
     if(!enemy.dead&&enemy.action&&enemy.action!=='recover'&&!canUseCreatureSpecial(model,enemy)){
       enemy.action='recover';enemy.actionTime=.64;enemy.specialCooldown=2.4;enemy.attackTimer=1.15;
@@ -878,7 +886,7 @@ export class Simulation {
         enemy.action='recover';enemy.actionTime=.64;enemy.specialCooldown=2.4;enemy.attackTimer=1.15;
       }
     }
-    const hitPosition = position || { x: enemy.x, y: Math.max(.1,(enemy.y||0)+enemy.height * 0.6), z: enemy.z };
+    const hitPosition = position || { x: enemy.x, y: Math.max(.1,(enemy.y||0)+stanceHeight(enemy)*.6), z: enemy.z };
     this._emit('hit', { id: enemy.id, enemyId: enemy.id, enemy, amount, headshot, contact, position: hitPosition, x: hitPosition.x, y: hitPosition.y, z: hitPosition.z, direction, source, exposure, impactForce:physics?.force||0 });
     if (enemy.health > 0) { this.player.points += 10; return; }
     enemy.dead = true; enemy.deathTime = this.elapsed; enemy.deathAge = 0;
@@ -1029,9 +1037,7 @@ export class Simulation {
         continue;
       }
       if ((enemy.y || 0) + enemy.height < .35) continue;
-      const stance=enemy.damageGaitMode,blend=enemy.damagePoseBlend??1;
-      const standing=enemy.height*.55, lowered=stance==='crawl'?.37:stance==='kneel'?enemy.height*.41:stance==='low'?enemy.height*.39:standing;
-      const target = { x: enemy.x, y: Math.max(.15,(enemy.y || 0) + standing+(lowered-standing)*blend), z: enemy.z };
+      const target = { x: enemy.x, y: Math.max(.15,(enemy.y || 0) + stanceHeight(enemy)*.55), z: enemy.z };
       const d = Math.hypot(grenade.x - target.x, grenade.y - target.y, grenade.z - target.z);
       if (d > 6.2) continue;
       const blocked = !this._blastClear(grenade, target);

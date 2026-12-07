@@ -3,6 +3,7 @@ import { createInfectedActor, poseInfectedActor, finishInfectedPose, syncInfecte
 import { getWeaponProfile, sampleReloadPose, sampleShotPose, ShotMotion } from './weapon-motion.js';
 import { sprayFrame, sampleSpray, integrateDroplet, depositShape } from './impact-spray.js';
 import { VoxelFragments } from './voxel-fragments.js';
+import { deathFallProgress } from './impact-physics.js';
 
 // Original procedural voxel art and bounded effects; no model or texture downloads.
 const CUBE = new THREE.BoxGeometry(1, 1, 1);
@@ -582,10 +583,11 @@ export class ActorSystem {
       actor.eyes.visible=false;
     }
     const f=actor.impactFall, start=actor.impactDeathPose;
-    actor.deathAge+=dt;
-    const duration=f.low?.46:clamp(.72-f.force*.035,.40,.71);
-    const t=clamp(actor.deathAge/duration,0,1);
-    const fall=Math.sin(t*Math.PI/2);
+    // While simulation retains the corpse, use its clock. Reconstructed
+    // actors must not advance a second independent copy of the same tick.
+    if(enemy?.dead&&Number.isFinite(enemy.deathAge))actor.deathAge=enemy.deathAge;
+    else actor.deathAge+=dt;
+    const {duration,t,fall}=deathFallProgress(f,f.force,actor.deathAge);
     const settleTime=Math.max(0,actor.deathAge-duration);
     const disturbance=enemy?.impactPhysics?.disturbance;
     const secondary=this.reducedMotion||!disturbance||disturbance.age>1?0:
@@ -616,8 +618,9 @@ export class ActorSystem {
           THREE.MathUtils.lerp(rest.y,y,k)+secondary*sign*.28,THREE.MathUtils.lerp(rest.z,z,k)+wobble*sign*.22);
       };
       bones.pelvis.position.y=start.pelvis.hip*(1-(f.clear?(f.low?.63:0):.66)*fall);
-      angle('torso',f.clear?.04:.44,0,0);
-      angle('head',f.low?-.15:.04,0,f.sign*.10,.04);
+      const lowHuman=f.low&&actor.type!=='crawler'&&actor.type!=='k9';
+      angle('torso',lowHuman?1.02:f.clear?.04:.44,0,0);
+      angle('head',lowHuman?-.80:f.low?-.15:.04,0,f.sign*.10,.04);
       angle('jaw',.16,0,0,.06);
       for(const [side,sign] of [['left',-1],['right',1]]){
         angle(side+'Arm',f.low?-.55:-.30,0,sign*.13,.045);

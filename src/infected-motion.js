@@ -8,7 +8,7 @@ export const POUNCE_TELL = .54, POUNCE_TIME = .38, HEAVE_TELL = .87;
 
 // The shooter and renderer sample the same clock, gait, joints and impact pose.
 // Scratch storage belongs to this individual, including between shotgun pellets.
-export function sampleInfectedPose(model, enemy, time = 0) {
+export function sampleInfectedPose(model, enemy, time = 0, withImpact = true) {
   const pose = model.pose ??= model.bones.map(() => ({}));
   for(let i=0;i<pose.length;i++){
     const rest=model.bones[i], p=pose[i];
@@ -108,15 +108,16 @@ export function sampleInfectedPose(model, enemy, time = 0) {
   if(enemy.lostParts){
     const gait=damageGait(model,enemy);
     if(type==='k9'&&gait.mode==='low'){
-      root.y-=.14;chest.rx+=.17;head.rx-=.12;
+      const blend=enemy.damagePoseFrom?1:clamp(enemy.damagePoseBlend??1,0,1);
+      root.y-=.14*blend;chest.rx+=.17*blend;head.rx-=.12*blend;
       for(const side of ['left','right']){
-        p(side+'Arm').rx-=.30;p(side+'Forearm').rx-=.42;
-        p(side+'Thigh').rx+=.36;p(side+'Shin').rx+=.42;
+        p(side+'Arm').rx-=.30*blend;p(side+'Forearm').rx-=.42*blend;
+        p(side+'Thigh').rx+=.36*blend;p(side+'Shin').rx+=.42*blend;
       }
     }else if(type!=='crawler'&&type!=='k9'&&gait.mode==='crawl'){
       // A ground-level, arm-driven gait uses the same bones and pose clock
       // as the mesh and the ray intersection. Blend from the old stance.
-      const blend=clamp(enemy.damagePoseBlend??1,0,1);
+      const blend=enemy.damagePoseFrom?1:clamp(enemy.damagePoseBlend??1,0,1);
       const mix=(joint,key,value)=>{joint[key]+=(value-joint[key])*blend;};
       const pitch=1.12+.05*Math.cos(g*2)*moving, hip=.235+.023*Math.cos(g*2)*moving;
       mix(root,'y',hip);mix(root,'ry',-step*.055*moving);mix(root,'rx',0);
@@ -141,7 +142,7 @@ export function sampleInfectedPose(model, enemy, time = 0) {
         mix(p(side+'Shin'),'rx',.12);mix(p(side+'Foot'),'rx',1.25);
       }
     }else if(type!=='crawler'&&type!=='k9'&&gait.mode==='kneel'){
-      const blend=clamp(enemy.damagePoseBlend??1,0,1);
+      const blend=enemy.damagePoseFrom?1:clamp(enemy.damagePoseBlend??1,0,1);
       const mix=(joint,key,value)=>{joint[key]+=(value-joint[key])*blend;};
       const damaged=gait.legs[0]===2?0:1;
       mix(root,'y',.65+.025*Math.sin(g*2)*moving);
@@ -163,9 +164,19 @@ export function sampleInfectedPose(model, enemy, time = 0) {
       chest.rz+=(gait.arms[0]-gait.arms[1])*.10;
     }
   }
+  // Blend from the actual previous base pose, not from an upright default.
+  // A second injury during a transition starts from the interpolated pose.
+  const from=enemy.damagePoseFrom;
+  if(from&&enemy.damagePoseBlend<1&&from.length===pose.length){
+    const t=clamp(enemy.damagePoseBlend,0,1),weight=t*t*(3-2*t);
+    for(let i=0;i<pose.length;i++)for(const key of ['x','y','z','rx','ry','rz']){
+      const p=pose[i],old=from[i][key];
+      p[key]=old+(p[key]-old)*weight;
+    }
+  }
   const impact=enemy.lastImpact;
-  if(enemy.impactPhysics)sampleImpactReaction(model,pose,enemy.impactPhysics);
-  else if(impact && enemy.impactTime>0){
+  if(withImpact&&enemy.impactPhysics)sampleImpactReaction(model,pose,enemy.impactPhysics);
+  else if(withImpact&&impact && enemy.impactTime>0){
     const recoil=Math.sin(clamp(enemy.impactTime/.24,0,1)*Math.PI*.5)*impact.impulse;
     const hit=pose[impact.bone];
     hit.rx+=impact.nz*recoil*.38; hit.rz-=impact.nx*recoil*.43;
