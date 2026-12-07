@@ -217,7 +217,7 @@ export class ActorSystem {
     }
     for (const actor of this.actors.values()) syncInfectedSurface(actor, null, this.gore);
   }
-  _particle(pos, velocity, color, size, life, { spark = false, blood = false, gravity = 7, stretch = 1 } = {}) {
+  _particle(pos, velocity, color, size, life, { spark = false, blood = false, gravity = 7, stretch = 1, stamp = false } = {}) {
     const list = spark ? this.sparks : this.particles, capacity = spark ? this.maxSparks : this.maxParticles;
     const recycled = list.length >= capacity ? list.shift() : this.particlePool.pop();
     const p = recycled ?? { color: new THREE.Color() };
@@ -226,7 +226,7 @@ export class ActorSystem {
     p.color.set(color);
     p.size = size; p.life = life;
     p.rx = Math.random() * 6; p.ry = Math.random() * 6; p.spin = (Math.random() - .5) * 12;
-    p.gravity = gravity; p.blood = blood; p.stretch = stretch;
+    p.gravity = gravity; p.blood = blood; p.stretch = stretch; p.stamp = stamp;
     list.push(p);
   }
   _smoke(pos, count, scale = 1) {
@@ -234,20 +234,25 @@ export class ActorSystem {
     for (let i = 0; i < count; i++) { if (this.smoke.length >= this.maxSmoke) this.smoke.shift(); const life = 1.2 + Math.random() * 1.5;
       this.smoke.push({ x: pos.x + (Math.random() - .5) * .4 * scale, y: pos.y, z: pos.z + (Math.random() - .5) * .4 * scale, vx: (Math.random() - .5) * .5 * scale, vy: .22 + Math.random() * .6 * scale, vz: (Math.random() - .5) * .5 * scale, size: (.2 + Math.random() * .5) * scale, life, maxLife: life }); }
   }
-  _blood(pos, count = 18, direction, heavy = false) {
+  _stain(pos, size, growing = false) {
+    if (!this.gore || !Number.isFinite(pos.x) || !Number.isFinite(pos.z)) return;
+    if (this.puddles.length >= 42) this.puddles.shift();
+    this.puddles.push({ x:pos.x,z:pos.z,size,angle:Math.random()*6.28,age:growing?0:2 });
+    this.puddlesDirty=true;
+  }
+  _blood(pos, count = 18, direction, heavy = false, source) {
     if (!this.gore) return this._sparks(pos, 5, .65);
-    if (direction) BLOOD_DIRECTION.set(direction.x || 0, direction.y || 0, direction.z || 0);
-    const speed = heavy ? 4 : 2.3;
-    for (let i = 0; i < count; i++) {
-      const v = PARTICLE_VELOCITY.set((Math.random() - .5) * speed, Math.random() * 2.7 + .3, (Math.random() - .5) * speed);
-      if (direction) v.addScaledVector(BLOOD_DIRECTION, 1.5);
-      this._particle(pos, v, BLOOD_COLORS[i % BLOOD_COLORS.length], .025 + Math.random() * (heavy ? .07 : .035), .6 + Math.random() * 1.2, BLOOD_PARTICLE);
-    }
-    if (heavy || direction) {
-      if (this.puddles.length >= 42) this.puddles.shift();
-      this.puddles.push({ x: pos.x, z: pos.z, size: heavy ? .32 + Math.random() * .31 : .08 + Math.random() * .09,
-        angle: Math.random() * 6.28, age: heavy ? 0 : 2 });
-      this.puddlesDirty = true;
+    BLOOD_DIRECTION.set(direction?.x||0,direction?.y||0,direction?.z||0).normalize();
+    const blast=source==='grenade', pellet=source==='shotgun', smg=source==='smg';
+    const energy=blast?5.6:pellet?3.4:smg?2.25:3.0;
+    const spread=blast?4.8:heavy?2.7:1.5;
+    count=Math.min(count,this.maxParticles);
+    for(let i=0;i<count;i++){
+      const streak=i%4===0;
+      const v=PARTICLE_VELOCITY.set((Math.random()-.5)*spread,.2+Math.random()*(blast?4:1.8),(Math.random()-.5)*spread);
+      v.addScaledVector(BLOOD_DIRECTION,energy*(.4+Math.random()*.65));
+      this._particle(pos,v,BLOOD_COLORS[i%BLOOD_COLORS.length],.015+Math.random()*(heavy?.056:.028),
+        .7+Math.random()*1.35,{...BLOOD_PARTICLE,gravity:11,stretch:streak?2.5:1,stamp:i%5===0});
     }
   }
   _sparks(pos, count = 10, speed = 3) {
@@ -263,9 +268,21 @@ export class ActorSystem {
     const actor = this.actors.get(event.enemyId ?? event.enemy?.id ?? event.id);
     if (event.type === 'hit' || event.type === 'kill') {
       const kill = event.type === 'kill', pos = pointFor(event, camera, event.headshot ? 1.65 : 1.2);
-      this._blood(pos, kill ? event.headshot ? 38 : 26 : event.headshot ? 24 : 15, event.direction, kill);
+      const blast=event.source==='grenade', pellet=event.source==='shotgun';
+      // A fatal hit emits both hit and kill; only the latter emits the heavy burst.
+      if(kill || event.enemy?.health!==0){
+        const count=kill?(blast?48:event.headshot?38:29):blast?23:pellet?10:event.headshot?20:14;
+        this._blood(pos,this.quality==='low'?Math.ceil(count*.55):count,event.direction,kill,event.source);
+      }
+      if(blast && (kill || event.enemy?.health!==0)){
+        this._smoke(pos,kill?4:2,kill?.8:.42);
+        for(let j=0;j<(kill?7:3);j++){
+          const velocity=PARTICLE_VELOCITY.set((Math.random()-.5)*3+(event.direction?.x||0)*2.5,1+Math.random()*2.5,(Math.random()-.5)*3+(event.direction?.z||0)*2.5);
+          this._particle(pos,velocity,DEBRIS_COLORS[j%DEBRIS_COLORS.length],.027+Math.random()*.04,1+Math.random(),DEBRIS_PARTICLE);
+        }
+      }
       if (!kill && event.contact?.gear) {
-        for(let j=0;j<4;j++) this._particle(pos,{x:(Math.random()-.5)*2.5,y:1.3+Math.random(),z:(Math.random()-.5)*2.5},
+        for(let j=0;j<4;j++) this._particle(pos,{x:(Math.random()-.5)*2.5+(event.direction?.x||0)*2,y:1.3+Math.random(),z:(Math.random()-.5)*2.5+(event.direction?.z||0)*2},
           j%2?0x525247:0x807861,.032+j*.008,.85,{gravity:9,stretch:1.8});
       }
       if (!kill && event.contact?.severed && this.gore) {
@@ -284,7 +301,7 @@ export class ActorSystem {
       this.flashLife = .28; this.explosionLight.position.copy(pos).add(new THREE.Vector3(0, .8, 0));
       if (!this.reducedMotion) {
         const material = new THREE.MeshBasicMaterial({ color: 0xe9b16b, transparent: true, opacity: .5, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false, blending: THREE.AdditiveBlending });
-        const ring = new THREE.Mesh(this.shockGeometry, material); ring.rotation.x = -Math.PI / 2; ring.position.set(pos.x, .075, pos.z); this.scene.add(ring); this.shockwaves.push({ mesh: ring, age: 0 });
+        const ring = new THREE.Mesh(this.shockGeometry, material); ring.rotation.x = -Math.PI / 2; ring.position.set(pos.x, .075, pos.z); this.scene.add(ring); this.shockwaves.push({ mesh: ring, age: 0, radius: event.radius || 6.2 });
         if (this.shockwaves.length > 6) { const old = this.shockwaves.shift(); this.scene.remove(old.mesh); old.mesh.material.dispose(); }
       }
     } else if (event.type === 'shoot' && camera) {
@@ -324,6 +341,8 @@ export class ActorSystem {
         this._smoke(new THREE.Vector3(enemy.x,.2,enemy.z),5,.8);
         actor.arriving = true;
       }
+    } else if (enemy?.deathFall || actor.impactFall) {
+      this._animateImpactDeath(actor,enemy,dt,time);
     } else {
       const low = actor.type === 'k9' || actor.type === 'crawler';
       if (actor.fallLimit === undefined) {
@@ -370,6 +389,67 @@ export class ActorSystem {
     }
     finishInfectedPose(actor);
   }
+  _animateImpactDeath(actor,enemy,dt,time) {
+    const {group,bones}=actor;
+    if(!actor.impactFall){
+      const fall=enemy.deathFall, physics=enemy.impactPhysics;
+      actor.impactFall={...fall,force:physics?.deathForce||0,source:physics?.deathSource};
+      poseInfectedActor(actor,enemy,time);
+      actor.impactDeathPose=Object.fromEntries(Object.entries(bones).map(([name,b])=>[name,{x:b.rotation.x,y:b.rotation.y,z:b.rotation.z,hip:b.position.y}]));
+      group.rotation.order='YXZ';
+      group.rotation.y=fall.yaw;
+      actor.eyes.visible=false;
+    }
+    const f=actor.impactFall, start=actor.impactDeathPose;
+    actor.deathAge+=dt;
+    const duration=f.low?.46:clamp(.72-f.force*.035,.40,.71);
+    const t=clamp(actor.deathAge/duration,0,1);
+    const fall=Math.sin(t*Math.PI/2);
+    const settleTime=Math.max(0,actor.deathAge-duration);
+    const wobble=this.reducedMotion||settleTime>1.1?0:
+      t*Math.sin(settleTime*18)*Math.exp(-settleTime*6)*Math.min(.23,.06+f.force*.018);
+    const lift=enemy?.impactPhysics?.lift||0;
+    const floorOffset=f.low?(actor.type==='k9'?.14:.075):.17;
+    group.position.y=lift+(f.clear?floorOffset*fall:0);
+    // The root follows a checked fall corridor; each limb settles separately
+    // from the actual final attack/gait pose rather than snapping to a stock pose.
+    if(f.clear){
+      if(f.low){group.rotation.z=f.sign*(fall*(actor.type==='k9'?1.36:.68)-Math.abs(wobble)*.3);}
+      else {group.rotation.x=-Math.PI*.5*fall+Math.abs(wobble)*.22;group.rotation.z=f.sign*.035*fall;}
+    }else{
+      group.scale.multiplyScalar(Math.exp(-dt*3.2));
+    }
+    if(actor.impactFallAmount!==fall || actor.impactWobble!==wobble){
+      actor.impactFallAmount=fall;actor.impactWobble=wobble;actor.poseDirty=true;
+      const angle=(name,x,y,z,delay=0)=>{
+        const bone=bones[name], rest=start[name];if(!bone||!rest)return;
+        const k=Math.sin(clamp((actor.deathAge-delay)/duration,0,1)*Math.PI/2);
+        bone.rotation.set(THREE.MathUtils.lerp(rest.x,x,k)+wobble,THREE.MathUtils.lerp(rest.y,y,k),THREE.MathUtils.lerp(rest.z,z,k));
+      };
+      bones.pelvis.position.y=start.pelvis.hip*(1-(f.clear?(f.low?.63:0):.66)*fall);
+      angle('torso',f.clear?.04:.44,0,0);
+      angle('head',f.low?-.15:.04,0,f.sign*.10,.04);
+      angle('jaw',.16,0,0,.06);
+      for(const [side,sign] of [['left',-1],['right',1]]){
+        angle(side+'Arm',f.low?-.55:-.30,0,sign*.13,.045);
+        angle(side+'Forearm',f.low?-.70:-.46,0,-sign*.06,.085);
+        angle(side+'Hand',.13,0,sign*.08,.11);
+        angle(side+'Thigh',f.low?.35:f.clear?-.12:.68,0,sign*.055,.025);
+        angle(side+'Shin',f.low?.56:f.clear?.20:1.1,0,0,.065);
+        angle(side+'Foot',f.low?-.18:.08,0,0,.095);
+      }
+    }
+    const landed=(actor.lastDeathLift||0)>.025 && lift<=.025;
+    if(landed || (!actor.impactSettled && t===1 && lift<=.025)){
+      if(!actor.impactSettled){
+        actor.impactSettled=true;
+        this._stain(group.position,(f.source==='grenade'?.44:.28)+Math.random()*.15,true);
+        if(f.source==='grenade'||f.force>2.5)this._smoke(new THREE.Vector3(group.position.x,.14,group.position.z),this.quality==='low'?1:3,.52);
+      }
+    }
+    actor.lastDeathLift=lift;
+    if(actor.deathAge>7)group.scale.multiplyScalar(Math.max(0,1-dt*1.6));
+  }
   _updateParticles(list, mesh, dt) {
     for (let i = list.length - 1; i >= 0; i--) {
       const p = list[i]; p.life -= dt;
@@ -398,7 +478,19 @@ export class ActorSystem {
         p.x += n.x*.0001; p.y += n.y*.0001; p.z += n.z*.0001;
         p.spin *= .75;
       }
-      p.y = Math.max(.0395 + radius,p.y);
+      // The old floor clamp never lost energy; settle debris and stamp a few
+      // real landing locations instead of placing every stain below the hit.
+      const floor=.0395+radius;
+      const onFloor=p.y<=floor+.002 && (p.vy<=0 || hit?.axis==='y' && hit.sign===1);
+      if(onFloor){
+        if(p.stamp && p.blood){
+          this._stain(p,clamp(p.size*2.3,.035,.15));
+          p.stamp=false;
+        }
+        if(!hit && p.vy<0)p.vy=Math.abs(p.vy)>.8?-p.vy*(p.blood?.12:.28):0;
+        p.vx*=.67;p.vz*=.67;p.spin*=.65;
+      }
+      p.y=Math.max(floor,p.y);
     }
     // Pack the surviving instances in their original draw order.
     let colorDirty = false, visible = 0;
@@ -548,7 +640,7 @@ export class ActorSystem {
     showInstances(this.tracerMesh, this.tracers.length);
     uploadPrefix(this.tracerMesh.instanceMatrix, this.tracers.length);
     this.flashLife = Math.max(0, this.flashLife - dt); this.explosionLight.intensity = this.reducedMotion ? 0 : this.flashLife * 85;
-    for (let i = this.shockwaves.length - 1; i >= 0; i--) { const s = this.shockwaves[i]; s.age += dt; s.mesh.scale.setScalar(.4 + s.age * 11); s.mesh.material.opacity = Math.max(0, .46 - s.age * 1.2); if (s.age > .42) { this.scene.remove(s.mesh); s.mesh.material.dispose(); this.shockwaves.splice(i, 1); } }
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) { const s = this.shockwaves[i]; s.age += dt; s.mesh.scale.setScalar(.25 + s.radius * Math.min(1,s.age/.42)); s.mesh.material.opacity = Math.max(0, .46 - s.age * 1.2); if (s.age > .42) { this.scene.remove(s.mesh); s.mesh.material.dispose(); this.shockwaves.splice(i, 1); } }
     this._objects(projectiles, pickups, dt, this.time);
   }
   reset() {
