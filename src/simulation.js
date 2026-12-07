@@ -456,30 +456,40 @@ export class Simulation {
     // Keep distant archive arrivals from diluting the early bunker waves.
     const nearby = this.world.spawnPoints.filter(p => this.player.z < VAULT.join
       ? (p.vault || Math.abs(p.z-this.player.z)<32) : !p.vault);
-    const anchors = (nearby.length ? nearby : this.world.spawnPoints).map(p => this._closestOpen(p.x, p.z, radius)).filter(Boolean);
-    if (!anchors.length) return null;
     // Spawn connectivity must use the current player position, even if they
     // moved within one grid cell since the last throttled pursuit refresh.
     this._ensureFlow(true);
     const available = p => distance(p, this.player) >= radius + 0.3 + 0.13 &&
       !this.enemies.some(e => !e.dead && distance(e, p) < e.radius + radius + 0.13) &&
-      (this._pathOpen(p, this.player, radius) || this._flowTarget({ ...p, radius }) !== null);
-    const clearAnchors = anchors.filter(available);
-    // Prefer authored anchors, then local positions around them. Never stack
-    // new enemies on occupied points or teleport through a wall to an offset.
-    let points = clearAnchors.filter(p => distance(p, this.player) > 5);
-    if (!points.length) {
-      const offsets = [];
-      for (const anchor of anchors) for (const ring of [0.85, 1.7]) for (let i = 0; i < 8; i++) {
-        const angle = i * Math.PI / 4;
-        const p = { x: anchor.x + Math.cos(angle) * ring, z: anchor.z + Math.sin(angle) * ring };
-        if (this._pathOpen(anchor, p, radius) && available(p)) offsets.push(p);
+      (this._pathOpen(p, this.player, radius) || this._attackApproach(p, radius, profile.reach) ||
+        this._flowTarget({ ...p, radius }) !== null);
+    const candidates = spawnPoints => {
+      const anchors = spawnPoints.map(p => this._closestOpen(p.x, p.z, radius)).filter(Boolean);
+      const clearAnchors = anchors.filter(available);
+      // Prefer authored anchors, then local positions around them. Never stack
+      // new enemies on occupied points or teleport through a wall to an offset.
+      let points = clearAnchors.filter(p => distance(p, this.player) > 5);
+      if (!points.length) {
+        const offsets = [];
+        for (const anchor of anchors) for (const ring of [0.85, 1.7]) for (let i = 0; i < 8; i++) {
+          const angle = i * Math.PI / 4;
+          const p = { x: anchor.x + Math.cos(angle) * ring, z: anchor.z + Math.sin(angle) * ring };
+          if (this._pathOpen(anchor, p, radius) && available(p)) offsets.push(p);
+        }
+        points = offsets.filter(p => distance(p, this.player) > 5);
+        if (!points.length) points = [...clearAnchors, ...offsets];
       }
-      points = offsets.filter(p => distance(p, this.player) > 5);
-      if (!points.length) points = [...clearAnchors, ...offsets];
-    }
+      return points;
+    };
+    // Regional preference is not a connectivity constraint. If the preferred
+    // anchors and their offsets are exhausted, try the other authored anchors.
+    let points = candidates(nearby.length ? nearby : this.world.spawnPoints);
+    if (!points.length && nearby.length && nearby.length < this.world.spawnPoints.length)
+      points = candidates(this.world.spawnPoints);
     if (!points.length) return null;
-    const facing = this._lookDirection();
+    // The concealment cone is horizontal; looking up or down must not turn
+    // a forward arrival into an instantaneous offscreen spawn.
+    const facing = { x: -Math.sin(this.player.yaw), z: -Math.cos(this.player.yaw) };
     const concealed = points.filter(p => {
       const dx = p.x-this.player.x, dz = p.z-this.player.z;
       return dx*facing.x + dz*facing.z < 0.3*Math.hypot(dx,dz) ||
@@ -535,6 +545,9 @@ export class Simulation {
         if (this.phase === 'gameover') break;
         continue;
       }
+      // A hit stagger interrupts new ordinary actions, not an already
+      // committed creature attack (which has its own targeted interrupts).
+      if (enemy.stagger > 0) continue;
       enemy.yaw = Math.atan2(this.player.x - enemy.x, this.player.z - enemy.z);
       const barrier = enemy.type!=='k9' && this.barricades.find(b => b.integrity > 0 && distance(enemy, b) < 2.1 &&
         distance(this.player, b) > 2.8 && this._lineOpen(enemy, b, 0.05));
@@ -569,9 +582,9 @@ export class Simulation {
         }
         continue;
       }
-      if (enemy.stagger > 0) continue;
       const direct = this._pathOpen(enemy, this.player, enemy.radius);
-      let target = direct ? this.player : this._flowTarget(enemy);
+      let target = direct ? this.player :
+        this._attackApproach(enemy, enemy.radius, profile.reach) || this._flowTarget(enemy);
       if (!target) continue;
       // The hound circles across open ground before lining up its committed jump.
       if (direct && enemy.type==='k9' && toPlayer>4.6 && toPlayer<10.5) {
@@ -1028,6 +1041,20 @@ export class Simulation {
     for (const box of nearbyBoxes(this.movementCells, a, b, radius))
       if (footprintBlocked(a, b, box, radius)) return false;
     return true;
+  }
+
+  _attackApproach(from, radius, reach) {
+    // The player has a smaller footprint than infected. A direct path to
+    // their center may be blocked even when a legal melee position exists.
+    // In particular, a short-reach species must not stop at a shared flow root.
+    const d = distance(from, this.player);
+    if (d < reach || !this._lineOpen(from, this.player, 0.05)) return null;
+    const fraction = (d - reach + 0.04) / d;
+    const target = {
+      x: from.x + (this.player.x - from.x) * fraction,
+      z: from.z + (this.player.z - from.z) * fraction,
+    };
+    return this._pathOpen(from, target, radius) ? target : null;
   }
 
   _buildNavigation() {
