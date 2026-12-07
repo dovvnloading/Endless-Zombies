@@ -55,3 +55,20 @@ test('close blast replaces intact corpse with bounded moving voxel clusters',()=
     actors.reset();assert.equal(actors.fragments.pieces.length,0);
   }finally{actors.dispose();}
 });
+
+test('a follow-up blast captures detached clusters from the fallen render pose',()=>{
+  const {actors,sim,enemy}=setup();
+  try{
+    sim._damageEnemy(enemy,600,{source:'pistol',direction:{x:1,y:0,z:0}});
+    for(let i=0;i<25;i++){sim._updateEnemies(.04);actors.update(.04,{enemies:[enemy]});}
+    const actor=actors.actors.get(enemy.id);assert.ok(actor);
+    actor.group.updateWorldMatrix(true,false);
+    const torso=new THREE.Vector3().setFromMatrixPosition(actor.bones.torso.matrixWorld).applyMatrix4(actor.group.matrixWorld);
+    sim._explode({id:92,x:torso.x,y:.3,z:torso.z});
+    assert.ok(enemy.shattered);
+    const core=actors.fragments.pieces.filter(p=>p.name.startsWith('torso-'));
+    assert.equal(core.length,3);
+    assert.ok(core.every(p=>p.position.distanceTo(torso)<.65));
+    assert.ok(core.every(p=>p.position.y<.8));
+  }finally{actors.dispose();}
+});

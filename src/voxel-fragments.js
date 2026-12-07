@@ -25,12 +25,28 @@ export class VoxelFragments {
     this.renderLimit=quality==='low'?210:CAPACITY;
     while(this.pieces.length>this.limit)this.pieces.shift();
   }
-  emit(event){
+  emit(event,posedActor=null){
     const blast=event.source==='grenade';
+    if(posedActor)posedActor.group.updateWorldMatrix(true,false);
     for(const part of event.pieces||[]){
       if(!part.cells?.length)continue;
       while(this.pieces.length>=this.limit)this.pieces.shift();
       const p=new THREE.Vector3(part.position.x,part.position.y,part.position.z);
+      const cells=part.cells.slice(0,42).map(c=>{
+        const posed=posedActor&&c.localPosition&&posedActor.skeletonBones[c.bone];
+        const b=posed?c.localBasis:c.basis,s=posed?c.localSize:c.size;
+        const [x,y,z]=posed?c.localPosition:[c.x,c.y,c.z];
+        const matrix=new THREE.Matrix4().set(b[0]*s[0],b[3]*s[1],b[6]*s[2],x,b[1]*s[0],b[4]*s[1],b[7]*s[2],y,b[2]*s[0],b[5]*s[1],b[8]*s[2],z,0,0,0,1);
+        if(posed)matrix.premultiply(posed.matrixWorld).premultiply(posedActor.group.matrixWorld);
+        else if(posedActor){matrix.elements[12]+=part.position.x;matrix.elements[13]+=part.position.y;matrix.elements[14]+=part.position.z;}
+        return {matrix,color:c.color};
+      });
+      if(posedActor){
+        p.set(0,0,0);
+        for(const cell of cells)p.add(vec.setFromMatrixPosition(cell.matrix));
+        p.multiplyScalar(1/cells.length);
+        for(const cell of cells){cell.matrix.elements[12]-=p.x;cell.matrix.elements[13]-=p.y;cell.matrix.elements[14]-=p.z;}
+      }
       if(!Number.isFinite(p.x+p.y+p.z))continue;
       const direction=event.direction||{x:0,y:0,z:0};
       vec.set(direction.x||0,direction.y||0,direction.z||0);
@@ -42,11 +58,6 @@ export class VoxelFragments {
       const speed=blast?2.8+Math.random()*3.5:1.0+Math.random()*1.6;
       const velocity=vec.clone().multiplyScalar(speed).add(new THREE.Vector3((Math.random()-.5)*1.3,blast?1.2+Math.random()*1.8:.3+Math.random()*.7,(Math.random()-.5)*1.3));
       const angular=new THREE.Vector3(Math.random()-.5,Math.random()-.5,Math.random()-.5).normalize().multiplyScalar(blast?6+Math.random()*8:3+Math.random()*7);
-      const cells=part.cells.slice(0,42).map(c=>{
-        const b=c.basis, s=c.size;
-        const matrix=new THREE.Matrix4().set(b[0]*s[0],b[3]*s[1],b[6]*s[2],c.x,b[1]*s[0],b[4]*s[1],b[7]*s[2],c.y,b[2]*s[0],b[5]*s[1],b[8]*s[2],c.z,0,0,0,1);
-        return {matrix,color:c.color};
-      });
       this.pieces.push({name:part.name,position:p,velocity,angular,orientation:new THREE.Quaternion(),cells,
         radius:clamp(part.radius||.06,.018,.32),life:5.6+Math.random()*2.2,rest:false,age:0});
     }

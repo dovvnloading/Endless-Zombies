@@ -73,3 +73,13 @@ test('simulation emits part events on damage and close blasts, with no duplicate
   assert.equal(sim.kills,1);assert.equal(sim.player.points,points);assert.equal(sim.pickups.length,loot);
   assert.equal(events.filter(x=>x.type==='partbreak').length,2);
 });
+
+test('a shattered core is broken into multiple independently moving voxel clusters',()=>{
+  const e=enemy(),m=getAnatomy(e),previous=snapshotDamage(e);
+  const roots=applyPartDamage(e,m,260,{source:'grenade',exposure:1,lethal:true,blastDistance:.5,previous});
+  const pieces=captureDetachedParts(e,m,roots,previous);
+  assert.equal(pieces.filter(p=>p.name.startsWith('torso-')).length,3);
+  assert.equal(pieces.filter(p=>p.name.startsWith('head-')).length,2);
+  assert.ok(pieces.every(p=>p.cells.length<=42));
+  assert.ok(pieces.every(p=>p.cells.every(c=>c.localPosition.length===3&&c.localBasis.length===9)));
+});

@@ -266,12 +266,12 @@ export function captureDetachedParts(enemy,model,roots,previous){
     const basis=[];
     for(let j=0;j<9;j+=3)basis.push(...transform(m,cell.basis[j],cell.basis[j+1],cell.basis[j+2]));
     groups.get(parent).push({x:enemy.x+xyz[0]*scale,y:(enemy.y||0)+xyz[1]*scale,z:enemy.z+xyz[2]*scale,
-      basis,size:[cell.w*scale,cell.h*scale,cell.d*scale],color:cell.color,clean:cell.clean??cell.color,gore:cell.gore});
+      basis,size:[cell.w*scale,cell.h*scale,cell.d*scale],color:cell.color,clean:cell.clean??cell.color,gore:cell.gore,
+      bone:cell.bone,localPosition:[cell.x,cell.y,cell.z],localBasis:cell.basis,localSize:[cell.w,cell.h,cell.d]});
   }
   const pieces=[];
-  for(const [index,all] of groups){
-    if(!all.length)continue;
-    // Largest solids preserve a recognizable silhouette without unbounded geometry.
+  function cluster(name,all){
+    if(!all.length)return;
     all.sort((a,b)=>b.size[0]*b.size[1]*b.size[2]-a.size[0]*a.size[1]*a.size[2]);
     const cells=all.slice(0,42),center={x:0,y:0,z:0};
     for(const cell of cells){center.x+=cell.x;center.y+=cell.y;center.z+=cell.z;}
@@ -281,7 +281,18 @@ export function captureDetachedParts(enemy,model,roots,previous){
       cell.x-=center.x;cell.y-=center.y;cell.z-=center.z;
       radius=Math.max(radius,Math.hypot(cell.x,cell.y,cell.z)+Math.max(...cell.size)*.5);
     }
-    pieces.push({name:model.bones[index].name,position:center,radius:Math.min(.48,radius),cells});
+    pieces.push({name,position:center,radius:Math.min(.48,radius),cells});
+  }
+  for(const [index,all] of groups){
+    const name=model.bones[index].name;
+    if(enemy.shattered&&['head','torso','pelvis'].includes(name)&&all.length>=12){
+      // Divide the central solids into independently moving voxel clusters.
+      // No new geometry or per-voxel rigid-body allocation is needed.
+      const coordinate=name==='pelvis'?0:1;
+      const ordered=all.slice().sort((a,b)=>a.localPosition[coordinate]-b.localPosition[coordinate]);
+      const cuts=name==='torso'?3:2;
+      for(let i=0;i<cuts;i++)cluster(name+'-'+i,ordered.slice(Math.floor(i*ordered.length/cuts),Math.floor((i+1)*ordered.length/cuts)));
+    }else cluster(name,all);
   }
   return pieces;
 }

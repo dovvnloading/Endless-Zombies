@@ -330,7 +330,7 @@ export class ActorSystem {
     if (!event?.type) return;
     const actor = this.actors.get(event.enemyId ?? event.enemy?.id ?? event.id);
     if(event.type==='partbreak'){
-      if(this.gore)this.fragments.emit(event);
+      if(this.gore)this.fragments.emit(event,event.enemy?.dead?actor:null);
       if(event.shattered&&actor)actor.group.visible=false;
       return;
     }
@@ -554,7 +554,7 @@ export class ActorSystem {
     actor.trailTimer=Math.max(0,(actor.trailTimer||0)-dt);
     if(actor.trailTimer>0||this.trailBudget<=0)return;
     const w=actor.trailContact,bone=actor.skeletonBones[w.bone];
-    if(!bone)return;
+    if(!bone || (actor.model.bones[w.bone].mask & (enemy.lostParts||0)))return;
     group.updateWorldMatrix(true,false);
     TRAIL_POINT.set(w.x+w.nx*.024,w.y+w.ny*.024,w.z+w.nz*.024)
       .applyMatrix4(bone.matrixWorld).applyMatrix4(group.matrixWorld);
