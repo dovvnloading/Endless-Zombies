@@ -142,8 +142,8 @@ function showInstances(mesh, count) {
 }
 
 export class ActorSystem {
-  constructor(scene, { quality = 'high', gore = true, simulation = null } = {}) {
-    this.simulation = simulation;
+  constructor(scene, { quality = 'high', gore = true, simulation = null, onContact = null } = {}) {
+    this.simulation = simulation;this.onContact=onContact;
     this.infectedSurfaces = loadInfectedSurfaces();
     this.scene = scene; this.gore = gore; this.quality = quality; this.reducedMotion = false; this.actors = new Map(); this.retired = new Set();
     this.materials = { eyes: new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }) };
@@ -324,10 +324,32 @@ export class ActorSystem {
     }
     if(count>=8)this._mist(SPRAY_ORIGIN,frame,this.quality==='low'?1:Math.min(4,Math.ceil(count/12)),source,force);
   }
+  _waterContact(pos,speed){
+    // A local ripple is distinct from the large grenade shockwave.
+    if(!this.reducedMotion){
+      const material=new THREE.MeshBasicMaterial({color:0x8eacaa,transparent:true,opacity:.32,
+        side:THREE.DoubleSide,forceSinglePass:true,depthWrite:false,blending:THREE.AdditiveBlending});
+      const ring=new THREE.Mesh(this.shockGeometry,material);ring.rotation.x=-Math.PI/2;ring.position.set(pos.x,pos.y+.012,pos.z);
+      this.scene.add(ring);this.shockwaves.push({mesh:ring,age:0,radius:Math.min(.65,.18+speed*.085),water:true});
+      if(this.shockwaves.length>6){const old=this.shockwaves.shift();this.scene.remove(old.mesh);old.mesh.material.dispose();}
+    }
+    for(let i=0;i<(this.quality==='low'?3:6);i++){
+      const v=PARTICLE_VELOCITY.set((Math.random()-.5)*1.2,.7+Math.random()*1.3,(Math.random()-.5)*1.2);
+      this._particle(pos,v,0x819898,.013+Math.random()*.014,.35+Math.random()*.24,{gravity:9.8,stretch:1.3});
+    }
+  }
+  _fragmentContact(event){
+    const pos=pointFor(event,null,.15);
+    if(event.material==='water')this._waterContact(pos,event.speed);
+    else if(event.speed>1.6&&event.material==='masonry')this._smoke(pos,1,.22+event.speed*.025);
+    // The owner routes only these bounded presentation events to spatial audio.
+    this.onContact?.(event);
+  }
   _surfaceStrike(trace,weapon){
     const pos=pointFor({position:trace.end},null);
     const contact=trace.contact;
     if(!contact){this._sparks(pos,4,1.7);this._smoke(pos,1,.35);return;}
+    if(contact.material==='water'){this._waterContact(pos,1.5);return;}
     this.surfaceMarks.add(trace,weapon);
     const profile=surfaceProfile(contact.material),quality=this.quality==='low'?.55:1;
     const n=contact.normal,source=new THREE.Vector3(pos.x+n.x*.043,pos.y+n.y*.043,pos.z+n.z*.043);
@@ -533,7 +555,7 @@ export class ActorSystem {
     if(hit){
       const n=hit.normal||{x:0,y:0,z:0};
       if(hit.axis)n[hit.axis]=hit.sign;
-      if(n.y<.95)return false;
+      if(n.y<.95||hit.surface?.soundMaterial==='water')return false;
       STAIN_CONTACT.set(start.x,start.y+GROUND_DELTA.y*hit.t-.004,start.z);
       this._stain(STAIN_CONTACT,size,pool,n,shape,hit.surface);return true;
     }
@@ -698,8 +720,10 @@ export class ActorSystem {
         if(p.stamp && p.blood && dot<-.1){
           // Sphere sweep reports the center; project back to the contact plane.
           STAIN_CONTACT.set(p.x-n.x*(radius-.003),p.y-n.y*(radius-.003),p.z-n.z*(radius-.003));
-          const shape=depositShape({x:p.vx,y:p.vy,z:p.vz},n,p.size);
-          this._stain(STAIN_CONTACT,shape.size,false,n,shape,hit.surface);
+          if(hit.surface?.soundMaterial!=='water'){
+            const shape=depositShape({x:p.vx,y:p.vy,z:p.vz},n,p.size);
+            this._stain(STAIN_CONTACT,shape.size,false,n,shape,hit.surface);
+          }
           p.stamp=false;
           this.particlePool.push(p);list[i]=null;continue;
         }
@@ -871,6 +895,7 @@ export class ActorSystem {
     corpses.sort((a, b) => b.deathAge - a.deathAge); const limit = this.quality === 'low' ? 5 : 12;
     for (let i = 0; i < corpses.length; i++) { const actor = corpses[i]; if (actor.deathAge > 8.2 || corpses.length - i > limit) { this.scene.remove(actor.group); actor.dispose(); this.actors.delete(actor.id); if (simulationIds.has(actor.id)) this.retired.add(actor.id); } }
     this.fragments.update(dt,player);
+    for(const contact of this.fragments.drainContacts())this._fragmentContact(contact);
     this.surfaceMarks.update();
     this._updateParticles(this.particles, this.debrisMesh, dt); this._updateParticles(this.sparks, this.sparkMesh, dt);
     this._updateSmoke(dt, camera);
@@ -920,7 +945,7 @@ export class ActorSystem {
     showInstances(this.tracerMesh, this.tracers.length);
     uploadPrefix(this.tracerMesh.instanceMatrix, this.tracers.length);
     this.flashLife = Math.max(0, this.flashLife - dt); this.explosionLight.intensity = this.reducedMotion ? 0 : this.flashLife * 85;
-    for (let i = this.shockwaves.length - 1; i >= 0; i--) { const s = this.shockwaves[i]; s.age += dt; s.mesh.scale.setScalar(.25 + s.radius * Math.min(1,s.age/.42)); s.mesh.material.opacity = Math.max(0, .46 - s.age * 1.2); if (s.age > .42) { this.scene.remove(s.mesh); s.mesh.material.dispose(); this.shockwaves.splice(i, 1); } }
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) { const s = this.shockwaves[i]; s.age += dt; const duration=s.water?.58:.42; s.mesh.scale.setScalar((s.water?.025:.25) + s.radius * Math.min(1,s.age/duration)); s.mesh.material.opacity = Math.max(0, (s.water?.30:.46)*(1-s.age/duration)); if (s.age > duration) { this.scene.remove(s.mesh); s.mesh.material.dispose(); this.shockwaves.splice(i, 1); } }
     this._objects(projectiles, pickups, dt, this.time);
   }
   reset() {

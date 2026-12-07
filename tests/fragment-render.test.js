@@ -101,3 +101,32 @@ test('multiple traces in a single burst do not skip the same nearest loose clust
     assert.ok(a.velocity.x>0);assert.equal(b.velocity.x,0);
   }finally{f.dispose();}
 });
+
+test('fragment contact feedback is material-specific and globally bounded',()=>{
+  const f=new VoxelFragments(new THREE.Scene(),null,'low');
+  try{
+    const n=new THREE.Vector3(0,1,0),steel=emit(f,0,.2),canvas=emit(f,1,.2);
+    for(const p of [steel,canvas])p.velocity.set(1,-4,0);
+    f._contact(steel,n,null,'steel');f._contact(canvas,n,null,'canvas');
+    assert.ok(steel.velocity.y>canvas.velocity.y);assert.ok(steel.velocity.x>canvas.velocity.x);
+    const events=f.drainContacts();assert.equal(events.length,2);
+    assert.ok(events.some(e=>e.material==='steel'));assert.ok(events.some(e=>e.material==='canvas'));
+    steel.velocity.y=-4;f._contact(steel,n,null,'steel');
+    assert.equal(f.drainContacts().length,0);
+    for(let i=0;i<8;i++){
+      const p=emit(f,i,.2);p.velocity.y=-2-i*.2;f._contact(p,n,null,'masonry');
+    }
+    assert.equal(f.drainContacts().length,2);
+  }finally{f.dispose();}
+});
+test('water contacts damp and retire debris instead of bouncing on the water plane',()=>{
+  const f=new VoxelFragments(new THREE.Scene(),null);
+  try{
+    const p=emit(f,0,.2);p.velocity.y=-4;
+    f._contact(p,new THREE.Vector3(0,1,0),null,'water');
+    assert.equal(p.sinking,true);assert.ok(p.life<=.55);assert.ok(p.velocity.y<0);
+    const y=p.position.y;f.update(.1);assert.ok(p.position.y<y);
+    for(let i=0;i<6;i++)f.update(.1);
+    assert.equal(f.pieces.length,0);
+  }finally{f.dispose();}
+});

@@ -7,7 +7,8 @@ const profiles=Object.freeze({
   masonry:Object.freeze({color:0x66655a,mark:0x6b6456,tint:[.40,.38,.33],sparks:1,chips:5,dust:2,stretch:1.3,restitution:.19,friction:.46,cue:'wall-chip'}),
   steel:Object.freeze({color:0x646967,mark:0x737a73,tint:[.25,.26,.25],sparks:8,chips:2,dust:1,stretch:2.4,restitution:.34,friction:.22,cue:'impact-steel'}),
   wood:Object.freeze({color:0x866343,mark:0x6b4b32,tint:[.44,.32,.23],sparks:0,chips:6,dust:2,stretch:3.1,restitution:.12,friction:.52,cue:'impact-wood'}),
-  canvas:Object.freeze({color:0x77715c,mark:0x5b5343,tint:[.48,.43,.34],sparks:0,chips:3,dust:2,stretch:1.1,restitution:.06,friction:.67,cue:'impact-canvas'})
+  canvas:Object.freeze({color:0x77715c,mark:0x5b5343,tint:[.48,.43,.34],sparks:0,chips:3,dust:2,stretch:1.1,restitution:.06,friction:.67,cue:'impact-canvas'}),
+  water:Object.freeze({color:0x819898,mark:0,tint:[.43,.54,.55],sparks:0,chips:0,dust:0,stretch:1.4,restitution:0,friction:.85,cue:'step-water'})
 });
 export function surfaceProfile(material){return profiles[material]||profiles.masonry;}
 
@@ -49,7 +50,7 @@ export function describeSurface(box,origin,ray,distance){
   return {normal,tangent,incidence,clearance:Math.max(0,clearance),material:box.soundMaterial||'masonry'};
 }
 export function impactMark(contact,weapon){
-  if(!contact||contact.clearance<.012)return null;
+  if(!contact||contact.material==='water'||contact.clearance<.012)return null;
   const profile=surfaceProfile(contact.material);
   const stretch=1+(1-contact.incidence)*1.35,base=weapon==='shotgun'?.026:.036;
   const radius=Math.min(base*(.85+contact.incidence*.28),contact.clearance*.80/stretch);
@@ -63,4 +64,10 @@ export function surfaceScatter(contact,random=Math.random){
   return unit({x:n.x*(.65+random()*.55)+t.x*(glance*.85+lateral)+b.x*across,
     y:n.y*(.85)+t.y*(glance*.85+lateral)+b.y*across,
     z:n.z*(.85)+t.z*(glance*.85+lateral)+b.z*across},n);
+}
+
+export function fragmentContactResponse(material,normalSpeed){
+  const profile=surfaceProfile(material),speed=clamp(Number.isFinite(normalSpeed)?normalSpeed:0,0,8.5);
+  return {restitution:speed>.65?profile.restitution:0,friction:profile.friction,cue:profile.cue,
+    level:clamp(.08+speed*.026,.08,.30),rate:clamp(1.12-speed*.035,.78,1.12)};
 }

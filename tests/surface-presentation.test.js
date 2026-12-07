@@ -35,3 +35,16 @@ test('surface marks obey quality caps, deduplicate bursts and disappear with des
     actors.update(0,{});assert.equal(actors.surfaceMarks.mesh.count,actors.surfaceMarks.limit);
   }finally{actors.dispose();}
 });
+
+test('water strikes leave a transient ripple but no permanent surface mark',()=>{
+  const events=[],actors=new ActorSystem(new THREE.Scene(),{gore:false,onContact:e=>events.push(e)});
+  try{
+    actors._surfaceStrike({...trace('water'),end:{x:0,y:-.95,z:0}},'pistol');
+    assert.equal(actors.surfaceMarks.marks.length,0);
+    assert.ok(actors.shockwaves.some(s=>s.water));
+    actors._fragmentContact({type:'fragmentcontact',material:'water',speed:3,x:0,y:-.95,z:0});
+    assert.equal(events.length,1);
+    for(let i=0;i<8;i++)actors.update(.1,{});
+    assert.equal(actors.shockwaves.length,0);
+  }finally{actors.dispose();}
+});

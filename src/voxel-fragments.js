@@ -1,5 +1,6 @@
 import * as THREE from '../vendor/three.module.js';
 import { clusterBounds, contactImpulse, segmentSphere, voxelProjection, allocateFragmentCells, prioritizeFragmentCells } from './fragment-dynamics.js';
+import { fragmentContactResponse } from './surface-response.js';
 
 /* Bounded cosmetic rigid voxel clusters. They never affect damage or score. */
 const CAPACITY=960, MAX_PIECES=38;
@@ -13,7 +14,7 @@ const one=new THREE.Vector3(1,1,1), color=new THREE.Color();
 
 export class VoxelFragments {
   constructor(scene,simulation,quality='high'){
-    this.scene=scene;this.simulation=simulation;this.pieces=[];this.clock=0;this.serial=0;this.lastPlayer=null;this.layoutDirty=true;this.matrixDirty=true;
+    this.scene=scene;this.simulation=simulation;this.pieces=[];this.clock=0;this.serial=0;this.lastPlayer=null;this.layoutDirty=true;this.matrixDirty=true;this.contacts=[];
     this.geometry=new THREE.BoxGeometry(1,1,1);
     this.material=new THREE.MeshStandardMaterial({roughness:.71,metalness:.03});
     this.mesh=new THREE.InstancedMesh(this.geometry,this.material,CAPACITY);
@@ -27,6 +28,7 @@ export class VoxelFragments {
     this.limit=quality==='low'?14:MAX_PIECES;
     this.cellLimit=quality==='low'?15:42;
     this.renderLimit=quality==='low'?210:CAPACITY;
+    this.contactLimit=quality==='low'?2:4;
     while(this.pieces.length>this.limit)this.pieces.shift();
     this.layoutDirty=true;this.matrixDirty=true;
   }
@@ -66,12 +68,13 @@ export class VoxelFragments {
       const shape=clusterBounds(cells);
       this.layoutDirty=true;this.matrixDirty=true;
       this.pieces.push({id:++this.serial,name:part.name,position:p,velocity,angular,orientation:new THREE.Quaternion(),cells:prioritizeFragmentCells(cells),
-        shape,radius:shape.radius,mass:shape.mass,life:5.6+Math.random()*2.2,rest:false,age:0,quiet:0,supportClock:0,generation:0,strikes:0,scuffAt:-Infinity});
+        shape,radius:shape.radius,mass:shape.mass,life:5.6+Math.random()*2.2,rest:false,age:0,quiet:0,supportClock:0,generation:0,strikes:0,scuffAt:-Infinity,contactAt:-Infinity});
     }
   }
   disturb(event){
     const split=[];
     for(const p of this.pieces){
+      if(p.sinking)continue;
       vec.set(p.position.x-event.x,p.position.y-event.y,p.position.z-event.z);
       const d=vec.length(), radius=event.radius||6.2;
       if(d>=radius)continue;
@@ -121,7 +124,7 @@ export class VoxelFragments {
       offset.fromArray(proxy.offset).applyQuaternion(p.orientation);
       center.copy(p.position).add(offset);
       const hit=this.simulation.sweepEnvironment(center,delta,proxy.radius,false,true);
-      if(hit&&(!first||hit.t<first.t||hit.t===first.t&&(hit.depth||0)>(first.depth||0)))first={...hit,lever:offset.clone()};
+      if(hit&&(!first||hit.t<first.t||hit.t===first.t&&(hit.depth||0)>(first.depth||0)))first={...hit,lever:offset.clone(),proxyRadius:proxy.radius};
     }
     return first;
   }
@@ -138,14 +141,31 @@ export class VoxelFragments {
     const hit=this._sweep(p,travel.set(0,-.035,0));
     return !!(hit&&(hit.normal?.y>.7||hit.axis==='y'&&hit.sign===1));
   }
-  _contact(p,n,lever){
+  _queueContact(p,n,lever,radius,material,speed){
+    if(speed<(material==='water'?.55:1.1)||this.clock-p.contactAt<.18)return;
+    p.contactAt=this.clock;
+    const x=p.position.x+(lever?.x||0)-n.x*radius,
+      y=p.position.y+(lever?.y||0)-n.y*radius,z=p.position.z+(lever?.z||0)-n.z*radius;
+    const event={type:'fragmentcontact',id:p.id,material,speed,mass:p.mass,x,y,z,normal:{x:n.x,y:n.y,z:n.z}};
+    this.contacts.push(event);
+    this.contacts.sort((a,b)=>b.speed*Math.sqrt(b.mass)-a.speed*Math.sqrt(a.mass));
+    if(this.contacts.length>this.contactLimit)this.contacts.length=this.contactLimit;
+  }
+  drainContacts(){const out=this.contacts;this.contacts=[];return out;}
+  _contact(p,n,lever,material='masonry',radius=0){
     const velocity=p.velocity,into=-velocity.dot(n);
     if(into<=0)return;
-    // Separate normal restitution from surface friction. Offset contacts
-    // exchange some translation for spin rather than a uniform rebound.
-    velocity.addScaledVector(n,into*(into>.65?1.26:1));
+    this._queueContact(p,n,lever,radius,material,into);
+    const response=fragmentContactResponse(material,into);
+    if(material==='water'&&n.y>.65){
+      p.sinking=true;p.rest=false;p.life=Math.min(p.life,.55);
+      velocity.multiplyScalar(.18);velocity.y=-.35;p.angular.multiplyScalar(.25);
+      return;
+    }
+    // Separate material response and off-center torque from the normal impulse.
+    velocity.addScaledVector(n,into*(1+response.restitution));
     tangent.copy(velocity).addScaledVector(n,-velocity.dot(n));
-    velocity.addScaledVector(tangent,-.32);
+    velocity.addScaledVector(tangent,-response.friction);
     if(lever){
       torque.crossVectors(lever,n).multiplyScalar(Math.min(6,into*4)/(Math.max(.055,p.radius)));
       p.angular.add(torque).clampLength(0,16);
@@ -154,6 +174,7 @@ export class VoxelFragments {
   }
   step(p,dt){
     if(dt<=0)return;
+    if(p.sinking){this.matrixDirty=true;p.position.addScaledVector(p.velocity,dt);return;}
     if(p.rest){
       p.supportClock+=dt;
       if(p.supportClock<.25)return;
@@ -173,7 +194,8 @@ export class VoxelFragments {
       if(!hit)break;
       const n=hit.normal||{x:0,y:0,z:0};if(hit.axis)n[hit.axis]=hit.sign;
       normal.set(n.x,n.y,n.z);
-      this._contact(p,normal,hit.lever);
+      this._contact(p,normal,hit.lever,hit.surface?.soundMaterial||'masonry',hit.proxyRadius||0);
+      if(p.sinking)return;
       position.addScaledVector(normal,hit.overlapping?Math.min(.22,(hit.depth||0)+.001):.001);
       if(normal.y>.7)grounded=true;
       remaining*=1-Math.max(.01,hit.t);
@@ -227,9 +249,9 @@ export class VoxelFragments {
     // reject distant pairs before the narrower contact search.
     for(const p of this.pieces)if(p.age>=.13)this._syncPairProxies(p);
     for(let i=0;i<this.pieces.length;i++){
-      const a=this.pieces[i];if(a.age<.13)continue;
+      const a=this.pieces[i];if(a.age<.13||a.sinking)continue;
       for(let j=i+1;j<this.pieces.length;j++){
-        const b=this.pieces[j];if(b.age<.13||a.rest&&b.rest)continue;
+        const b=this.pieces[j];if(b.age<.13||b.sinking||a.rest&&b.rest)continue;
         if(a.worldCenter.distanceToSquared(b.worldCenter)>(a.radius+b.radius)**2)continue;
         let best=null;
         for(let ia=0;ia<a.worldProxies.length;ia++)for(let ib=0;ib<b.worldProxies.length;ib++){
@@ -267,7 +289,7 @@ export class VoxelFragments {
       if(!trace.origin||!trace.end)continue;
       let nearest=null,limit=Infinity;
       for(const p of this.pieces){
-        if(p.age<.12)continue;
+        if(p.age<.12||p.sinking)continue;
         for(const proxy of p.shape.proxies){
           center.fromArray(proxy.offset).applyQuaternion(p.orientation).add(p.position);
           const t=segmentSphere(trace.origin,trace.end,center,proxy.radius);
@@ -299,7 +321,7 @@ export class VoxelFragments {
     let budget=3;
     for(const p of this.pieces){
       if(budget<=0)break;
-      if(p.age<.22||this.clock-p.scuffAt<.28||p.position.y>.40||Math.hypot(p.velocity.x,p.velocity.z)>2.2)continue;
+      if(p.sinking||p.age<.22||this.clock-p.scuffAt<.28||p.position.y>.40||Math.hypot(p.velocity.x,p.velocity.z)>2.2)continue;
       const radius=.23+Math.min(.18,p.radius*.65);
       const t=segmentSphere({x:old.x,y:p.position.y,z:old.z},{x:player.x,y:p.position.y,z:player.z},p.position,radius);
       if(t===null)continue;
@@ -316,7 +338,7 @@ export class VoxelFragments {
   }
 
   update(dt,player){
-    dt=clamp(Number.isFinite(dt)?dt:0,0,.1);this.clock+=dt;
+    dt=clamp(Number.isFinite(dt)?dt:0,0,.1);this.clock+=dt;this.contacts.length=0;
     if(dt>0)this.scuff(player);
     else this.lastPlayer=player&&Number.isFinite(player.x)&&Number.isFinite(player.z)?{x:player.x,z:player.z}:null;
     for(let i=this.pieces.length-1;i>=0;i--){
@@ -351,6 +373,6 @@ export class VoxelFragments {
     }
     this.layoutDirty=false;this.matrixDirty=false;
   }
-  reset(){this.pieces.length=0;this.clock=0;this.serial=0;this.lastPlayer=null;this.layoutDirty=true;this.matrixDirty=true;this.mesh.count=0;this.mesh.visible=false;}
+  reset(){this.pieces.length=0;this.contacts.length=0;this.clock=0;this.serial=0;this.lastPlayer=null;this.layoutDirty=true;this.matrixDirty=true;this.mesh.count=0;this.mesh.visible=false;}
   dispose(){this.reset();this.scene.remove(this.mesh);this.mesh.dispose();this.geometry.dispose();this.material.dispose();}
 }

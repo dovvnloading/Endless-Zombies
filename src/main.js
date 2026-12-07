@@ -775,7 +775,7 @@ async function boot(){
     const texturesReady=new Promise(resolve=>{THREE.DefaultLoadingManager.onLoad=resolve;});
     world=new BunkerWorld(engine.scene,{quality:settings.quality,gore:settings.gore});
     audio=new AudioEngine();sim=new Simulation({onEvent:onGameEvent,world:world.collision});
-    actors=new ActorSystem(engine.scene,{quality:settings.quality,gore:settings.gore,simulation:sim});weaponView=new WeaponView(engine.camera,engine.viewScene);
+    actors=new ActorSystem(engine.scene,{quality:settings.quality,gore:settings.gore,simulation:sim,onContact:event=>audio?.event(event)});weaponView=new WeaponView(engine.camera,engine.viewScene);
     shotDirection=new THREE.Vector3();shotOrigin=new THREE.Vector3();
     flashlight=new THREE.SpotLight(0xdce8db);flashlight.position.set(.09,-.06,.05);flashlight.castShadow=false;
     flashTarget=new THREE.Object3D();flashTarget.position.set(0,-.75,-25);engine.camera.add(flashlight,flashTarget);flashlight.target=flashTarget;flashlight.intensity=0;

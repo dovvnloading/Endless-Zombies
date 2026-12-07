@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {describeSurface,impactMark,surfaceProfile,surfaceScatter} from '../src/surface-response.js';
+import {describeSurface,impactMark,surfaceProfile,surfaceScatter,fragmentContactResponse} from '../src/surface-response.js';
 import {Simulation} from '../src/simulation.js';
 
 const box={minX:-1,maxX:1,minY:0,maxY:2,minZ:-.15,maxZ:.15,soundMaterial:'wood'};
@@ -37,4 +37,13 @@ test('authoritative world trace carries material, outward normal and dynamic sup
   sim.shoot({origin:{x:0,y:1,z:2},direction:{x:0,y:0,z:-1},aiming:true});
   const next=events.findLast(e=>e.type==='shoot').traces[0];
   assert.equal(next.impact,'range');assert.equal(next.contact,null);
+});
+
+test('fragment contact coefficients respond to surface material and low-speed settling',()=>{
+  const steel=fragmentContactResponse('steel',4),canvas=fragmentContactResponse('canvas',4);
+  assert.ok(steel.restitution>canvas.restitution);
+  assert.ok(steel.friction<canvas.friction);
+  assert.equal(fragmentContactResponse('steel',.2).restitution,0);
+  assert.equal(fragmentContactResponse('water',4).restitution,0);
+  assert.equal(impactMark({material:'water',clearance:1,incidence:1},'pistol'),null);
 });
