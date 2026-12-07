@@ -45,3 +45,39 @@ test('blood drops leave a bounded floor stamp at actual landing, and gore-off cl
     assert.equal(actors.particles.length,0);
   }finally{actors.dispose();}
 });
+
+test('blood particles attach to real vertical surfaces and are removed by the gore setting',()=>{
+  const sim=new Simulation({world:{bounds:{minX:-10,maxX:10,minZ:-10,maxZ:10},obstacles:[
+    {minX:.5,maxX:.6,minZ:-3,maxZ:3,minY:0,maxY:3}
+  ]}});
+  const actors=new ActorSystem(new THREE.Scene(),{simulation:sim});
+  try{
+    actors._particle({x:0,y:1,z:0},{x:6,y:0,z:0},0x701414,.025,2,{blood:true,gravity:0,stamp:true});
+    for(let i=0;i<8;i++)actors._updateParticles(actors.particles,actors.debrisMesh,.025);
+    assert.equal(actors.puddles.length,1);
+    const stain=actors.puddles[0];
+    assert.ok(Math.abs(stain.x-.5)<.015);
+    assert.equal(stain.normal.x,-1);
+    assert.ok(stain.y>.9);
+    actors.update(0,{});
+    const matrix=new THREE.Matrix4();actors.puddleMesh.getMatrixAt(0,matrix);
+    const normal=new THREE.Vector3(0,0,1).transformDirection(matrix);
+    assert.ok(normal.x<-.99,'decal must face outward from wall');
+    actors.setGore(false);assert.equal(actors.puddles.length,0);
+  }finally{actors.dispose();}
+});
+
+test('secondary body contacts and corpse blasts respect quality and gore budgets',()=>{
+  const actors=new ActorSystem(new THREE.Scene(),{quality:'low',gore:false});
+  try{
+    for(let i=0;i<100;i++){
+      actors.event({type:'bodycontact',kind:'floor',x:0,y:.1,z:0,speed:4,normal:{x:0,y:1,z:0}});
+      actors.event({type:'corpseimpact',position:{x:0,y:.25,z:0},direction:{x:1,y:0,z:0},source:'grenade',impactForce:4,exposure:1});
+    }
+    assert.ok(actors.particles.length<=actors.maxParticles);
+    assert.ok(actors.sparks.length<=actors.maxSparks);
+    assert.ok(actors.smoke.length<=actors.maxSmoke);
+    assert.ok(actors.particles.every(p=>!p.blood));
+    assert.equal(actors.puddles.length,0);
+  }finally{actors.dispose();}
+});

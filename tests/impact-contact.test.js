@@ -56,9 +56,23 @@ test('repeated explosions can disturb recent dead bodies but never duplicate kil
   assert.equal(events.filter(e=>e.type==='corpseimpact').length,1);
   assert.ok(events.some(e=>e.type==='bodycontact'&&e.kind==='floor'));
 });
-test('cover blocks body momentum transfer and strongly attenuates corpse blasts',()=>{
+test('cover blocks body momentum transfer',()=>{
   const {sim}=arena([{minX:.45,maxX:.50,minZ:-4,maxZ:4,maxY:3}]),a=creature(sim,0),b=creature(sim,.85);
   shove(a);for(let i=0;i<15;i++)sim._updateEnemies(.04);
   assert.equal(b.impactPhysics,undefined);
   assert.ok(a.x<=.13+1e-6);
+});
+
+test('cover attenuates a secondary blast on a corpse',()=>{
+  function disturb(blocked){
+    const {sim}=arena(blocked?[{minX:-.7,maxX:-.6,minZ:-4,maxZ:4,maxY:3}]:[]);
+    const e=creature(sim,0,0,'shambler',30);
+    sim._damageEnemy(e,100,{source:'pistol',direction:dir});
+    for(let i=0;i<30;i++)sim._updateEnemies(.04);
+    sim._explode({id:20,x:-2,y:.3,z:0});
+    return e.impactPhysics.disturbance?.force||0;
+  }
+  const clear=disturb(false),blocked=disturb(true);
+  assert.ok(clear>1);
+  assert.ok(blocked<clear*.2);
 });

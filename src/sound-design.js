@@ -101,6 +101,13 @@ export function playProductionEvent(audio, event) {
       break;
     }
     case 'kill': audio.play('fall', .39, event, .28); break;
+    case 'bodycontact': {
+      const speed=Math.max(0,Math.min(8.5,event.speed||0));
+      audio.play('fall',.12+speed*.035,event,.14,false,.88+speed*.022);
+      if(event.kind==='wall'&&speed>1.8)audio.play('wall-chip',.12+speed*.017,event,.16);
+      if(event.kind==='body'&&speed>1.4)audio.play('gear',.13+speed*.017,event,.16);
+      break;
+    }
     case 'spawn': audio.play('spawn', .33, event, 2.3); break;
     case 'melee': if (event.hit) audio.play('blade-hit', .44, null, .22); break;
     case 'grenade': audio.play('grenade-cast', .34); break;

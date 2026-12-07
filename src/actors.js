@@ -13,6 +13,8 @@ const SMOKE_VIEW_CENTER = new THREE.Vector3();
 const PARTICLE_VELOCITY = new THREE.Vector3();
 const PARTICLE_DELTA = new THREE.Vector3();
 const BLOOD_DIRECTION = new THREE.Vector3();
+const STAIN_NORMAL = new THREE.Vector3();
+const STAIN_CONTACT = new THREE.Vector3();
 const SPARK_COLOR = new THREE.Color();
 const BLOOD_COLORS = [0x5e0f10, 0x8b2020, 0x381014, 0x70231c];
 const DEBRIS_COLORS = [0x6e6a57, 0x3d4138, 0x8c7b5a];
@@ -234,10 +236,14 @@ export class ActorSystem {
     for (let i = 0; i < count; i++) { if (this.smoke.length >= this.maxSmoke) this.smoke.shift(); const life = 1.2 + Math.random() * 1.5;
       this.smoke.push({ x: pos.x + (Math.random() - .5) * .4 * scale, y: pos.y, z: pos.z + (Math.random() - .5) * .4 * scale, vx: (Math.random() - .5) * .5 * scale, vy: .22 + Math.random() * .6 * scale, vz: (Math.random() - .5) * .5 * scale, size: (.2 + Math.random() * .5) * scale, life, maxLife: life }); }
   }
-  _stain(pos, size, growing = false) {
+  _stain(pos, size, growing = false, normal = null) {
     if (!this.gore || !Number.isFinite(pos.x) || !Number.isFinite(pos.z)) return;
     if (this.puddles.length >= 42) this.puddles.shift();
-    this.puddles.push({ x:pos.x,z:pos.z,size,angle:Math.random()*6.28,age:growing?0:2 });
+    const stain={x:pos.x,z:pos.z,size,angle:Math.random()*6.28,age:growing?0:2};
+    if(normal && Number.isFinite(pos.y)){
+      stain.y=pos.y;stain.normal={x:normal.x||0,y:normal.y||0,z:normal.z||0};
+    }
+    this.puddles.push(stain);
     this.puddlesDirty=true;
   }
   _blood(pos, count = 18, direction, heavy = false, source) {
@@ -293,6 +299,34 @@ export class ActorSystem {
         actor.deathAge = 0; actor.headshot = !!event.headshot;
         syncInfectedHeadScale(actor, this.gore);
       }
+    } else if(event.type==='bodycontact'){
+      const pos=pointFor(event,camera,.3),speed=clamp(event.speed||0,0,8.5);
+      const wall=event.kind==='wall',floor=event.kind==='floor';
+      if(wall||floor)this._smoke(pos,this.quality==='low'?1:Math.min(4,1+Math.ceil(speed*.4)),.3+speed*.045);
+      const normal=event.normal||{x:0,y:1,z:0};
+      if(wall||floor){
+        for(let j=0;j<(this.quality==='low'?2:5);j++){
+          const v=PARTICLE_VELOCITY.set((Math.random()-.5)*1.6+(normal.x||0)*speed*.2,
+            .25+Math.random()*1.2+(normal.y||0)*speed*.12,(Math.random()-.5)*1.6+(normal.z||0)*speed*.2);
+          this._particle(pos,v,DEBRIS_COLORS[j%DEBRIS_COLORS.length],.018+Math.random()*.027,.6+Math.random()*.6,DEBRIS_PARTICLE);
+        }
+      }
+      if(wall&&this.gore&&speed>2.1){
+        // Resolve the actual surface rather than stamping a guessed wall plane.
+        const start={x:pos.x+(normal.x||0)*.12,y:pos.y,z:pos.z+(normal.z||0)*.12};
+        const delta={x:-(normal.x||0)*.24,y:0,z:-(normal.z||0)*.24};
+        const hit=this.simulation?.sweepEnvironment(start,delta,.006);
+        if(hit&&!hit.overlapping){
+          const n=hit.normal||{x:0,y:0,z:0};
+          if(hit.axis)n[hit.axis]=hit.sign;
+          STAIN_CONTACT.set(start.x+delta.x*hit.t-n.x*.003,start.y+delta.y*hit.t-n.y*.003,start.z+delta.z*hit.t-n.z*.003);
+          this._stain(STAIN_CONTACT,Math.min(.19,.06+speed*.015),false,n);
+        }
+      }
+    } else if(event.type==='corpseimpact'){
+      const pos=pointFor(event,camera,.3),force=clamp(event.impactForce||0,0,8.5);
+      this._blood(pos,this.quality==='low'?5:Math.min(18,5+Math.ceil(force*1.5)),event.direction,false,event.source);
+      if((event.exposure??1)>.5)this._smoke(pos,this.quality==='low'?1:3,.38+force*.06);
     } else if (event.type === 'explosion') {
       const pos = pointFor(event, camera, .25); this._sparks(pos, 65, 11); this._smoke(pos, 16, 2.2);
       for (let i = 0; i < 30; i++) {
@@ -407,8 +441,11 @@ export class ActorSystem {
     const t=clamp(actor.deathAge/duration,0,1);
     const fall=Math.sin(t*Math.PI/2);
     const settleTime=Math.max(0,actor.deathAge-duration);
-    const wobble=this.reducedMotion||settleTime>1.1?0:
-      t*Math.sin(settleTime*18)*Math.exp(-settleTime*6)*Math.min(.23,.06+f.force*.018);
+    const disturbance=enemy?.impactPhysics?.disturbance;
+    const secondary=this.reducedMotion||!disturbance||disturbance.age>1?0:
+      Math.sin(disturbance.age*21+.7)*Math.exp(-disturbance.age*6)*Math.min(.30,disturbance.force*.06);
+    const wobble=(this.reducedMotion||settleTime>1.1?0:
+      t*Math.sin(settleTime*18)*Math.exp(-settleTime*6)*Math.min(.23,.06+f.force*.018))+secondary;
     const lift=enemy?.impactPhysics?.lift||0;
     const floorOffset=f.low?(actor.type==='k9'?.14:.075):.17;
     group.position.y=lift+(f.clear?floorOffset*fall:0);
@@ -426,7 +463,11 @@ export class ActorSystem {
       const angle=(name,x,y,z,delay=0)=>{
         const bone=bones[name], rest=start[name];if(!bone||!rest)return;
         const k=Math.sin(clamp((actor.deathAge-delay)/duration,0,1)*Math.PI/2);
-        bone.rotation.set(THREE.MathUtils.lerp(rest.x,x,k)+wobble,THREE.MathUtils.lerp(rest.y,y,k),THREE.MathUtils.lerp(rest.z,z,k));
+        // Offset phase and amplitude by joint: distal limbs lag behind the root.
+        const sign=name.startsWith('left')?-1:1;
+        const trailing=name.endsWith('Hand')||name.endsWith('Foot')?1.35:name.endsWith('Forearm')||name.endsWith('Shin')?1.15:.75;
+        bone.rotation.set(THREE.MathUtils.lerp(rest.x,x,k)+wobble*trailing,
+          THREE.MathUtils.lerp(rest.y,y,k)+secondary*sign*.28,THREE.MathUtils.lerp(rest.z,z,k)+wobble*sign*.22);
       };
       bones.pelvis.position.y=start.pelvis.hip*(1-(f.clear?(f.low?.63:0):.66)*fall);
       angle('torso',f.clear?.04:.44,0,0);
@@ -476,6 +517,13 @@ export class ActorSystem {
         const n = hit.normal || { x:0, y:0, z:0 };
         if (hit.axis) n[hit.axis] = hit.sign;
         const dot = p.vx*n.x + p.vy*n.y + p.vz*n.z;
+        if(p.stamp && p.blood && dot<-.1){
+          // Sphere sweep reports the center; project back to the contact plane.
+          STAIN_CONTACT.set(p.x-n.x*(radius-.003),p.y-n.y*(radius-.003),p.z-n.z*(radius-.003));
+          this._stain(STAIN_CONTACT,clamp(p.size*1.85,.024,.10),false,n);
+          p.stamp=false;
+          this.particlePool.push(p);list[i]=null;continue;
+        }
         p.vx = .72*(p.vx-1.2*dot*n.x); p.vy = .72*(p.vy-1.2*dot*n.y); p.vz = .72*(p.vz-1.2*dot*n.z);
         p.x += n.x*.0001; p.y += n.y*.0001; p.z += n.z*.0001;
         p.spin *= .75;
@@ -626,7 +674,13 @@ export class ActorSystem {
       const p = this.puddles[i];
       if (!this.puddlesDirty && p.age >= 1.875) continue;
       p.age += dt; const scale = p.size * Math.min(1, .25 + p.age * .4);
-      TEMP.position.set(p.x, .056 + i * .00015, p.z); TEMP.rotation.set(-Math.PI / 2, 0, p.angle);
+      if(p.normal){
+        STAIN_NORMAL.set(p.normal.x,p.normal.y,p.normal.z).normalize();
+        TEMP.position.set(p.x,p.y,p.z).addScaledVector(STAIN_NORMAL,.0015+i*.000035);
+        TEMP.quaternion.setFromUnitVectors(FORWARD,STAIN_NORMAL);TEMP.rotateZ(p.angle);
+      }else{
+        TEMP.position.set(p.x, .056 + i * .00015, p.z); TEMP.rotation.set(-Math.PI / 2, 0, p.angle);
+      }
       TEMP.scale.set(scale * 1.5, scale, 1); TEMP.updateMatrix(); this.puddleMesh.setMatrixAt(i, TEMP.matrix);
       growing = true;
     }
