@@ -18,6 +18,9 @@ const SPRAY_ORIGIN = new THREE.Vector3();
 const STAIN_TANGENT = new THREE.Vector3();
 const STAIN_UP = new THREE.Vector3();
 const STAIN_BASIS = new THREE.Matrix4();
+const STAIN_COLOR = new THREE.Color();
+const FRESH_STAIN = new THREE.Color(0x651516);
+const DRY_STAIN = new THREE.Color(0x270b0b);
 const STAIN_NORMAL = new THREE.Vector3();
 const STAIN_CONTACT = new THREE.Vector3();
 const SPARK_COLOR = new THREE.Color();
@@ -67,7 +70,7 @@ function makeSmoke(capacity) {
     -.5,-.5,0, .5,-.5,0, .5,.5,0, -.5,.5,0,
   ], 3));
   geometry.setIndex([0,1,2, 0,2,3]);
-  for (const [name, size] of [['center',3], ['aSize',1], ['aAlpha',1]]) {
+  for (const [name, size] of [['center',3], ['aSize',1], ['aAlpha',1], ['aTint',3]]) {
     geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(capacity*size),size).setUsage(THREE.DynamicDrawUsage));
   }
   geometry.instanceCount = 0;
@@ -76,6 +79,8 @@ function makeSmoke(capacity) {
     vertexShader:`
       attribute vec3 center;
       attribute float aSize, aAlpha;
+      attribute vec3 aTint;
+      varying vec3 vTint;
       varying vec2 vCorner;
       varying float vAlpha;
       void main() {
@@ -86,14 +91,16 @@ function makeSmoke(capacity) {
         gl_Position = projectionMatrix * mv;
         vCorner = position.xy * 2.;
         vAlpha = aAlpha;
+        vTint = aTint;
       }`,
     fragmentShader:`
+      varying vec3 vTint;
       varying vec2 vCorner;
       varying float vAlpha;
       void main() {
         float r = dot(vCorner,vCorner);
         if (r > 1.) discard;
-        gl_FragColor = vec4(.22,.24,.22,pow(1.-r,2.)*vAlpha);
+        gl_FragColor = vec4(vTint,pow(1.-r,2.)*vAlpha);
       }`,
   });
   const mesh = new THREE.Mesh(geometry,material);
@@ -161,8 +168,11 @@ export class ActorSystem {
       shape.closePath(); stains.push(shape);
     }
     this.puddleGeometry = new THREE.ShapeGeometry(stains);
-    this.puddleMaterial = new THREE.MeshStandardMaterial({ color: 0x3a0708, roughness: .26, metalness: .10, transparent: true, opacity: .91, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
-    this.puddleMesh = new THREE.InstancedMesh(this.puddleGeometry, this.puddleMaterial, MAX_STAINS); this.puddleMesh.frustumCulled = false; showInstances(this.puddleMesh, 0); scene.add(this.puddleMesh);
+    this.puddleMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .34, metalness: .06, transparent: true, opacity: .91, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
+    this.puddleMesh = new THREE.InstancedMesh(this.puddleGeometry, this.puddleMaterial, MAX_STAINS); this.puddleMesh.frustumCulled = false;
+    this.puddleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.puddleMesh.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(MAX_STAINS*3).fill(1),3).setUsage(THREE.DynamicDrawUsage);
+    showInstances(this.puddleMesh,0);scene.add(this.puddleMesh);
     this.tracerMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 2.7, .7), transparent: true, opacity: .65, toneMapped: false, depthWrite: false });
     this.tracerMesh = new THREE.InstancedMesh(CUBE, this.tracerMaterial, 16); this.tracerMesh.frustumCulled = false; showInstances(this.tracerMesh, 0); scene.add(this.tracerMesh);
     this.shockGeometry = new THREE.RingGeometry(.76, 1, 36); this.explosionLight = new THREE.PointLight(0xff9c38, 0, 13, 2); this.flashLife = 0; scene.add(this.explosionLight);
@@ -182,7 +192,10 @@ export class ActorSystem {
     this.maxParticles = quality === 'low' ? 180 : MAX_DEBRIS;
     this.maxSparks = quality === 'low' ? 55 : MAX_SPARKS;
     this.maxSmoke = quality === 'low' ? 24 : MAX_SMOKE;
+    this.maxMist = quality === 'low' ? 5 : 16;
     this.maxStains = quality === 'low' ? 52 : MAX_STAINS;
+    let mist=0;
+    for(let i=this.smoke.length-1;i>=0;i--)if(this.smoke[i].mist && ++mist>this.maxMist)this.smoke.splice(i,1);
     if(this.puddles.length>this.maxStains){this.puddles.splice(0,this.puddles.length-this.maxStains);this.puddlesDirty=true;}
     for (const [list, limit] of [[this.particles, this.maxParticles], [this.sparks, this.maxSparks], [this.smoke, this.maxSmoke]]) {
       if (list.length <= limit) continue;
@@ -209,7 +222,10 @@ export class ActorSystem {
     effects.add(new THREE.Mesh(this.smokeMesh.geometry, this.smokeMesh.material));
     return effects;
   }
-  setReducedMotion(value) { this.reducedMotion = !!value; if (value) this.explosionLight.intensity = 0; }
+  setReducedMotion(value) {
+    this.reducedMotion=!!value;
+    if(value){this.explosionLight.intensity=0;this.smoke=this.smoke.filter(p=>!p.mist);}
+  }
   setInfrared(active) {
     this.infrared = active;
     for (const actor of this.actors.values()) actor.mesh.material.color.setScalar(active ? 2.2 : 1);
@@ -223,7 +239,10 @@ export class ActorSystem {
         this.particlePool.push(p);
         return false;
       });
-      this.puddles.length = 0; showInstances(this.puddleMesh, 0);
+      this.puddles.length = 0;showInstances(this.puddleMesh,0);
+      this.smoke=this.smoke.filter(p=>!p.mist);
+      // Immediately clear the packed mist instances, even on a paused frame.
+      this.smokeMesh.geometry.instanceCount=0;this.smokeMesh.visible=false;
     }
     for (const actor of this.actors.values()) syncInfectedSurface(actor, null, this.gore);
   }
@@ -242,13 +261,32 @@ export class ActorSystem {
   }
   _smoke(pos, count, scale = 1) {
     count = Math.min(count, this.maxSmoke);
-    for (let i = 0; i < count; i++) { if (this.smoke.length >= this.maxSmoke) this.smoke.shift(); const life = 1.2 + Math.random() * 1.5;
+    for (let i = 0; i < count; i++) { if (this.smoke.length >= this.maxSmoke) {const mist=this.smoke.findIndex(p=>p.mist);this.smoke.splice(mist<0?0:mist,1);} const life = 1.2 + Math.random() * 1.5;
       this.smoke.push({ x: pos.x + (Math.random() - .5) * .4 * scale, y: pos.y, z: pos.z + (Math.random() - .5) * .4 * scale, vx: (Math.random() - .5) * .5 * scale, vy: .22 + Math.random() * .6 * scale, vz: (Math.random() - .5) * .5 * scale, size: (.2 + Math.random() * .5) * scale, life, maxLife: life }); }
+  }
+  _mist(pos,frame,count,source,force) {
+    if(!this.gore||this.reducedMotion)return;
+    let occupied=this.smoke.reduce((n,p)=>n+(p.mist?1:0),0);
+    count=Math.min(count,this.maxMist);
+    for(let i=0;i<count;i++){
+      if(occupied>=this.maxMist||this.smoke.length>=this.maxSmoke){
+        const oldest=this.smoke.findIndex(p=>p.mist);
+        if(oldest<0)return;
+        this.smoke.splice(oldest,1);occupied--;
+      }
+      const drop=sampleSpray(frame,source,i+1,Math.random,false,force), life=.22+Math.random()*.23;
+      this.smoke.push({x:pos.x,y:pos.y,z:pos.z,vx:drop.velocity.x*.43,vy:drop.velocity.y*.43,vz:drop.velocity.z*.43,
+        size:.085+Math.random()*.13,life,maxLife:life,mist:true});
+      occupied++;
+    }
   }
   _stain(pos, size, growing = false, normal = null, shape = null) {
     if (!this.gore || !Number.isFinite(pos.x) || !Number.isFinite(pos.z)) return;
-    if (this.puddles.length >= this.maxStains) this.puddles.shift();
-    const stain={x:pos.x,z:pos.z,size,angle:Math.random()*6.28,age:growing?0:2};
+    if(this.puddles.length>=this.maxStains){
+      // Retain larger pools rather than allowing a spray of tiny dots to erase them immediately.
+      const small=this.puddles.findIndex(p=>!p.pool);this.puddles.splice(small<0?0:small,1);
+    }
+    const stain={x:pos.x,z:pos.z,size,angle:Math.random()*6.28,age:growing?0:2,wetAge:0,pool:growing};
     if(normal && Number.isFinite(pos.y)){
       stain.y=pos.y;stain.normal={x:normal.x||0,y:normal.y||0,z:normal.z||0};
     }
@@ -267,6 +305,7 @@ export class ActorSystem {
       this._particle(SPRAY_ORIGIN,drop.velocity,BLOOD_COLORS[i%BLOOD_COLORS.length],drop.size,drop.life,{
         ...BLOOD_PARTICLE,gravity:9.8,stretch:drop.stretch,drag:drop.drag,stamp:drop.stamp,alignVelocity:drop.kind!=='bead'});
     }
+    if(count>=8)this._mist(SPRAY_ORIGIN,frame,this.quality==='low'?1:Math.min(4,Math.ceil(count/12)),source,force);
   }
   _sparks(pos, count = 10, speed = 3) {
     count = Math.min(count, this.maxSparks);
@@ -621,10 +660,16 @@ export class ActorSystem {
         this.smoke.splice(i, 1);
         continue;
       }
-      puff.x += puff.vx * dt;
-      puff.y += puff.vy * dt;
-      puff.z += puff.vz * dt;
-      puff.size += dt * .35;
+      if(puff.mist){
+        const decay=Math.exp(-dt*6),factor=(1-decay)/6;
+        const delta=PARTICLE_DELTA.set(puff.vx*factor,puff.vy*factor,puff.vz*factor);
+        const hit=this.simulation?.sweepEnvironment(puff,delta,.018,true);
+        if(hit){this.smoke.splice(i,1);continue;}
+        puff.x+=delta.x;puff.y=Math.max(.06,puff.y+delta.y);puff.z+=delta.z;
+        puff.vx*=decay;puff.vy*=decay;puff.vz*=decay;puff.size+=dt*.62;
+      }else{
+        puff.x+=puff.vx*dt;puff.y+=puff.vy*dt;puff.z+=puff.vz*dt;puff.size+=dt*.35;
+      }
     }
     const cull = camera && this.smoke.length > 0;
     if (cull) {
@@ -635,7 +680,7 @@ export class ActorSystem {
       }
     }
     const geometry = this.smokeMesh.geometry;
-    const { center, aSize, aAlpha } = geometry.attributes;
+    const { center, aSize, aAlpha, aTint } = geometry.attributes;
     let visible = 0;
     for (const puff of this.smoke) {
       if (cull && camera.isPerspectiveCamera) {
@@ -649,14 +694,17 @@ export class ActorSystem {
       }
       center.setXYZ(visible, puff.x, puff.y, puff.z);
       aSize.setX(visible, puff.size);
-      aAlpha.setX(visible, Math.sin(Math.PI * puff.life / puff.maxLife) * .25);
+      aAlpha.setX(visible,Math.sin(Math.PI*puff.life/puff.maxLife)*(puff.mist?.40:.25));
+      if(puff.mist)aTint.setXYZ(visible,.34,.032,.041);
+      else aTint.setXYZ(visible,.22,.24,.22);
       visible++;
     }
     geometry.instanceCount = visible;
     this.smokeMesh.visible = visible > 0;
     uploadPrefix(center, visible);
     uploadPrefix(aSize, visible);
-    uploadPrefix(aAlpha, visible);
+    uploadPrefix(aAlpha,visible);
+    uploadPrefix(aTint,visible);
   }
   update(dt, { enemies = [], projectiles = [], pickups = [], player, time } = {}, camera) {
     dt = clamp(dt, 0, .1); this.time = Number.isFinite(time) ? time : this.time + dt;
@@ -686,11 +734,17 @@ export class ActorSystem {
     for (let i = 0; i < corpses.length; i++) { const actor = corpses[i]; if (actor.deathAge > 8.2 || corpses.length - i > limit) { this.scene.remove(actor.group); actor.dispose(); this.actors.delete(actor.id); if (simulationIds.has(actor.id)) this.retired.add(actor.id); } }
     this._updateParticles(this.particles, this.debrisMesh, dt); this._updateParticles(this.sparks, this.sparkMesh, dt);
     this._updateSmoke(dt, camera);
-    let growing = this.puddlesDirty;
-    for (let i = 0; i < this.puddles.length; i++) {
-      const p = this.puddles[i];
-      if (!this.puddlesDirty && p.age >= 1.875) continue;
-      p.age += dt; const scale = p.size * Math.min(1, .25 + p.age * .4);
+    let growing=this.puddlesDirty, tintDirty=this.puddlesDirty;
+    for(let i=0;i<this.puddles.length;i++){
+      const p=this.puddles[i];
+      const wetAge=p.wetAge||0;
+      p.wetAge=Math.min(24,wetAge+dt);
+      if(this.puddlesDirty||p.wetAge!==wetAge){
+        STAIN_COLOR.copy(FRESH_STAIN).lerp(DRY_STAIN,Math.min(1,p.wetAge/24));
+        this.puddleMesh.setColorAt(i,STAIN_COLOR);tintDirty=true;
+      }
+      if(!this.puddlesDirty&&p.age>=1.875)continue;
+      p.age+=dt;const scale=p.size*Math.min(1,.25+p.age*.4);
       if(p.normal){
         STAIN_NORMAL.set(p.normal.x,p.normal.y,p.normal.z).normalize();
         TEMP.position.set(p.x,p.y,p.z).addScaledVector(STAIN_NORMAL,.0015+i*.000035);
@@ -707,7 +761,8 @@ export class ActorSystem {
       growing = true;
     }
     showInstances(this.puddleMesh, this.gore ? this.puddles.length : 0);
-    if (growing) uploadPrefix(this.puddleMesh.instanceMatrix, this.puddleMesh.count);
+    if(growing)uploadPrefix(this.puddleMesh.instanceMatrix,this.puddleMesh.count);
+    if(tintDirty)uploadPrefix(this.puddleMesh.instanceColor,this.puddleMesh.count);
     this.puddlesDirty = false;
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const tracer = this.tracers[i]; tracer.life -= dt;

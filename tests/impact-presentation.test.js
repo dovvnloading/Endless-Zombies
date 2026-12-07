@@ -81,3 +81,55 @@ test('secondary body contacts and corpse blasts respect quality and gore budgets
     assert.equal(actors.puddles.length,0);
   }finally{actors.dispose();}
 });
+
+test('fine impact mist shares a bounded tinted smoke buffer and clears when gore is disabled',()=>{
+  const actors=new ActorSystem(new THREE.Scene(),{quality:'high'});
+  try{
+    const pos=new THREE.Vector3(0,1,-2),direction={x:0,y:0,z:1};
+    actors._smoke(pos,3);
+    for(let i=0;i<50;i++)actors._blood(pos,24,direction,true,'pistol',{x:0,y:0,z:-1},3);
+    assert.ok(actors.smoke.filter(p=>p.mist).length<=actors.maxMist);
+    assert.equal(actors.smoke.filter(p=>!p.mist).length,3);
+    actors.update(.03,{});
+    const tint=actors.smokeMesh.geometry.attributes.aTint;
+    assert.ok(tint.updateRanges[0].count>0);
+    assert.ok(actors.smoke.some(p=>p.mist));
+    actors.setQuality('low');
+    assert.ok(actors.smoke.filter(p=>p.mist).length<=actors.maxMist);
+    actors.setGore(false);
+    assert.equal(actors.smoke.filter(p=>p.mist).length,0);
+    assert.equal(actors.smoke.filter(p=>!p.mist).length,3);
+    assert.equal(actors.smokeMesh.visible,false);
+  }finally{actors.dispose();}
+});
+
+test('persistent stains dry in color, retain large pools, and respect quality changes',()=>{
+  const actors=new ActorSystem(new THREE.Scene(),{quality:'high'});
+  try{
+    actors._stain({x:0,z:0},.4,true);
+    actors.update(.03,{});
+    const fresh=new THREE.Color();actors.puddleMesh.getColorAt(0,fresh);
+    for(let i=0;i<30;i++)actors.update(.1,{});
+    const older=new THREE.Color();actors.puddleMesh.getColorAt(0,older);
+    assert.ok(older.r<fresh.r);
+    for(let i=0;i<200;i++)actors._stain({x:i*.02,z:1},.04,false);
+    assert.equal(actors.puddles.length,actors.maxStains);
+    assert.equal(actors.puddles[0].pool,true);
+    actors.setQuality('low');
+    actors.update(0,{});
+    assert.ok(actors.puddleMesh.count<=actors.maxStains);
+    actors.reset();assert.equal(actors.puddleMesh.count,0);
+  }finally{actors.dispose();}
+});
+
+test('rendered streaks follow velocity rather than their initial random orientation',()=>{
+  const actors=new ActorSystem(new THREE.Scene());
+  try{
+    actors._particle({x:0,y:1,z:0},{x:4,y:0,z:0},0x701414,.03,1,
+      {blood:true,gravity:0,drag:2,stretch:2.5,alignVelocity:true});
+    actors._updateParticles(actors.particles,actors.debrisMesh,.03);
+    const matrix=new THREE.Matrix4();actors.debrisMesh.getMatrixAt(0,matrix);
+    const direction=new THREE.Vector3(0,0,1).transformDirection(matrix);
+    assert.ok(direction.x>.99);
+  }finally{actors.dispose();}
+});
