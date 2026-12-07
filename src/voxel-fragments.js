@@ -1,5 +1,5 @@
 import * as THREE from '../vendor/three.module.js';
-import { clusterBounds, contactImpulse, segmentSphere, voxelProjection } from './fragment-dynamics.js';
+import { clusterBounds, contactImpulse, segmentSphere, voxelProjection, allocateFragmentCells, prioritizeFragmentCells } from './fragment-dynamics.js';
 
 /* Bounded cosmetic rigid voxel clusters. They never affect damage or score. */
 const CAPACITY=960, MAX_PIECES=38;
@@ -65,7 +65,7 @@ export class VoxelFragments {
       const angular=new THREE.Vector3(Math.random()-.5,Math.random()-.5,Math.random()-.5).normalize().multiplyScalar(blast?6+Math.random()*8:3+Math.random()*7);
       const shape=clusterBounds(cells);
       this.layoutDirty=true;this.matrixDirty=true;
-      this.pieces.push({id:++this.serial,name:part.name,position:p,velocity,angular,orientation:new THREE.Quaternion(),cells,
+      this.pieces.push({id:++this.serial,name:part.name,position:p,velocity,angular,orientation:new THREE.Quaternion(),cells:prioritizeFragmentCells(cells),
         shape,radius:shape.radius,mass:shape.mass,life:5.6+Math.random()*2.2,rest:false,age:0,quiet:0,supportClock:0,generation:0,strikes:0,scuffAt:-Infinity});
     }
   }
@@ -101,7 +101,8 @@ export class VoxelFragments {
       });
       const shape=clusterBounds(localCells);
       const direction=new THREE.Vector3();direction.setComponent(major,i===0?-1:1);direction.applyQuaternion(p.orientation);
-      return {...p,id:++this.serial,name:p.name+'.'+i,cells:localCells,shape,radius:shape.radius,mass:shape.mass,
+      return {...p,id:++this.serial,name:p.name+'.'+i,cells:prioritizeFragmentCells(localCells),shape,radius:shape.radius,mass:shape.mass,
+        worldProxies:null,worldCenter:null,
         position,velocity:p.velocity.clone().addScaledVector(direction,.72).clampLength(0,8.5),
         angular:p.angular.clone().addScaledVector(direction,1.2).clampLength(0,16),orientation:p.orientation.clone(),
         rest:false,quiet:0,generation:1,strikes:0,age:0};
@@ -214,26 +215,45 @@ export class VoxelFragments {
     }else p.quiet=0;
   }
 
+  _syncPairProxies(p){
+    p.worldCenter??=new THREE.Vector3();
+    p.worldCenter.fromArray(p.shape.center).applyQuaternion(p.orientation).add(p.position);
+    p.worldProxies??=p.shape.proxies.map(()=>new THREE.Vector3());
+    for(let i=0;i<p.shape.proxies.length;i++)
+      p.worldProxies[i].fromArray(p.shape.proxies[i].offset).applyQuaternion(p.orientation).add(p.position);
+  }
   _pairContacts(){
-    // Same-burst geometry is initially overlapping. Give it a brief expansion
-    // window, then transfer only approaching momentum, never score or damage.
+    // Cache transformed proxies once per substep; the cheap cluster bounds
+    // reject distant pairs before the narrower contact search.
+    for(const p of this.pieces)if(p.age>=.13)this._syncPairProxies(p);
     for(let i=0;i<this.pieces.length;i++){
       const a=this.pieces[i];if(a.age<.13)continue;
       for(let j=i+1;j<this.pieces.length;j++){
         const b=this.pieces[j];if(b.age<.13||a.rest&&b.rest)continue;
-        pairA.fromArray(a.shape.center).applyQuaternion(a.orientation).add(a.position);
-        pairB.fromArray(b.shape.center).applyQuaternion(b.orientation).add(b.position);
-        pairNormal.subVectors(pairB,pairA);
-        const d=pairNormal.length(),radius=Math.min(.30,a.radius*.7)+Math.min(.30,b.radius*.7);
-        if(d<.001||d>=radius)continue;
-        pairNormal.multiplyScalar(1/d);
-        const speed=(b.velocity.x-a.velocity.x)*pairNormal.x+(b.velocity.y-a.velocity.y)*pairNormal.y+(b.velocity.z-a.velocity.z)*pairNormal.z;
-        if(speed>-.12)continue;
-        const ia=1/a.mass,ib=1/b.mass,impulse=contactImpulse(speed,ia,ib,.20);
-        a.velocity.addScaledVector(pairNormal,-impulse*ia);
-        b.velocity.addScaledVector(pairNormal,impulse*ib);
-        a.angular.add(torque.set(pairNormal.z,0,-pairNormal.x).multiplyScalar(impulse*ia*.25)).clampLength(0,16);
-        b.angular.add(torque.set(-pairNormal.z,0,pairNormal.x).multiplyScalar(impulse*ib*.25)).clampLength(0,16);
+        if(a.worldCenter.distanceToSquared(b.worldCenter)>(a.radius+b.radius)**2)continue;
+        let best=null;
+        for(let ia=0;ia<a.worldProxies.length;ia++)for(let ib=0;ib<b.worldProxies.length;ib++){
+          const ca=a.worldProxies[ia],cb=b.worldProxies[ib];
+          const radius=a.shape.proxies[ia].radius+b.shape.proxies[ib].radius;
+          pairNormal.subVectors(cb,ca);
+          const d=pairNormal.length();
+          if(d>=radius||d<.001)continue;
+          pairNormal.multiplyScalar(1/d);
+          const speed=(b.velocity.x-a.velocity.x)*pairNormal.x+(b.velocity.y-a.velocity.y)*pairNormal.y+(b.velocity.z-a.velocity.z)*pairNormal.z;
+          if(speed>-.12)continue;
+          const depth=radius-d;
+          if(!best||depth>best.depth)best={ca,cb,depth,speed,normal:pairNormal.clone()};
+        }
+        if(!best)continue;
+        // Conservative proxy envelopes can touch across a very thin solid.
+        // Do not transfer momentum through actual environment cover.
+        if(this.simulation?._blastClear&&!this.simulation._blastClear(best.ca,best.cb))continue;
+        const n=best.normal,ia=1/a.mass,ib=1/b.mass,impulse=contactImpulse(best.speed,ia,ib,.20);
+        a.velocity.addScaledVector(n,-impulse*ia).clampLength(0,8.5);
+        b.velocity.addScaledVector(n,impulse*ib).clampLength(0,8.5);
+        pairA.subVectors(best.ca,a.position);pairB.subVectors(best.cb,b.position);
+        a.angular.add(torque.crossVectors(pairA,n).multiplyScalar(-impulse*ia*1.5/Math.max(.055,a.radius))).clampLength(0,16);
+        b.angular.add(torque.crossVectors(pairB,n).multiplyScalar(impulse*ib*1.5/Math.max(.055,b.radius))).clampLength(0,16);
         a.rest=b.rest=false;a.quiet=b.quiet=0;
       }
     }
@@ -247,14 +267,17 @@ export class VoxelFragments {
       if(!trace.origin||!trace.end)continue;
       let nearest=null,limit=Infinity;
       for(const p of this.pieces){
-        if(touched.has(p)||p.age<.12)continue;
+        if(p.age<.12)continue;
         for(const proxy of p.shape.proxies){
           center.fromArray(proxy.offset).applyQuaternion(p.orientation).add(p.position);
           const t=segmentSphere(trace.origin,trace.end,center,proxy.radius);
-          if(t!==null&&t<limit){nearest=p;limit=t;}
+          if(t!==null&&t<limit){
+            if(trace.impact==='world'&&this.simulation?._blastClear&&!this.simulation._blastClear(trace.origin,center))continue;
+            nearest=p;limit=t;
+          }
         }
       }
-      if(!nearest)continue;
+      if(!nearest||touched.has(nearest))continue;
       touched.add(nearest);
       vec.set(trace.end.x-trace.origin.x,trace.end.y-trace.origin.y,trace.end.z-trace.origin.z).normalize();
       const kick=clamp(.7/nearest.mass,.35,2.7);
@@ -307,11 +330,15 @@ export class VoxelFragments {
       if(dt>0)this._pairContacts();
     }
     if(!this.layoutDirty&&!this.matrixDirty)return;
+    if(this.layoutDirty){
+      const counts=allocateFragmentCells(this.pieces.map(p=>p.cells.length).reverse(),this.renderLimit,this.cellLimit);
+      for(let i=0;i<this.pieces.length;i++)this.pieces[i].visibleCells=counts[this.pieces.length-1-i];
+    }
     let count=0;
     for(let i=this.pieces.length-1;i>=0;i--){
       const p=this.pieces[i],scale=Math.min(1,p.life/.65);
       root.compose(p.position,p.orientation,one.setScalar(scale));
-      for(let k=0;k<Math.min(this.cellLimit,p.cells.length)&&count<this.renderLimit;k++){
+      for(let k=0;k<p.visibleCells&&count<this.renderLimit;k++){
         const cell=p.cells[k];composed.multiplyMatrices(root,cell.matrix);
         this.mesh.setMatrixAt(count,composed);
         if(this.layoutDirty)this.mesh.setColorAt(count,color.setHex(cell.color));count++;

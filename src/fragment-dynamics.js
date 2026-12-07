@@ -64,3 +64,35 @@ export function voxelProjection(cells,x,y,z){
   }
   return cells.length?{min,max}:{min:0,max:0};
 }
+
+// Round-robin allocation prevents active but invisible clusters when a burst
+// exceeds the instance budget. Inputs are already bounded by the piece limit.
+export function allocateFragmentCells(counts,budget,perPiece){
+  const targets=counts.map(n=>Math.max(0,Math.min(perPiece,n|0))),out=targets.map(()=>0);
+  let left=Math.max(0,budget|0);
+  while(left>0){
+    let progress=false;
+    for(let i=0;i<targets.length&&left>0;i++)if(out[i]<targets[i]){out[i]++;left--;progress=true;}
+    if(!progress)break;
+  }
+  return out;
+}
+
+// Keep silhouette extrema in the first few slots when quality reduces the
+// visible cell count. Remaining cells retain their original volume ordering.
+export function prioritizeFragmentCells(cells){
+  if(cells.length<=6)return cells;
+  const selected=new Set();
+  for(let axis=0;axis<3;axis++){
+    let low=Infinity,high=-Infinity,loIndex=0,hiIndex=0;
+    for(let i=0;i<cells.length;i++){
+      const m=cells[i].matrix.elements,h=.5*(Math.abs(m[axis])+Math.abs(m[4+axis])+Math.abs(m[8+axis]));
+      const a=m[12+axis]-h,b=m[12+axis]+h;
+      if(a<low){low=a;loIndex=i;}if(b>high){high=b;hiIndex=i;}
+    }
+    selected.add(loIndex);selected.add(hiIndex);
+  }
+  const order=[...selected];
+  for(let i=0;i<cells.length;i++)if(!selected.has(i))order.push(i);
+  return order.map(i=>cells[i]);
+}

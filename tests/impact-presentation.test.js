@@ -183,3 +183,28 @@ test('corpse rendering uses simulation death age without double-advancing recons
     assert.equal(actor.deathAge,enemy.deathAge);
   }finally{actors.dispose();}
 });
+
+test('spray falls into open recesses instead of painting a nonexistent base plane',()=>{
+  const sim=new Simulation({world:{bounds:{minX:-10,maxX:10,minZ:-10,maxZ:10},
+    floorRecesses:[{minX:-1,maxX:1,minZ:-1,maxZ:1}],
+    shotObstacles:[{minX:-10,maxX:10,minZ:-10,maxZ:10,minY:-.52,maxY:.035}]}});
+  const actors=new ActorSystem(new THREE.Scene(),{simulation:sim});
+  try{
+    actors._particle({x:0,y:.3,z:0},{x:0,y:-2,z:0},0x701414,.025,2,{blood:true,gravity:9.8,stamp:true});
+    for(let i=0;i<8;i++)actors._updateParticles(actors.particles,actors.debrisMesh,.04);
+    assert.equal(actors.puddles.length,0);
+    assert.ok(actors.particles[0].y<-.1);
+  }finally{actors.dispose();}
+});
+test('dynamic barricade deposits disappear with their supporting plank',()=>{
+  const sim=new Simulation({world:{stations:[{id:'fixture',type:'barricade',x:.5,z:0,integrity:1}],
+    shotObstacles:[{barrierId:'fixture',plankIndex:0,minX:.5,maxX:.6,minY:0,maxY:2,minZ:-1,maxZ:1}]}});
+  const actors=new ActorSystem(new THREE.Scene(),{simulation:sim});
+  try{
+    actors._particle({x:0,y:1,z:0},{x:6,y:0,z:0},0x701414,.025,2,{blood:true,gravity:0,stamp:true});
+    for(let i=0;i<8;i++)actors._updateParticles(actors.particles,actors.debrisMesh,.025);
+    assert.equal(actors.puddles.length,1);assert.ok(actors.puddles[0].surface);
+    sim.barricades[0].integrity=0;actors.update(0,{});
+    assert.equal(actors.puddles.length,0);assert.equal(actors.puddleMesh.count,0);
+  }finally{actors.dispose();}
+});

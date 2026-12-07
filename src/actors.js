@@ -292,7 +292,7 @@ export class ActorSystem {
       occupied++;
     }
   }
-  _stain(pos, size, growing = false, normal = null, shape = null) {
+  _stain(pos, size, growing = false, normal = null, shape = null, surface = null) {
     if (!this.gore || !Number.isFinite(pos.x) || !Number.isFinite(pos.z)) return;
     if(this.puddles.length>=this.maxStains){
       // Retain larger pools rather than allowing a spray of tiny dots to erase them immediately.
@@ -303,6 +303,7 @@ export class ActorSystem {
       stain.y=pos.y;stain.normal={x:normal.x||0,y:normal.y||0,z:normal.z||0};
     }
     if(shape){stain.stretch=shape.stretch;stain.tangent=shape.tangent;}
+    if(surface?.barrierId!=null)stain.surface=surface;
     this.puddles.push(stain);
     this.puddlesDirty=true;
   }
@@ -385,7 +386,7 @@ export class ActorSystem {
           const n=hit.normal||{x:0,y:0,z:0};
           if(hit.axis)n[hit.axis]=hit.sign;
           STAIN_CONTACT.set(start.x+delta.x*hit.t-n.x*.003,start.y+delta.y*hit.t-n.y*.003,start.z+delta.z*hit.t-n.z*.003);
-          this._stain(STAIN_CONTACT,Math.min(.19,.06+speed*.015),false,n);
+          this._stain(STAIN_CONTACT,Math.min(.19,.06+speed*.015),false,n,null,hit.surface);
         }
       }
     } else if(event.type==='corpseimpact'){
@@ -498,13 +499,13 @@ export class ActorSystem {
     // Deposit onto a real support under the current pose, including prop tops.
     // Do not paint across an open floor recess or use an arbitrary wall face.
     const start={x:point.x,y:Math.max(.15,point.y+.08),z:point.z};
-    const hit=this.simulation?.sweepEnvironment(start,GROUND_DELTA,.005);
+    const hit=this.simulation?.sweepEnvironment(start,GROUND_DELTA,.005,false,false,true);
     if(hit){
       const n=hit.normal||{x:0,y:0,z:0};
       if(hit.axis)n[hit.axis]=hit.sign;
       if(n.y<.95)return false;
       STAIN_CONTACT.set(start.x,start.y+GROUND_DELTA.y*hit.t-.004,start.z);
-      this._stain(STAIN_CONTACT,size,pool,n,shape);return true;
+      this._stain(STAIN_CONTACT,size,pool,n,shape,hit.surface);return true;
     }
     if(this.simulation?.world?.floorRecesses?.some(r=>start.x>r.minX&&start.x<r.maxX&&start.z>r.minZ&&start.z<r.maxZ))return false;
     if(start.y>1.2)return false;
@@ -651,7 +652,7 @@ export class ActorSystem {
       if(p.blood && p.drag>0){const d=integrateDroplet(p,dt);delta=PARTICLE_DELTA.set(d.x,d.y,d.z);}
       else {p.vy-=p.gravity*dt;delta=PARTICLE_DELTA.set(p.vx*dt,p.vy*dt,p.vz*dt);}
       const radius = p.size * .5 * Math.hypot(1,1,p.stretch);
-      const hit = this.simulation?.sweepEnvironment(p, delta, radius, true);
+      const hit = this.simulation?.sweepEnvironment(p,delta,radius,true,false,true);
       const t = hit?.t ?? 1;
       p.x += delta.x*t; p.y += delta.y*t; p.z += delta.z*t;
       p.rx += p.spin*dt; p.ry += p.spin*.7*dt;
@@ -668,7 +669,7 @@ export class ActorSystem {
           // Sphere sweep reports the center; project back to the contact plane.
           STAIN_CONTACT.set(p.x-n.x*(radius-.003),p.y-n.y*(radius-.003),p.z-n.z*(radius-.003));
           const shape=depositShape({x:p.vx,y:p.vy,z:p.vz},n,p.size);
-          this._stain(STAIN_CONTACT,shape.size,false,n,shape);
+          this._stain(STAIN_CONTACT,shape.size,false,n,shape,hit.surface);
           p.stamp=false;
           this.particlePool.push(p);list[i]=null;continue;
         }
@@ -679,7 +680,8 @@ export class ActorSystem {
       // The old floor clamp never lost energy; settle debris and stamp a few
       // real landing locations instead of placing every stain below the hit.
       const floor=.0395+radius;
-      const onFloor=p.y<=floor+.002 && (p.vy<=0 || hit?.axis==='y' && hit.sign===1);
+      const recess=this.simulation?.world?.floorRecesses?.some(r=>p.x>r.minX&&p.x<r.maxX&&p.z>r.minZ&&p.z<r.maxZ);
+      const onFloor=!recess&&p.y<=floor+.002 && (p.vy<=0 || hit?.axis==='y' && hit.sign===1);
       if(onFloor){
         if(p.stamp && p.blood){
           const n={x:0,y:1,z:0},shape=depositShape({x:p.vx,y:p.vy,z:p.vz},n,p.size);
@@ -690,7 +692,8 @@ export class ActorSystem {
         if(!hit && p.vy<0)p.vy=Math.abs(p.vy)>.8?-p.vy*(p.blood?.12:.28):0;
         p.vx*=.67;p.vz*=.67;p.spin*=.65;
       }
-      p.y=Math.max(floor,p.y);
+      if(!recess)p.y=Math.max(floor,p.y);
+      else if(p.y< -4){this.particlePool.push(p);list[i]=null;}
     }
     // Pack the surviving instances in their original draw order.
     let colorDirty = false, visible = 0;
@@ -839,6 +842,13 @@ export class ActorSystem {
     this.fragments.update(dt,player);
     this._updateParticles(this.particles, this.debrisMesh, dt); this._updateParticles(this.sparks, this.sparkMesh, dt);
     this._updateSmoke(dt, camera);
+    // A removed barricade must not leave its deposits floating in the air.
+    if(this.simulation?._surfaceActive){
+      for(let i=this.puddles.length-1;i>=0;i--){
+        const surface=this.puddles[i].surface;
+        if(surface&&!this.simulation._surfaceActive(surface)){this.puddles.splice(i,1);this.puddlesDirty=true;}
+      }
+    }
     let growing=this.puddlesDirty, tintDirty=this.puddlesDirty;
     for(let i=0;i<this.puddles.length;i++){
       const p=this.puddles[i];

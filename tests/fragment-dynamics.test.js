@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fragmentMass,contactImpulse,segmentSphere,clusterBounds,voxelProjection} from '../src/fragment-dynamics.js';
+import {fragmentMass,contactImpulse,segmentSphere,clusterBounds,voxelProjection,allocateFragmentCells,prioritizeFragmentCells} from '../src/fragment-dynamics.js';
 
 test('fragment mass and contact impulses are bounded and conserve pair momentum',()=>{
   assert.ok(fragmentMass(.01)<fragmentMass(.08));
@@ -40,4 +40,20 @@ test('actual voxel projection avoids inflated support on sparse diagonal cluster
   const proj=voxelProjection(cells,k,-k,0);
   assert.ok(Math.abs(proj.max-.1*k)<1e-9);
   assert.ok(Math.abs(proj.min+.1*k)<1e-9);
+});
+
+test('fragment allocations stay bounded and every active cluster gets representation',()=>{
+  const counts=Array.from({length:38},()=>42);
+  const out=allocateFragmentCells(counts,960,42);
+  assert.equal(out.reduce((a,b)=>a+b,0),960);
+  assert.ok(out.every(n=>n>=25&&n<=26));
+  const small=allocateFragmentCells([2,42,3],20,15);
+  assert.equal(small.reduce((a,b)=>a+b,0),20);assert.equal(small[0],2);assert.equal(small[2],3);
+});
+test('silhouette extrema survive the cell budget before volume-ranked interior details',()=>{
+  const cells=Array.from({length:12},(_,i)=>({id:i,matrix:{elements:[.1,0,0,0,0,.1,0,0,0,0,.1,0,i*.1,0,0,1]}}));
+  const ordered=prioritizeFragmentCells(cells);
+  assert.ok(ordered.slice(0,6).some(c=>c.id===0));
+  assert.ok(ordered.slice(0,6).some(c=>c.id===11));
+  assert.equal(new Set(ordered).size,cells.length);
 });

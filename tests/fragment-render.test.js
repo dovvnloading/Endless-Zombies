@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three.module.js';
 import {VoxelFragments} from '../src/voxel-fragments.js';
+import {Simulation} from '../src/simulation.js';
 
 const basis=[1,0,0,0,1,0,0,0,1];
 const cell=(x=0)=>({x,y:0,z:0,basis,size:[.08,.08,.08],color:0x85766a});
@@ -62,5 +63,41 @@ test('walking through settled fragments nudges them without modifying player sta
     assert.equal(p.rest,false);assert.ok(p.velocity.lengthSq()>0);
     assert.deepEqual(player,{x:.1,z:0});
     const speed=p.velocity.length();f.scuff({x:.2,z:0});assert.equal(p.velocity.length(),speed);
+  }finally{f.dispose();}
+});
+
+test('fragment render budget includes every cluster and static instances do not reupload',()=>{
+  const f=new VoxelFragments(new THREE.Scene(),null);
+  try{
+    for(let i=0;i<38;i++){
+      const p=emit(f,i,1,Array.from({length:42},(_,j)=>cell(j*.002)));
+      p.rest=true;p.supportClock=0;
+    }
+    f.update(0);
+    assert.equal(f.mesh.count,960);assert.ok(f.pieces.every(p=>p.visibleCells>0));
+    const mv=f.mesh.instanceMatrix.version,cv=f.mesh.instanceColor.version;
+    f.update(.04);
+    assert.equal(f.mesh.instanceMatrix.version,mv);assert.equal(f.mesh.instanceColor.version,cv);
+    f.pieces[0].rest=false;f.update(.025);
+    assert.ok(f.mesh.instanceMatrix.version>mv);assert.equal(f.mesh.instanceColor.version,cv);
+  }finally{f.dispose();}
+});
+test('overlapping proxy envelopes do not exchange momentum through thin cover',()=>{
+  const sim=new Simulation({world:{obstacles:[{minX:.052,maxX:.068,minY:0,maxY:1,minZ:-1,maxZ:1}]}});
+  const f=new VoxelFragments(new THREE.Scene(),sim);
+  try{
+    const a=emit(f,0,.2),b=emit(f,.12,.2);
+    a.velocity.x=2;b.rest=true;
+    f._pairContacts();
+    assert.equal(a.velocity.x,2);assert.equal(b.velocity.x,0);assert.equal(b.rest,true);
+  }finally{f.dispose();}
+});
+test('multiple traces in a single burst do not skip the same nearest loose cluster',()=>{
+  const f=new VoxelFragments(new THREE.Scene(),null);
+  try{
+    const a=emit(f,0,.2),b=emit(f,1,.2);
+    const trace={origin:{x:-2,y:.2,z:0},end:{x:2,y:.2,z:0}};
+    assert.equal(f.strikeTraces([trace,trace]),1);
+    assert.ok(a.velocity.x>0);assert.equal(b.velocity.x,0);
   }finally{f.dispose();}
 });

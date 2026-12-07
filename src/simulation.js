@@ -299,7 +299,7 @@ export class Simulation {
     return { nearest, obstacle };
   }
 
-  sweepEnvironment(p, d, radius, detectOverlap = false, fragment = false) {
+  sweepEnvironment(p, d, radius, detectOverlap = false, fragment = false, cosmeticFloor = false) {
     this._ensureCollisionIndex();
     let first = null;
     const end = { x:p.x+d.x, z:p.z+d.z };
@@ -309,14 +309,14 @@ export class Simulation {
           p.y + Math.min(0,d.y) - radius > (box.maxY ?? 4) || !this._surfaceActive(box)) continue;
       // Broad tiled floor is handled by the fragment's actual oriented voxel
       // support, not by an oversized collision proxy; this also respects wells.
-      if(fragment&&baseFloor(box))continue;
+      if((fragment||cosmeticFloor)&&baseFloor(box))continue;
       const hit=(fragment?fragmentPenetration(p,box,radius):null) ||
         (box.radius ? cylinderHit(p,d,box,radius,1) : sweepBox(p,d,box,radius,detectOverlap));
       if(fragment&&hit&&!hit.overlapping&&hit.t<=1e-7){
         const n=hit.normal||{x:hit.axis==='x'?hit.sign:0,y:hit.axis==='y'?hit.sign:0,z:hit.axis==='z'?hit.sign:0};
         if(n.x*d.x+n.y*d.y+n.z*d.z>=-1e-8)continue;
       }
-      if(hit&&(!first||hit.t<first.t||fragment&&hit.t===first.t&&(hit.depth||0)>(first.depth||0)))first=hit;
+      if(hit&&(!first||hit.t<first.t||fragment&&hit.t===first.t&&(hit.depth||0)>(first.depth||0)))first={...hit,surface:box};
     }
     return first;
   }
