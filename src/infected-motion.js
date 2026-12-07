@@ -1,4 +1,5 @@
 import { getAnatomy } from './infected-anatomy.js';
+import { sampleImpactReaction } from './impact-physics.js';
 
 const clamp = (v,a,b) => Math.max(a,Math.min(b,v));
 export const MAX_WOUNDS = 12;
@@ -104,7 +105,8 @@ export function sampleInfectedPose(model, enemy, time = 0) {
     }
   }
   const impact=enemy.lastImpact;
-  if(impact && enemy.impactTime>0){
+  if(enemy.impactPhysics)sampleImpactReaction(model,pose,enemy.impactPhysics);
+  else if(impact && enemy.impactTime>0){
     const recoil=Math.sin(clamp(enemy.impactTime/.24,0,1)*Math.PI*.5)*impact.impulse;
     const hit=pose[impact.bone];
     hit.rx+=impact.nz*recoil*.38; hit.rz-=impact.nx*recoil*.43;

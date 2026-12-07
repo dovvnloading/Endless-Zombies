@@ -1,0 +1,150 @@
+/* DEAD SIGNAL — bounded, deterministic arcade impact physics (AGPL-3.0). */
+const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
+const finite=n=>Number.isFinite(n)?n:0;
+const MASS=Object.freeze({shambler:1,runner:.83,brute:2.35,mutant:1.95,crawler:.75,k9:.72});
+export const MAX_IMPACT_JOINTS=8;
+const MAX_SPEED=8.5;
+
+function capVelocity(state){
+  const speed=Math.hypot(state.vx,state.vz);
+  if(speed>MAX_SPEED){state.vx*=MAX_SPEED/speed;state.vz*=MAX_SPEED/speed;}
+}
+
+// These are game-feel coefficients, not a real-world ballistic model.
+// Pellets contribute individually, but the speed and joint budgets are bounded.
+export function applyInfectedImpact(enemy,amount,{source,contact,direction,headshot=false,exposure=1,lethal=false}={}){
+  if(!Number.isFinite(amount)||amount<=0||(!direction&&!contact))return null;
+  const yaw=finite(enemy.yaw), c=Math.cos(yaw), s=Math.sin(yaw);
+  let dx=finite(direction?.x),dz=finite(direction?.z),dy=finite(direction?.y);
+  if(!direction && contact){
+    dx=-(c*finite(contact.nx)+s*finite(contact.nz));
+    dz=-(-s*finite(contact.nx)+c*finite(contact.nz));
+    dy=-finite(contact.ny);
+  }
+  const length=Math.hypot(dx,dy,dz);
+  if(length>1e-6){dx/=length;dy/=length;dz/=length;}
+  else {dx=-s;dz=-c;dy=0;}
+  const mass=MASS[enemy.type]||1;
+  const blast=source==='grenade', pellet=source==='shotgun';
+  const force=(blast?clamp(amount*.033,0,8.5)*clamp(exposure,.0,1)**.5:
+    pellet?clamp(amount*.037,.12,1.2):source==='smg'?clamp(amount*.025,.15,1.3):
+    source==='melee'?clamp(amount*.035,.04,3.2):clamp(amount*.031,.15,2.1))/mass;
+  const state=enemy.impactPhysics??={vx:0,vz:0,lift:0,vy:0,age:0,pitch:0,roll:0,twist:0,joints:[]};
+  const residual=Math.exp(-8*state.age);
+  const localX=c*dx-s*dz, localZ=s*dx+c*dz;
+  const weight=clamp(force*(headshot?1.35:1),0,3.5);
+  state.pitch=clamp(state.pitch*residual+localZ*weight*.19,-.58,.58);
+  state.roll=clamp(state.roll*residual-localX*weight*.22,-.62,.62);
+  state.twist=clamp(state.twist*residual+(contact?.side||0)*weight*.13,-.46,.46);
+  state.age=0;
+  state.vx+=dx*force*(lethal?1.35:1);
+  state.vz+=dz*force*(lethal?1.35:1);
+  capVelocity(state);
+  if(Number.isInteger(contact?.bone)&&contact.bone>=0){
+    let joint=state.joints.find(j=>j.bone===contact.bone);
+    if(!joint){
+      if(state.joints.length>=MAX_IMPACT_JOINTS)state.joints.shift();
+      joint={bone:contact.bone,rx:0,ry:0,rz:0,age:0};
+      state.joints.push(joint);
+    }
+    const old=Math.exp(-9*joint.age);
+    joint.rx=clamp(joint.rx*old+(localZ-dy*.5)*weight*.42,-1.1,1.1);
+    joint.ry=clamp(joint.ry*old+(contact.side||0)*weight*.16,-.5,.5);
+    joint.rz=clamp(joint.rz*old-localX*weight*.48,-1.1,1.1);
+    joint.age=0;
+  }
+  state.source=source;
+  state.force=force;
+  state.direction={x:dx,y:dy,z:dz};
+  if(lethal){
+    state.deathForce=force;
+    state.deathSource=source;
+    state.deathDirection={x:dx,y:dy,z:dz};
+    // Only the strongest fatal blasts loft bodies; living hitboxes remain grounded.
+    state.vy=blast?clamp(force*.52,0,4.0):0;
+  }
+  return state;
+}
+
+// Analytic exponential drag makes motion stable across different fixed-step sizes.
+// move must update the body's x/z using the same collision rules as pursuit.
+export function advanceInfectedImpact(enemy,dt,move,allowMove=true){
+  const state=enemy.impactPhysics;
+  if(!state||!Number.isFinite(dt)||dt<=0)return;
+  state.age+=dt;
+  for(const joint of state.joints)joint.age+=dt;
+  state.joints=state.joints.filter(j=>j.age<.85);
+  const drag=enemy.dead?5.1:9.5, decay=Math.exp(-drag*dt);
+  const factor=(1-decay)/drag, dx=state.vx*factor,dz=state.vz*factor;
+  if(allowMove&&Math.hypot(dx,dz)>.00005){
+    const x=enemy.x,z=enemy.z;
+    move(dx,dz);
+    // Lose blocked components; do not accumulate pressure behind walls.
+    if(Math.abs(enemy.x-x-dx)>.0001)state.vx*=.15;
+    if(Math.abs(enemy.z-z-dz)>.0001)state.vz*=.15;
+  }
+  state.vx*=decay;state.vz*=decay;
+  if(Math.abs(state.vx)<.012)state.vx=0;
+  if(Math.abs(state.vz)<.012)state.vz=0;
+  if(enemy.dead&&(state.vy!==0||state.lift>0)){
+    state.lift+=state.vy*dt-8*dt*dt;
+    state.vy-=16*dt;
+    if(state.lift<=0){
+      state.lift=0;
+      state.vy=state.vy< -1.5?Math.min(.85,-state.vy*.20):0;
+    }
+  }
+}
+
+function envelope(age){return age<.85?Math.exp(-7.8*age)*Math.cos(17*age):0;}
+
+// Shared by the mesh and the authoritative per-bone shot intersection.
+export function sampleImpactReaction(model,pose,state){
+  if(!state)return;
+  const root=pose[model.parts.pelvis],chest=pose[model.parts.torso],head=pose[model.parts.head];
+  const k=envelope(state.age), lag=envelope(Math.max(0,state.age-.045));
+  root.rx+=state.pitch*k*.33;root.rz+=state.roll*k*.36;
+  chest.rx+=state.pitch*k;chest.rz+=state.roll*k;chest.ry+=state.twist*k;
+  head.rx+=state.pitch*lag*.62;head.rz+=state.roll*lag*.66;head.ry-=state.twist*lag*.44;
+  for(const side of ['left','right']){
+    const arm=pose[model.parts[side+'Arm']],fore=pose[model.parts[side+'Forearm']];
+    if(arm){arm.rx-=state.pitch*lag*.56;arm.rz+=state.roll*lag*.45;}
+    if(fore)fore.rx+=state.pitch*lag*.48;
+  }
+  for(const j of state.joints){
+    const p=pose[j.bone];if(!p)continue;
+    const w=envelope(j.age);p.rx+=j.rx*w;p.ry+=j.ry*w;p.rz+=j.rz*w;
+  }
+}
+
+// A corpse's projected fall corridor is checked both at death and when sliding.
+// For upright actors a negative pitch tips the top toward local -Z.
+export function deathFallClear(origin,fall,pathOpen){
+  if(!fall?.clear)return true;
+  const {yaw,length,radius,low,sign}=fall;
+  const dx=low?-Math.cos(yaw)*sign:-Math.sin(yaw);
+  const dz=low?Math.sin(yaw)*sign:-Math.cos(yaw);
+  const end={x:origin.x+dx*length,z:origin.z+dz*length};
+  const shoulder={x:origin.x+dx*.55,z:origin.z+dz*.55};
+  return pathOpen(origin,end,radius)&&(low||pathOpen(shoulder,end,radius+.16));
+}
+
+export function chooseDeathFall(enemy,pathOpen){
+  const low=enemy.type==='k9'||enemy.type==='crawler', large=enemy.type==='brute'||enemy.type==='mutant';
+  const direction=enemy.impactPhysics?.deathDirection, yaw=finite(enemy.yaw);
+  const preferred=direction&&Math.hypot(direction.x,direction.z)>.03?Math.atan2(-direction.x,-direction.z):yaw;
+  const sign=direction&&(Math.cos(yaw)*direction.x-Math.sin(yaw)*direction.z)>0?-1:1;
+  const fall={yaw:low?yaw:preferred,low,sign,clear:true,length:low?.85:large?2.48:2.08,radius:low?.36:large?.48:.36};
+  if(low){
+    for(const side of [sign,-sign]){
+      const candidate={...fall,sign:side};
+      if(deathFallClear(enemy,candidate,pathOpen))return candidate;
+    }
+  }else{
+    for(const offset of [0,.25,-.25,.5,-.5,.75,-.75,1]){
+      const candidate={...fall,yaw:preferred+offset*Math.PI};
+      if(deathFallClear(enemy,candidate,pathOpen))return candidate;
+    }
+  }
+  return {...fall,clear:false};
+}
