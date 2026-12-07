@@ -2,7 +2,7 @@
 import { VAULT } from './vault-layout.js';
 import { SPECIES } from './infected-anatomy.js';
 import { intersectInfected, recordGunWound, HEAVE_TELL, POUNCE_TELL, POUNCE_TIME } from './infected-motion.js';
-import { applyInfectedImpact, advanceInfectedImpact, chooseDeathFall, deathFallClear } from './impact-physics.js';
+import { applyInfectedImpact, advanceInfectedImpact, chooseDeathFall, deathFallClear, impactMass, sweepImpactBody, recordBodyContact, disturbCorpse, corpseContactPoint } from './impact-physics.js';
 
 export const WEAPONS = Object.freeze([
   Object.freeze({ id: 'pistol', name: 'M1911', subtitle: 'SERVICE PISTOL', magSize: 8, reserve: 64, maxReserve: 112, damage: 38, interval: 0.25, reload: 1.55, pellets: 1, spread: 0.014, aimSpread: 0.0025, range: 65, cost: 0, automatic: false }),
@@ -520,20 +520,86 @@ export class Simulation {
   }
 
   _moveImpact(enemy,dx,dz) {
-    const oldX=enemy.x,oldZ=enemy.z;
+    const oldX=enemy.x,oldZ=enemy.z, state=enemy.impactPhysics;
+    const origin={x:oldX,z:oldZ};
     this._move(enemy,dx,dz,enemy.radius || .32);
     // A falling body's full projected silhouette cannot slide into cover.
     if(enemy.dead && !deathFallClear(enemy,enemy.deathFall,(a,b,r)=>this._pathOpen(a,b,r))){
       enemy.x=oldX;enemy.z=oldZ;
     }
+    const delta={x:enemy.x-oldX,z:enemy.z-oldZ};
+    if(!state)return;
+    const speed=Math.hypot(state.vx,state.vz);
+    // Transfer only a bounded portion of strong impact momentum. Resolve at
+    // most one swept body contact per moving actor and never push through cover.
+    let nearest=null;
+    if(speed>1.15 && Math.hypot(delta.x,delta.z)>.0001 && (state.contactCooldown||0)<=0){
+      for(const other of this.enemies){
+        if(other===enemy||other.dead||other.arrival>0||other.listening||other.action&&other.action!=='recover')continue;
+        if(!this._lineOpen(origin,other,.02))continue;
+        const hit=sweepImpactBody(origin,delta,other,(enemy.radius||.32)+(other.radius||.32));
+        if(hit&&(!nearest||hit.t<nearest.t||hit.t===nearest.t&&other.id<nearest.other.id))nearest={...hit,other};
+      }
+    }
+    if(nearest){
+      const {normal,other}=nearest;
+      const t=Math.max(0,nearest.t-.002);
+      enemy.x=oldX+delta.x*t;enemy.z=oldZ+delta.z*t;
+      if(!this._walkable(enemy.x,enemy.z,enemy.radius||.32) ||
+          enemy.dead&&!deathFallClear(enemy,enemy.deathFall,(a,b,r)=>this._pathOpen(a,b,r))){
+        enemy.x=oldX;enemy.z=oldZ;
+      }
+      const into=Math.max(0,-state.vx*normal.x-state.vz*normal.z);
+      const direction={x:-normal.x,y:0,z:-normal.z};
+      const impulse=Math.min(3.2,into*impactMass(enemy)*.38);
+      if(impulse>.24 && recordBodyContact(enemy,normal,into,'body')){
+        // Deferred so a chain cannot propagate recursively in the same tick.
+        const queued={other,direction,impulse};
+        if(this._impactTransfers)this._impactTransfers.push(queued);
+        else this._transferBodyImpact(queued);
+        this._emit('bodycontact',{id:enemy.id,enemyId:enemy.id,kind:'body',speed:into,
+          x:(enemy.x+other.x)*.5,y:Math.min(enemy.height,other.height)*.55,z:(enemy.z+other.z)*.5,normal});
+      }
+      return {normal};
+    }
+    const missedX=dx-delta.x,missedZ=dz-delta.z;
+    if(Math.hypot(missedX,missedZ)>.0001){
+      const len=Math.hypot(missedX,missedZ),normal={x:-missedX/len,z:-missedZ/len};
+      const into=Math.max(0,-state.vx*normal.x-state.vz*normal.z);
+      if(recordBodyContact(enemy,normal,into,'wall')){
+        const radius=enemy.radius||.32;
+        this._emit('bodycontact',{id:enemy.id,enemyId:enemy.id,kind:'wall',speed:into,
+          x:enemy.x-normal.x*radius,y:enemy.dead?.35:enemy.height*.55,z:enemy.z-normal.z*radius,normal});
+      }
+      return {normal};
+    }
+  }
+
+  _transferBodyImpact({other,direction,impulse}){
+    if(other.dead||other.arrival>0||other.listening||other.action&&other.action!=='recover')return;
+    const state=applyInfectedImpact(other,1,{source:'body',direction,bodyImpulse:impulse});
+    if(!state)return;
+    other.stagger=Math.max(other.stagger||0,Math.min(.22,.04+state.force*.045));
+    // A transferred shove cannot immediately transmit again at the same contact.
+    state.contactCooldown=Math.max(state.contactCooldown||0,.12);
   }
 
   _updateEnemies(dt) {
+    this._impactTransfers=[];
     this._flowTimer = Math.max(0, this._flowTimer - dt);
     if (this.enemies.some(enemy => !enemy.dead)) this._ensureFlow();
     for (const enemy of this.enemies) {
       enemy.hitFlash = Math.max(0, enemy.hitFlash - dt);
-      if (enemy.dead) { enemy.deathAge += dt; advanceInfectedImpact(enemy,dt,(dx,dz)=>this._moveImpact(enemy,dx,dz),enemy.deathAge<.65); continue; }
+      if (enemy.dead) {
+        enemy.deathAge+=dt;
+        const state=enemy.impactPhysics, before=state?.landing?.sequence||0;
+        advanceInfectedImpact(enemy,dt,(dx,dz)=>this._moveImpact(enemy,dx,dz),enemy.deathAge<.85||(state?.slideTime||0)>0);
+        if((state?.landing?.sequence||0)>before){
+          const point=corpseContactPoint(enemy);
+          this._emit('bodycontact',{id:enemy.id,enemyId:enemy.id,kind:'floor',speed:state.landing.speed,x:point.x,y:.08,z:point.z,normal:{x:0,y:1,z:0}});
+        }
+        continue;
+      }
       // Hold the stride weight as well as its clock so a raised leg stays raised.
       enemy.listening = this.vault.pulse > 0 && enemy.z < VAULT.join;
       if (enemy.listening) continue;
@@ -630,6 +696,8 @@ export class Simulation {
       enemy.stride=(enemy.stride||0)+travelled*(enemy.type==='crawler'?5.5:enemy.type==='k9'?5.9:4.2);
       enemy.motion=Math.min(1,enemy.motion+travelled*6);
     }
+    for(const transfer of this._impactTransfers)this._transferBodyImpact(transfer);
+    this._impactTransfers=null;
     this.enemies = this.enemies.filter(e => !e.dead || e.deathAge < 3.2);
   }
 
@@ -870,7 +938,17 @@ export class Simulation {
   _explode(grenade) {
     this._emit('explosion', { id: grenade.id, x: grenade.x, y: grenade.y, z: grenade.z, radius: 6.2 });
     for (const enemy of this.enemies) {
-      if (enemy.dead || (enemy.y || 0) + enemy.height < .35) continue;
+      if (enemy.dead) {
+        if(!enemy.deathFall || !enemy.impactPhysics || enemy.deathAge>2.8)continue;
+        const target=corpseContactPoint(enemy), d=Math.hypot(grenade.x-target.x,grenade.y-target.y,grenade.z-target.z);
+        if(d>6.2)continue;
+        const exposure=this._blastClear(grenade,target)?1:.16;
+        const direction=this._normal({x:target.x-grenade.x,y:target.y-grenade.y,z:target.z-grenade.z})||{x:0,y:1,z:0};
+        const state=disturbCorpse(enemy,260*(1-d/7.2)*exposure,direction,exposure);
+        if(state&&state.force>.35)this._emit('corpseimpact',{id:enemy.id,enemyId:enemy.id,position:target,direction,source:'grenade',exposure,impactForce:state.force});
+        continue;
+      }
+      if ((enemy.y || 0) + enemy.height < .35) continue;
       const target = { x: enemy.x, y: Math.max(.15,(enemy.y || 0) + enemy.height * 0.55), z: enemy.z };
       const d = Math.hypot(grenade.x - target.x, grenade.y - target.y, grenade.z - target.z);
       if (d > 6.2) continue;
