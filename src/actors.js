@@ -15,6 +15,8 @@ const PARTICLE_VELOCITY = new THREE.Vector3();
 const PARTICLE_DELTA = new THREE.Vector3();
 const BLOOD_DIRECTION = new THREE.Vector3();
 const SPRAY_ORIGIN = new THREE.Vector3();
+const TRAIL_POINT = new THREE.Vector3();
+const GROUND_DELTA = new THREE.Vector3(0,-1.2,0);
 const STAIN_TANGENT = new THREE.Vector3();
 const STAIN_UP = new THREE.Vector3();
 const STAIN_BASIS = new THREE.Matrix4();
@@ -196,7 +198,9 @@ export class ActorSystem {
     this.maxStains = quality === 'low' ? 52 : MAX_STAINS;
     let mist=0;
     for(let i=this.smoke.length-1;i>=0;i--)if(this.smoke[i].mist && ++mist>this.maxMist)this.smoke.splice(i,1);
-    if(this.puddles.length>this.maxStains){this.puddles.splice(0,this.puddles.length-this.maxStains);this.puddlesDirty=true;}
+    while(this.puddles.length>this.maxStains){
+      const small=this.puddles.findIndex(p=>!p.pool);this.puddles.splice(small<0?0:small,1);this.puddlesDirty=true;
+    }
     for (const [list, limit] of [[this.particles, this.maxParticles], [this.sparks, this.maxSparks], [this.smoke, this.maxSmoke]]) {
       if (list.length <= limit) continue;
       const removed = list.splice(0, list.length - limit);
@@ -244,7 +248,10 @@ export class ActorSystem {
       // Immediately clear the packed mist instances, even on a paused frame.
       this.smokeMesh.geometry.instanceCount=0;this.smokeMesh.visible=false;
     }
-    for (const actor of this.actors.values()) syncInfectedSurface(actor, null, this.gore);
+    for(const actor of this.actors.values()){
+      if(!this.gore){actor.trailRemaining=0;actor.trailContact=null;}
+      syncInfectedSurface(actor,null,this.gore);
+    }
   }
   _particle(pos, velocity, color, size, life, { spark = false, blood = false, gravity = 7, stretch = 1, stamp = false, drag = 0, alignVelocity = false } = {}) {
     const list = spark ? this.sparks : this.particles, capacity = spark ? this.maxSparks : this.maxParticles;
@@ -470,7 +477,86 @@ export class ActorSystem {
       if(actor.deathAge>7) group.scale.multiplyScalar(Math.max(0,1-dt*1.6));
     }
     finishInfectedPose(actor);
+    this._updateAftermath(actor,enemy,dt);
   }
+
+  _groundStain(point,size,pool=false,shape=null){
+    if(!this.gore)return false;
+    // Deposit onto a real support under the current pose, including prop tops.
+    // Do not paint across an open floor recess or use an arbitrary wall face.
+    const start={x:point.x,y:Math.max(.15,point.y+.08),z:point.z};
+    const hit=this.simulation?.sweepEnvironment(start,GROUND_DELTA,.005);
+    if(hit){
+      const n=hit.normal||{x:0,y:0,z:0};
+      if(hit.axis)n[hit.axis]=hit.sign;
+      if(n.y<.95)return false;
+      STAIN_CONTACT.set(start.x,start.y+GROUND_DELTA.y*hit.t-.004,start.z);
+      this._stain(STAIN_CONTACT,size,pool,n,shape);return true;
+    }
+    if(this.simulation?.world?.floorRecesses?.some(r=>start.x>r.minX&&start.x<r.maxX&&start.z>r.minZ&&start.z<r.maxZ))return false;
+    if(start.y>1.2)return false;
+    STAIN_CONTACT.set(start.x,.056,start.z);
+    this._stain(STAIN_CONTACT,size,pool,{x:0,y:1,z:0},shape);return true;
+  }
+
+  _updateAftermath(actor,enemy,dt){
+    if(!this.gore)return;
+    const group=actor.group;
+    if(actor.deathAge>=0){
+      actor.trailRemaining=0;
+      if(!actor.impactFall||!actor.impactSettled)return;
+      const lift=enemy?.impactPhysics?.lift||0;
+      if(lift>.04)return;
+      const bone=actor.bones.torso;
+      group.updateWorldMatrix(true,false);
+      TRAIL_POINT.setFromMatrixPosition(bone.matrixWorld).applyMatrix4(group.matrixWorld);
+      if(actor.pendingPool){
+        actor.pendingPool=false;
+        this._groundStain(TRAIL_POINT,(actor.impactFall.source==='grenade'?.36:.25)+Math.random()*.12,true);
+        actor.lastSmear={x:TRAIL_POINT.x,z:TRAIL_POINT.z};
+      }else if(dt>0 && this.trailBudget>0 && actor.lastSmear){
+        const dx=TRAIL_POINT.x-actor.lastSmear.x,dz=TRAIL_POINT.z-actor.lastSmear.z;
+        const travel=Math.hypot(dx,dz);
+        if(travel>.16 && travel<1.5){
+          const shape=depositShape({x:dx,y:0,z:dz},{x:0,y:1,z:0},.065);
+          if(this._groundStain(TRAIL_POINT,.09,false,shape))this.trailBudget--;
+          actor.lastSmear={x:TRAIL_POINT.x,z:TRAIL_POINT.z};
+        }
+      }
+      return;
+    }
+    if(!enemy||enemy.arrival>0)return;
+    const version=enemy.woundVersion||0;
+    if(actor.trailVersion!==version){
+      actor.trailVersion=version;
+      const hit=enemy.lastImpact;
+      if(hit&&enemy.impactTime>0&&!hit.severed&&Number.isInteger(hit.bone)){
+        actor.trailContact={bone:hit.bone,x:hit.x,y:hit.y,z:hit.z,nx:hit.nx,ny:hit.ny,nz:hit.nz};
+        actor.trailRemaining=1.8;
+        actor.trailTimer=.18;
+      }
+    }
+    const remaining=actor.trailRemaining||0;
+    actor.trailRemaining=Math.max(0,remaining-dt);
+    if(dt<=0||remaining<=0||!actor.trailContact)return;
+    actor.trailTimer=Math.max(0,(actor.trailTimer||0)-dt);
+    if(actor.trailTimer>0||this.trailBudget<=0)return;
+    const w=actor.trailContact,bone=actor.skeletonBones[w.bone];
+    if(!bone)return;
+    group.updateWorldMatrix(true,false);
+    TRAIL_POINT.set(w.x+w.nx*.024,w.y+w.ny*.024,w.z+w.nz*.024)
+      .applyMatrix4(bone.matrixWorld).applyMatrix4(group.matrixWorld);
+    if(TRAIL_POINT.y<.09)return;
+    // This is a short-lived decorative aftermath, not a damage-over-time effect.
+    // Source moves with the wound on the skinned model; no new simulation RNG.
+    const p=enemy.impactPhysics, speed=Math.min(1,enemy.motion||0),yaw=enemy.yaw||0;
+    const velocity=PARTICLE_VELOCITY.set(Math.sin(yaw)*speed*.45+(p?.vx||0)*.18,-.38,
+      Math.cos(yaw)*speed*.45+(p?.vz||0)*.18);
+    this._particle(TRAIL_POINT,velocity,0x70231c,.024,1.6,{...BLOOD_PARTICLE,gravity:9.8,drag:.8,stamp:true});
+    actor.trailTimer=(this.quality==='low'?.60:.33)+(1-remaining/1.8)*.18;
+    this.trailBudget--;
+  }
+
   _animateImpactDeath(actor,enemy,dt,time) {
     const {group,bones}=actor;
     if(!actor.impactFall){
@@ -529,13 +615,10 @@ export class ActorSystem {
         angle(side+'Foot',f.low?-.18:.08,0,0,.095);
       }
     }
-    const landed=(actor.lastDeathLift||0)>.025 && lift<=.025;
-    if(landed || (!actor.impactSettled && t===1 && lift<=.025)){
-      if(!actor.impactSettled){
-        actor.impactSettled=true;
-        this._stain(group.position,(f.source==='grenade'?.44:.28)+Math.random()*.15,true);
-        if(f.source==='grenade'||f.force>2.5)this._smoke(new THREE.Vector3(group.position.x,.14,group.position.z),this.quality==='low'?1:3,.52);
-      }
+    const landed=(actor.lastDeathLift||0)>.025&&lift<=.025;
+    if(landed&&(f.source==='grenade'||f.force>2.5))this._smoke(new THREE.Vector3(group.position.x,.14,group.position.z),this.quality==='low'?1:3,.52);
+    if(!actor.impactSettled&&t===1&&lift<=.025){
+      actor.impactSettled=true;actor.pendingPool=this.gore;
     }
     actor.lastDeathLift=lift;
     if(actor.deathAge>7)group.scale.multiplyScalar(Math.max(0,1-dt*1.6));
@@ -707,7 +790,8 @@ export class ActorSystem {
     uploadPrefix(aTint,visible);
   }
   update(dt, { enemies = [], projectiles = [], pickups = [], player, time } = {}, camera) {
-    dt = clamp(dt, 0, .1); this.time = Number.isFinite(time) ? time : this.time + dt;
+    dt=clamp(dt,0,.1);this.time=Number.isFinite(time)?time:this.time+dt;
+    this.trailBudget=this.quality==='low'?2:6;
     const simulationIds = new Set(enemies.map(enemy => enemy.id));
     for (const id of this.retired) if (!simulationIds.has(id)) this.retired.delete(id);
     const present = new Set();

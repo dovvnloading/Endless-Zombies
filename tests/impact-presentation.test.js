@@ -133,3 +133,35 @@ test('rendered streaks follow velocity rather than their initial random orientat
     assert.ok(direction.x>.99);
   }finally{actors.dispose();}
 });
+
+test('short-lived wound droplets follow the animated bone and stop with gore disabled',()=>{
+  const actors=new ActorSystem(new THREE.Scene());
+  try{
+    const enemy={id:81,type:'shambler',x:0,z:0,y:0,yaw:0,health:100,poseTime:1,wounds:[],woundVersion:0};
+    actors.update(0,{enemies:[enemy]});
+    const actor=actors.actors.get(enemy.id),bone=actor.model.parts.torso;
+    enemy.woundVersion=1;enemy.impactTime=.24;
+    enemy.lastImpact={bone,x:0,y:.12,z:.17,nx:0,ny:0,nz:1};
+    for(let i=0;i<4;i++){
+      enemy.x+=.15;enemy.poseTime+=.05;actors.update(.05,{enemies:[enemy]});
+    }
+    assert.ok(actors.particles.some(p=>p.blood&&p.stamp&&p.x>.2&&p.y>.3));
+    actors.setGore(false);
+    actors.update(.1,{enemies:[enemy]});
+    assert.equal(actors.particles.some(p=>p.blood),false);
+  }finally{actors.dispose();}
+});
+
+test('ground deposits respect recesses and corpse pools follow the final torso',()=>{
+  const sim=new Simulation({world:{bounds:{minX:-10,maxX:10,minZ:-10,maxZ:10},floorRecesses:[{minX:-2,maxX:-1,minZ:-2,maxZ:-1}]}});
+  const actors=new ActorSystem(new THREE.Scene(),{simulation:sim});
+  try{
+    assert.equal(actors._groundStain({x:-1.5,y:.3,z:-1.5},.2,true),false);
+    const enemy={id:82,type:'shambler',x:0,z:0,y:0,yaw:0,height:1.88,health:0,dead:true,deathAge:1,
+      deathFall:{yaw:-Math.PI/2,low:false,sign:1,clear:true},impactPhysics:{deathForce:2,deathSource:'pistol',lift:0,age:1,pitch:0,roll:0,twist:0,joints:[]}};
+    actors.update(0,{enemies:[enemy]});
+    assert.equal(actors.puddles.length,1);
+    assert.ok(actors.puddles[0].x>.25);
+    assert.equal(actors.puddles[0].pool,true);
+  }finally{actors.dispose();}
+});
