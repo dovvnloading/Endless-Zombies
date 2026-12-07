@@ -1,5 +1,6 @@
 /* ENDLESS / DEAD SIGNAL — original game systems, AGPL-3.0. */
 import { VAULT } from './vault-layout.js';
+import { describeSurface } from './surface-response.js';
 import { SPECIES, getAnatomy } from './infected-anatomy.js';
 import { snapshotDamage, applyPartDamage, partMissing, limbMovementScale, limbAttackScale, damageGait, canUseCreatureSpecial, stanceHeight } from './infected-damage.js';
 import { intersectInfected, recordGunWound, captureDetachedParts, sampleInfectedPose, HEAVE_TELL, POUNCE_TELL, POUNCE_TIME } from './infected-motion.js';
@@ -837,8 +838,12 @@ export class Simulation {
         const state=disturbCorpse(corpse,weapon.damage*(weapon.upgraded?1.85:1)*.6,ray,1,weapon.id);
         if(state)this._emit('corpseimpact',{id:corpse.id,enemyId:corpse.id,position,direction:ray,source:weapon.id,impactForce:state.force});
       }
+      const surface=!hitEnemy&&!corpse?worldHit.obstacle:null;
+      const worldContact=surface?describeSurface(surface,origin,ray,nearest):null;
       traces.push({ origin: { ...origin }, end: position, hit: !!hitEnemy, headshot,
-        impact: hitEnemy ? 'enemy' : corpse ? 'corpse' : worldHit.obstacle ? 'world' : 'range', material: !hitEnemy && !corpse && worldHit.obstacle ? worldHit.obstacle.soundMaterial || 'masonry' : null, enemyId: hitEnemy?.id ?? null, corpseId:corpse?.id??null, region:contact?.region });
+        impact: hitEnemy ? 'enemy' : corpse ? 'corpse' : surface ? 'world' : 'range', material: surface?surface.soundMaterial||'masonry':null,
+        contact:worldContact,surface:surface?.barrierId!=null?surface:null,
+        enemyId: hitEnemy?.id ?? null, corpseId:corpse?.id??null, region:contact?.region });
     }
     if (shotConnected) this.shotsHit++;
     this._emit('shoot', { weapon: weapon.id, weaponId: weapon.id, upgraded: weapon.upgraded, origin: { ...origin }, direction: { ...direction }, aiming, traces, hits: traces.filter(t => t.hit), endPoint: traces[0].end, ammo: weapon.ammo });

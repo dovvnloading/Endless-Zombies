@@ -4,6 +4,8 @@ import { getWeaponProfile, sampleReloadPose, sampleShotPose, ShotMotion } from '
 import { sprayFrame, sampleSpray, integrateDroplet, depositShape } from './impact-spray.js';
 import { VoxelFragments } from './voxel-fragments.js';
 import { deathFallProgress } from './impact-physics.js';
+import { surfaceProfile, surfaceScatter } from './surface-response.js';
+import { SurfaceMarks } from './surface-marks.js';
 
 // Original procedural voxel art and bounded effects; no model or texture downloads.
 const CUBE = new THREE.BoxGeometry(1, 1, 1);
@@ -148,6 +150,7 @@ export class ActorSystem {
     this.particles = []; this.sparks = []; this.smoke = []; this.puddles = []; this.tracers = []; this.shockwaves = []; this.grenades = new Map(); this.pickups = new Map(); this.time = 0;
     this.particlePool = [];
     this.fragments=new VoxelFragments(scene,simulation,quality);
+    this.surfaceMarks=new SurfaceMarks(scene,simulation,quality);
     this.debrisMaterial = new THREE.MeshStandardMaterial({ roughness: .54, metalness: .06 });
     this.sparkMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
     this.debrisMesh = new THREE.InstancedMesh(CUBE, this.debrisMaterial, MAX_DEBRIS); this.sparkMesh = new THREE.InstancedMesh(CUBE, this.sparkMaterial, MAX_SPARKS);
@@ -195,6 +198,7 @@ export class ActorSystem {
   setQuality(quality) {
     this.quality = quality;
     this.fragments.setQuality(quality);
+    this.surfaceMarks.setQuality(quality);
     this.maxParticles = quality === 'low' ? 180 : MAX_DEBRIS;
     this.maxSparks = quality === 'low' ? 55 : MAX_SPARKS;
     this.maxSmoke = quality === 'low' ? 24 : MAX_SMOKE;
@@ -222,7 +226,7 @@ export class ActorSystem {
   }
   combatEffectPrograms() {
     const effects = new THREE.Group();
-    for (const mesh of [this.debrisMesh, this.sparkMesh, this.puddleMesh, this.tracerMesh,this.fragments.mesh]) {
+    for (const mesh of [this.debrisMesh, this.sparkMesh, this.puddleMesh, this.tracerMesh,this.fragments.mesh,this.surfaceMarks.mesh]) {
       const standIn = new THREE.InstancedMesh(mesh.geometry, mesh.material, 0);
       standIn.instanceColor = mesh.instanceColor;
       effects.add(standIn);
@@ -319,6 +323,32 @@ export class ActorSystem {
         ...BLOOD_PARTICLE,gravity:9.8,stretch:drop.stretch,drag:drop.drag,stamp:drop.stamp,alignVelocity:drop.kind!=='bead'});
     }
     if(count>=8)this._mist(SPRAY_ORIGIN,frame,this.quality==='low'?1:Math.min(4,Math.ceil(count/12)),source,force);
+  }
+  _surfaceStrike(trace,weapon){
+    const pos=pointFor({position:trace.end},null);
+    const contact=trace.contact;
+    if(!contact){this._sparks(pos,4,1.7);this._smoke(pos,1,.35);return;}
+    this.surfaceMarks.add(trace,weapon);
+    const profile=surfaceProfile(contact.material),quality=this.quality==='low'?.55:1;
+    const n=contact.normal,source=new THREE.Vector3(pos.x+n.x*.043,pos.y+n.y*.043,pos.z+n.z*.043);
+    for(let i=0;i<Math.ceil(profile.chips*quality);i++){
+      const d=surfaceScatter(contact);
+      const speed=.8+Math.random()*2;
+      this._particle(source,{x:d.x*speed,y:d.y*speed,z:d.z*speed},profile.color,.018+Math.random()*.014,.45+Math.random()*.65,
+        {gravity:9.8,stretch:profile.stretch,alignVelocity:profile.stretch>2});
+    }
+    for(let i=0;i<Math.ceil(profile.sparks*quality);i++){
+      const d=surfaceScatter(contact),speed=2.0+Math.random()*3.8;
+      SPARK_COLOR.setRGB(4+Math.random()*2,1.6+Math.random(),.23);
+      this._particle(source,{x:d.x*speed,y:d.y*speed,z:d.z*speed},SPARK_COLOR,.012+Math.random()*.006,.12+Math.random()*.25,
+        {spark:true,gravity:5,stretch:2.6,alignVelocity:true});
+    }
+    for(let i=0;i<Math.ceil(profile.dust*quality);i++){
+      if(this.smoke.length>=this.maxSmoke){const mist=this.smoke.findIndex(p=>p.mist);this.smoke.splice(mist<0?0:mist,1);}
+      const d=surfaceScatter(contact),life=.32+Math.random()*.38;
+      this.smoke.push({x:source.x,y:source.y,z:source.z,vx:d.x*.65,vy:d.y*.65,vz:d.z*.65,
+        size:.07+Math.random()*.055,life,maxLife:life,tint:profile.tint,surfaceDust:true});
+    }
   }
   _sparks(pos, count = 10, speed = 3) {
     count = Math.min(count, this.maxSparks);
@@ -425,7 +455,7 @@ export class ActorSystem {
           this.tracers.push({ position: start.addScaledVector(vector, offset), direction: vector,
             length: Math.min(distance - offset, 22), life: .048, fresh: true });
         }
-        if (trace.impact === 'world' && trace.end) { this._sparks(end, 4, 1.7); this._smoke(end, 1, .35); }
+        if(trace.impact==='world'&&trace.end)this._surfaceStrike(trace,event.weaponId||event.weapon);
       }
       if (Math.random() > .45) this._smoke(pos.clone().addScaledVector(direction, .4), 1, .35);
     } else if (event.type === 'impact' || event.type === 'wallhit') {
@@ -762,7 +792,7 @@ export class ActorSystem {
         this.smoke.splice(i, 1);
         continue;
       }
-      if(puff.mist){
+      if(puff.mist||puff.surfaceDust){
         const decay=Math.exp(-dt*6),factor=(1-decay)/6;
         const delta=PARTICLE_DELTA.set(puff.vx*factor,puff.vy*factor,puff.vz*factor);
         const hit=this.simulation?.sweepEnvironment(puff,delta,.018,true);
@@ -798,6 +828,7 @@ export class ActorSystem {
       aSize.setX(visible, puff.size);
       aAlpha.setX(visible,Math.sin(Math.PI*puff.life/puff.maxLife)*(puff.mist?.40:.25));
       if(puff.mist)aTint.setXYZ(visible,.34,.032,.041);
+      else if(puff.tint)aTint.setXYZ(visible,...puff.tint);
       else aTint.setXYZ(visible,.22,.24,.22);
       visible++;
     }
@@ -840,6 +871,7 @@ export class ActorSystem {
     corpses.sort((a, b) => b.deathAge - a.deathAge); const limit = this.quality === 'low' ? 5 : 12;
     for (let i = 0; i < corpses.length; i++) { const actor = corpses[i]; if (actor.deathAge > 8.2 || corpses.length - i > limit) { this.scene.remove(actor.group); actor.dispose(); this.actors.delete(actor.id); if (simulationIds.has(actor.id)) this.retired.add(actor.id); } }
     this.fragments.update(dt,player);
+    this.surfaceMarks.update();
     this._updateParticles(this.particles, this.debrisMesh, dt); this._updateParticles(this.sparks, this.sparkMesh, dt);
     this._updateSmoke(dt, camera);
     // A removed barricade must not leave its deposits floating in the air.
@@ -892,7 +924,7 @@ export class ActorSystem {
     this._objects(projectiles, pickups, dt, this.time);
   }
   reset() {
-    this.fragments.reset();
+    this.fragments.reset();this.surfaceMarks.reset();
     for (const a of this.actors.values()) { this.scene.remove(a.group); a.dispose(); } this.actors.clear(); this.retired.clear();
     for (const m of this.grenades.values()) this.scene.remove(m); for (const m of this.pickups.values()) this.scene.remove(m); this.grenades.clear(); this.pickups.clear();
     for (const s of this.shockwaves) { this.scene.remove(s.mesh); s.mesh.material.dispose(); }
@@ -905,7 +937,7 @@ export class ActorSystem {
   dispose() {
     this.reset();
     this.particlePool.length = 0;
-    this.fragments.dispose();
+    this.fragments.dispose();this.surfaceMarks.dispose();
     if (this.warmActor) { this.scene.remove(this.warmActor.group); this.warmActor.dispose(); this.warmActor = null; }
     this.infectedSurfaces?.dispose();
     for (const mesh of [this.debrisMesh, this.sparkMesh, this.smokeMesh, this.puddleMesh, this.tracerMesh, this.explosionLight]) this.scene.remove(mesh);
