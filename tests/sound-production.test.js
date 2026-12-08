@@ -150,3 +150,17 @@ test('room loops follow the listener, switch with power, resume at phase and sto
   beds.stop();assert.equal(beds.voices.size,0);assert.equal(stops.length,3);
   beds.update({x:-14,z:-16,yaw:1},true,13);assert.deepEqual(starts.slice(-2),[3,3]);
 });
+
+test('surface and debris audio select distinct material cues with bounded burst layering',()=>{
+  const heard=[],audio={play(...args){heard.push(args);}};
+  playProductionEvent(audio,{type:'shoot',weapon:'shotgun',traces:[
+    {impact:'world',material:'steel',end:{x:1,z:0}},
+    {impact:'world',material:'steel',end:{x:2,z:0}},
+    {impact:'world',material:'wood',end:{x:3,z:0}},
+    {impact:'world',material:'water',end:{x:4,z:0}}
+  ]});
+  assert.deepEqual(heard.map(x=>x[0]),['report-shotgun','impact-steel','impact-wood']);
+  heard.length=0;
+  playProductionEvent(audio,{type:'fragmentcontact',material:'water',speed:3,mass:.4,x:0,z:0});
+  assert.equal(heard[0][0],'step-water');assert.ok(heard[0][1]<.3);
+});

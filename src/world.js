@@ -59,7 +59,7 @@ function repairPlank(index) {
 function repairPlankBounds(index) {
   const p = repairPlank(index), c = Math.abs(Math.cos(p.tilt)), s = Math.abs(Math.sin(p.tilt));
   const hy = (p.sy * c + p.sz * s) / 2, hz = (p.sz * c + p.sy * s) / 2;
-  return { barrierId: REPAIR_WINDOW.id, plankIndex: index, soundMaterial: 'wood',
+  return { barrierId: REPAIR_WINDOW.id, plankIndex: index, soundMaterial: 'wood', debrisShape:{sx:p.sx,sy:p.sy,sz:p.sz,tilt:p.tilt},
     minX: p.x - p.sx / 2, maxX: p.x + p.sx / 2, minY: p.y - hy, maxY: p.y + hy,
     minZ: p.z - hz, maxZ: p.z + hz };
 }

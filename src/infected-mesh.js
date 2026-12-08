@@ -1,6 +1,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { getAnatomy } from './infected-anatomy.js';
 import { MAX_WOUNDS, sampleInfectedPose } from './infected-motion.js';
+import { cellPresent, partMissing, infectedSurfaceTile } from './infected-damage.js';
 
 const cube=new THREE.BoxGeometry(1,1,1), dummy=new THREE.Object3D(), matrix=new THREE.Matrix4();
 function rigidSkin(shader) {
@@ -119,14 +120,39 @@ for(int j=0;j<${MAX_WOUNDS};j++){
   float well=1.-smoothstep(.28,.53,edge);
   float lip=1.-smoothstep(.09,.22,abs(edge-.66));
   float fibre=sin(dot(tangentOffset,vec3(132.,208.,93.))+irregular*4.)*.5+.5;
-  vec3 stainColor=mix(diffuseColor.rgb*.44,vec3(.132,.019,.027),showGore);
-  diffuseColor.rgb=mix(diffuseColor.rgb,stainColor,stain*(.69+.2*fleck));
-  vec3 opening=mix(vec3(.061,.058,.046),mix(vec3(.118,.018,.025),vec3(.31,.074,.065),fibre),showGore);
-  opening=mix(opening,mix(vec3(.18,.163,.123),vec3(.42,.142,.103),showGore),lip*(.52+.3*fleck));
-  opening=mix(opening,mix(vec3(.021,.019,.017),vec3(.048,.007,.012),showGore),well*.90);
-  diffuseColor.rgb=mix(diffuseColor.rgb,opening,stain*(1.-smoothstep(.70,.95,edge)));
-  wetness=max(wetness,stain*showGore*(.48+.18*fibre));
-  relief+=stain*(lip*.0024-well*(.0045+.0017*depth));
+  if(tile==0.){
+    // Fabric abrasion: dark lining, separated weave threads and a frayed
+    // rim. The clean setting still shows wear without the red tint.
+    float warp=abs(sin(dot(tangentOffset,tearAxis)*245.+irregular*4.));
+    float weft=abs(sin(dot(tangentOffset,cross(face.xyz,tearAxis))*278.));
+    float threads=max(smoothstep(.78,.99,warp),smoothstep(.88,1.,weft)*.58);
+    float fray=lip*threads*(.55+.45*irregular);
+    float lining=well*(.83+.14*field.g);
+    vec3 fabric=diffuseColor.rgb;
+    diffuseColor.rgb=mix(fabric,fabric*vec3(.44,.40,.35),stain*.72);
+    diffuseColor.rgb=mix(diffuseColor.rgb,fabric*.16+vec3(.012),lining);
+    diffuseColor.rgb=mix(diffuseColor.rgb,min(vec3(.34),fabric*1.6+vec3(.028)),fray*.82);
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.092,.024,.024),showGore*stain*(1.-threads)*.38);
+    wetness=max(wetness,showGore*stain*.19);
+    relief+=stain*(fray*.0018-lining*.0035);
+  }else if(tile==7.){
+    // Hard equipment loses its finish locally rather than displaying the
+    // same wound shading as the softer material below it.
+    float scratch=pow(max(0.,sin(groove*86.+irregular*5.)),6.)*lip;
+    vec3 worn=diffuseColor.rgb*.55+vec3(.055,.053,.045);
+    diffuseColor.rgb=mix(diffuseColor.rgb,worn,stain*.52+scratch*.28);
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.035,.034,.030),well*.75);
+    relief+=stain*(scratch*.0018-well*.002);
+  }else{
+    vec3 stainColor=mix(diffuseColor.rgb*.44,vec3(.132,.019,.027),showGore);
+    diffuseColor.rgb=mix(diffuseColor.rgb,stainColor,stain*(.69+.2*fleck));
+    vec3 opening=mix(vec3(.061,.058,.046),mix(vec3(.118,.018,.025),vec3(.31,.074,.065),fibre),showGore);
+    opening=mix(opening,mix(vec3(.18,.163,.123),vec3(.42,.142,.103),showGore),lip*(.52+.3*fleck));
+    opening=mix(opening,mix(vec3(.021,.019,.017),vec3(.048,.007,.012),showGore),well*.90);
+    diffuseColor.rgb=mix(diffuseColor.rgb,opening,stain*(1.-smoothstep(.70,.95,edge)));
+    wetness=max(wetness,stain*showGore*(.48+.18*fibre));
+    relief+=stain*(lip*.0024-well*(.0045+.0017*depth));
+  }
 }`;
 
 function skinMaterial(model,atlas) {
@@ -218,7 +244,7 @@ function bakeModel(model, gore) {
     const edge=small>=.082 ? Math.min(.008,small*.08) : 0;
     tint.setHex(c.color); cleanTint.setHex(c.clean??c.color);
     const skin=model.skin.includes(c.color) || (model.type==='k9' && c.finish>=.7);
-    const surface=c.gore ? 6 : skin ? (model.type==='k9'?5:1+model.rot) : c.finish<.58 ? 7 : 0;
+    const surface=infectedSurfaceTile(model,c);
     const scar=model.scars[model.bones[c.bone].name]||[0,0,0,0];
     const roughness=skin ? (model.rot===3?.85:.63) : c.finish;
     for(const face of edge?bevel:square) {
@@ -239,7 +265,7 @@ function bakeModel(model, gore) {
       indices[index++]=first;indices[index++]=first+1;indices[index++]=first+2;
       if(face.points.length===4){indices[index++]=first;indices[index++]=first+2;indices[index++]=first+3;}
     }
-    ranges.push({begin,end:index,gore:c.gore,gear:c.gear,hand:c.hand,stump:c.stump});
+    ranges.push({begin,end:index,gore:c.gore,gear:c.gear,hand:c.hand,stump:c.stump,mask:c.mask,cap:c.cap});
   }
   geometry.setAttribute('position',new THREE.BufferAttribute(position,3));
   geometry.setAttribute('normal',new THREE.BufferAttribute(normal,3,true));
@@ -250,11 +276,12 @@ function bakeModel(model, gore) {
   geometry.setAttribute('skinIndex',new THREE.BufferAttribute(joints,1));
   geometry.setIndex(new THREE.BufferAttribute(indices.slice(),1));
   const full=indices;
-  function expose(gore,broken,lostHands) {
+  function expose(gore,broken,lostHands,lostParts=0) {
+    const state={brokenGear:broken,lostHands,lostParts};
     const index=geometry.index.array;
     let count=0;
     for(const range of ranges) {
-      if((range.gore&&!gore) || (range.gear&broken) || (range.hand&lostHands) || (range.stump && !(range.stump&lostHands))) continue;
+      if(!cellPresent(range,state,gore))continue;
       index.set(full.subarray(range.begin,range.end),count);count+=range.end-range.begin;
     }
     geometry.setDrawRange(0,count); geometry.index.needsUpdate=true;
@@ -288,7 +315,7 @@ export function createInfectedActor(enemy,eyeMaterial,atlas,gore=true) {
   group.add(mesh,eyes);group.scale.setScalar(model.scale);
   return {id:enemy.id,type:model.type,model,group,rig,mesh,eyes,bones,skeletonBones,uniforms,
     deathAge:-1,fallSign:model.side,fallLimit:undefined,deathPose:null,poseDirty:true,
-    expose(gore,broken,lost){
+    expose(gore,broken,lost,parts){
       if(gore&&!hasGoreGeometry){
         const next=bakeModel(model,true);
         baked.geometry.dispose();
@@ -297,7 +324,7 @@ export function createInfectedActor(enemy,eyeMaterial,atlas,gore=true) {
         mesh.boundingBox=null;
         hasGoreGeometry=true;
       }
-      baked.expose(gore,broken,lost);
+      baked.expose(gore,broken,lost,parts);
     },
     dispose(){eyes.dispose();eyeGeometry.dispose();skeleton.dispose();baked.geometry.dispose();material.dispose();}};
 }
@@ -311,11 +338,12 @@ export function syncInfectedHeadScale(actor,gore) {
 
 export function syncInfectedSurface(actor,enemy,gore) {
   const version=enemy?.woundVersion??actor.woundVersion??0, broken=enemy?.brokenGear??actor.brokenGear??0;
-  const lost=enemy?.lostHands??actor.lostHands??0;
-  if(actor.gore!==gore || actor.brokenGear!==broken || actor.lostHands!==lost){
-    actor.expose(gore,broken,lost);actor.uniforms.showGore.value=Number(gore);
+  const lost=enemy?.lostHands??actor.lostHands??0,parts=enemy?.lostParts??actor.lostParts??0;
+  if(actor.gore!==gore || actor.brokenGear!==broken || actor.lostHands!==lost || actor.lostParts!==parts){
+    actor.expose(gore,broken,lost,parts);actor.uniforms.showGore.value=Number(gore);
     syncInfectedHeadScale(actor,gore);
-    actor.gore=gore;actor.brokenGear=broken;actor.lostHands=lost;
+    actor.gore=gore;actor.brokenGear=broken;actor.lostHands=lost;actor.lostParts=parts;
+    if(partMissing(actor.model,{lostParts:parts},'head'))actor.eyes.visible=false;
   }
   if(actor.woundVersion===version || !enemy) return;
   const wounds=enemy.wounds||[], u=actor.uniforms;
@@ -364,4 +392,29 @@ export function finishInfectedPose(actor) {
   // The renderer can reject it before allocating or uploading instance buffers.
   actor.eyes.computeBoundingSphere();
   actor.eyes.instanceMatrix.needsUpdate=true;
+}
+
+// Minimum height of the actual visible voxel solids relative to the actor
+// root. Bone matrices are in rig space; the root's current rotation and scale
+// project each cell onto world Y. Missing parts do not hold the body aloft.
+export function infectedFloorOffset(actor){
+  finishInfectedPose(actor);
+  actor.group.updateMatrix();
+  const e=actor.group.matrix.elements;
+  const ux=e[1],uy=e[5],uz=e[9];
+  let min=Infinity;
+  const state={lostParts:actor.lostParts||0,lostHands:actor.lostHands||0,brokenGear:actor.brokenGear||0};
+  for(let i=0;i<actor.model.bones.length;i++){
+    const part=actor.model.bones[i],m=actor.skeletonBones[i].matrixWorld.elements;
+    const x=ux*m[0]+uy*m[1]+uz*m[2],y=ux*m[4]+uy*m[5]+uz*m[6],z=ux*m[8]+uy*m[9]+uz*m[10];
+    const base=ux*m[12]+uy*m[13]+uz*m[14];
+    for(const cell of part.cells){
+      if(!cellPresent(cell,state,actor.gore))continue;
+      const b=cell.basis,mid=base+x*cell.x+y*cell.y+z*cell.z;
+      const half=.5*(Math.abs(x*b[0]+y*b[1]+z*b[2])*cell.w+Math.abs(x*b[3]+y*b[4]+z*b[5])*cell.h+
+        Math.abs(x*b[6]+y*b[7]+z*b[8])*cell.d);
+      min=Math.min(min,mid-half);
+    }
+  }
+  return Number.isFinite(min)?Math.max(0,.038-min):0;
 }

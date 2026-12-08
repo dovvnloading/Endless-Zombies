@@ -1,6 +1,14 @@
 import * as THREE from '../vendor/three.module.js';
-import { createInfectedActor, poseInfectedActor, finishInfectedPose, syncInfectedSurface, syncInfectedHeadScale, loadInfectedSurfaces } from './infected-mesh.js';
+import { createInfectedActor, poseInfectedActor, finishInfectedPose, syncInfectedSurface, syncInfectedHeadScale, loadInfectedSurfaces, infectedFloorOffset } from './infected-mesh.js';
 import { getWeaponProfile, sampleReloadPose, sampleShotPose, ShotMotion } from './weapon-motion.js';
+import { sprayFrame, sampleSpray, integrateDroplet, depositShape } from './impact-spray.js';
+import { VoxelFragments } from './voxel-fragments.js';
+import { deathFallProgress, deathOrientation } from './impact-physics.js';
+import { constrainCorpse } from './corpse-constraints.js';
+import { MAX_BLAST_FLASHES, selectBlastFlash, createBlastLayers, blastPuffAppearance } from './blast-effects.js';
+import { plankFragments } from './plank-fragments.js';
+import { surfaceProfile, surfaceScatter } from './surface-response.js';
+import { SurfaceMarks } from './surface-marks.js';
 
 // Original procedural voxel art and bounded effects; no model or texture downloads.
 const CUBE = new THREE.BoxGeometry(1, 1, 1);
@@ -13,10 +21,22 @@ const SMOKE_VIEW_CENTER = new THREE.Vector3();
 const PARTICLE_VELOCITY = new THREE.Vector3();
 const PARTICLE_DELTA = new THREE.Vector3();
 const BLOOD_DIRECTION = new THREE.Vector3();
+const SPRAY_ORIGIN = new THREE.Vector3();
+const TRAIL_POINT = new THREE.Vector3();
+const GROUND_DELTA = new THREE.Vector3(0,-1.2,0);
+const STAIN_TANGENT = new THREE.Vector3();
+const STAIN_UP = new THREE.Vector3();
+const STAIN_BASIS = new THREE.Matrix4();
+const STAIN_COLOR = new THREE.Color();
+const FRESH_STAIN = new THREE.Color(0x651516);
+const DRY_STAIN = new THREE.Color(0x270b0b);
+const STAIN_NORMAL = new THREE.Vector3();
+const STAIN_CONTACT = new THREE.Vector3();
 const SPARK_COLOR = new THREE.Color();
 const BLOOD_COLORS = [0x5e0f10, 0x8b2020, 0x381014, 0x70231c];
 const DEBRIS_COLORS = [0x6e6a57, 0x3d4138, 0x8c7b5a];
 const BLOOD_PARTICLE = { blood:true, gravity:9 };
+const MAX_STAINS = 128;
 const SPARK_PARTICLE = { spark:true, gravity:5, stretch:3 };
 const DEBRIS_PARTICLE = { gravity:11 };
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -59,7 +79,7 @@ function makeSmoke(capacity) {
     -.5,-.5,0, .5,-.5,0, .5,.5,0, -.5,.5,0,
   ], 3));
   geometry.setIndex([0,1,2, 0,2,3]);
-  for (const [name, size] of [['center',3], ['aSize',1], ['aAlpha',1]]) {
+  for (const [name, size] of [['center',3], ['aSize',1], ['aAlpha',1], ['aTint',3]]) {
     geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(capacity*size),size).setUsage(THREE.DynamicDrawUsage));
   }
   geometry.instanceCount = 0;
@@ -68,6 +88,8 @@ function makeSmoke(capacity) {
     vertexShader:`
       attribute vec3 center;
       attribute float aSize, aAlpha;
+      attribute vec3 aTint;
+      varying vec3 vTint;
       varying vec2 vCorner;
       varying float vAlpha;
       void main() {
@@ -78,14 +100,16 @@ function makeSmoke(capacity) {
         gl_Position = projectionMatrix * mv;
         vCorner = position.xy * 2.;
         vAlpha = aAlpha;
+        vTint = aTint;
       }`,
     fragmentShader:`
+      varying vec3 vTint;
       varying vec2 vCorner;
       varying float vAlpha;
       void main() {
         float r = dot(vCorner,vCorner);
         if (r > 1.) discard;
-        gl_FragColor = vec4(.22,.24,.22,pow(1.-r,2.)*vAlpha);
+        gl_FragColor = vec4(vTint,pow(1.-r,2.)*vAlpha);
       }`,
   });
   const mesh = new THREE.Mesh(geometry,material);
@@ -121,13 +145,15 @@ function showInstances(mesh, count) {
 }
 
 export class ActorSystem {
-  constructor(scene, { quality = 'high', gore = true, simulation = null } = {}) {
-    this.simulation = simulation;
+  constructor(scene, { quality = 'high', gore = true, simulation = null, onContact = null } = {}) {
+    this.simulation = simulation;this.onContact=onContact;
     this.infectedSurfaces = loadInfectedSurfaces();
     this.scene = scene; this.gore = gore; this.quality = quality; this.reducedMotion = false; this.actors = new Map(); this.retired = new Set();
     this.materials = { eyes: new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }) };
     this.particles = []; this.sparks = []; this.smoke = []; this.puddles = []; this.tracers = []; this.shockwaves = []; this.grenades = new Map(); this.pickups = new Map(); this.time = 0;
     this.particlePool = [];
+    this.fragments=new VoxelFragments(scene,simulation,quality);
+    this.surfaceMarks=new SurfaceMarks(scene,simulation,quality);
     this.debrisMaterial = new THREE.MeshStandardMaterial({ roughness: .54, metalness: .06 });
     this.sparkMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
     this.debrisMesh = new THREE.InstancedMesh(CUBE, this.debrisMaterial, MAX_DEBRIS); this.sparkMesh = new THREE.InstancedMesh(CUBE, this.sparkMaterial, MAX_SPARKS);
@@ -153,11 +179,14 @@ export class ActorSystem {
       shape.closePath(); stains.push(shape);
     }
     this.puddleGeometry = new THREE.ShapeGeometry(stains);
-    this.puddleMaterial = new THREE.MeshStandardMaterial({ color: 0x3a0708, roughness: .26, metalness: .10, transparent: true, opacity: .91, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
-    this.puddleMesh = new THREE.InstancedMesh(this.puddleGeometry, this.puddleMaterial, 42); this.puddleMesh.frustumCulled = false; showInstances(this.puddleMesh, 0); scene.add(this.puddleMesh);
+    this.puddleMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .34, metalness: .06, transparent: true, opacity: .91, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
+    this.puddleMesh = new THREE.InstancedMesh(this.puddleGeometry, this.puddleMaterial, MAX_STAINS); this.puddleMesh.frustumCulled = false;
+    this.puddleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.puddleMesh.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(MAX_STAINS*3).fill(1),3).setUsage(THREE.DynamicDrawUsage);
+    showInstances(this.puddleMesh,0);scene.add(this.puddleMesh);
     this.tracerMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 2.7, .7), transparent: true, opacity: .65, toneMapped: false, depthWrite: false });
     this.tracerMesh = new THREE.InstancedMesh(CUBE, this.tracerMaterial, 16); this.tracerMesh.frustumCulled = false; showInstances(this.tracerMesh, 0); scene.add(this.tracerMesh);
-    this.shockGeometry = new THREE.RingGeometry(.76, 1, 36); this.explosionLight = new THREE.PointLight(0xff9c38, 0, 13, 2); this.flashLife = 0; scene.add(this.explosionLight);
+    this.shockGeometry = new THREE.RingGeometry(.76, 1, 36); this.explosionLight = new THREE.PointLight(0xff9c38, 0, 13, 2); this.flashLife = 0; this.blastFlashes=[]; scene.add(this.explosionLight);
     this.grenadeGeometry = new THREE.IcosahedronGeometry(.105, 0); this.grenadeMaterial = new THREE.MeshStandardMaterial({ color: 0x455142, roughness: .7, metalness: .5 });
     // Shape and color distinguish reward types, including without color perception.
     this.pickupGeometry = new THREE.BoxGeometry(.32, .21, .24);
@@ -171,9 +200,18 @@ export class ActorSystem {
   }
   setQuality(quality) {
     this.quality = quality;
+    this.fragments.setQuality(quality);
+    this.surfaceMarks.setQuality(quality);
     this.maxParticles = quality === 'low' ? 180 : MAX_DEBRIS;
     this.maxSparks = quality === 'low' ? 55 : MAX_SPARKS;
     this.maxSmoke = quality === 'low' ? 24 : MAX_SMOKE;
+    this.maxMist = quality === 'low' ? 5 : 16;
+    this.maxStains = quality === 'low' ? 52 : MAX_STAINS;
+    let mist=0;
+    for(let i=this.smoke.length-1;i>=0;i--)if(this.smoke[i].mist && ++mist>this.maxMist)this.smoke.splice(i,1);
+    while(this.puddles.length>this.maxStains){
+      const small=this.puddles.findIndex(p=>!p.pool);this.puddles.splice(small<0?0:small,1);this.puddlesDirty=true;
+    }
     for (const [list, limit] of [[this.particles, this.maxParticles], [this.sparks, this.maxSparks], [this.smoke, this.maxSmoke]]) {
       if (list.length <= limit) continue;
       const removed = list.splice(0, list.length - limit);
@@ -191,7 +229,7 @@ export class ActorSystem {
   }
   combatEffectPrograms() {
     const effects = new THREE.Group();
-    for (const mesh of [this.debrisMesh, this.sparkMesh, this.puddleMesh, this.tracerMesh]) {
+    for (const mesh of [this.debrisMesh, this.sparkMesh, this.puddleMesh, this.tracerMesh,this.fragments.mesh,this.surfaceMarks.mesh]) {
       const standIn = new THREE.InstancedMesh(mesh.geometry, mesh.material, 0);
       standIn.instanceColor = mesh.instanceColor;
       effects.add(standIn);
@@ -199,7 +237,15 @@ export class ActorSystem {
     effects.add(new THREE.Mesh(this.smokeMesh.geometry, this.smokeMesh.material));
     return effects;
   }
-  setReducedMotion(value) { this.reducedMotion = !!value; if (value) this.explosionLight.intensity = 0; }
+  setReducedMotion(value) {
+    this.reducedMotion=!!value;
+    if(value){
+      this.explosionLight.intensity=0;this.blastFlashes.length=0;this.flashLife=0;
+      this.smoke=this.smoke.filter(p=>!p.mist&&p.kind!=='core');
+      for(const wave of this.shockwaves){this.scene.remove(wave.mesh);wave.mesh.material.dispose();}
+      this.shockwaves.length=0;
+    }
+  }
   setInfrared(active) {
     this.infrared = active;
     for (const actor of this.actors.values()) actor.mesh.material.color.setScalar(active ? 2.2 : 1);
@@ -208,16 +254,23 @@ export class ActorSystem {
     if (this.gore === !!value) return;
     this.gore = !!value;
     if (!this.gore) {
+      this.fragments.clearBiological();
       this.particles = this.particles.filter(p => {
         if (!p.blood) return true;
         this.particlePool.push(p);
         return false;
       });
-      this.puddles.length = 0; showInstances(this.puddleMesh, 0);
+      this.puddles.length = 0;showInstances(this.puddleMesh,0);
+      this.smoke=this.smoke.filter(p=>!p.mist);
+      // Immediately clear the packed mist instances, even on a paused frame.
+      this.smokeMesh.geometry.instanceCount=0;this.smokeMesh.visible=false;
     }
-    for (const actor of this.actors.values()) syncInfectedSurface(actor, null, this.gore);
+    for(const actor of this.actors.values()){
+      if(!this.gore){actor.trailRemaining=0;actor.trailContact=null;}
+      syncInfectedSurface(actor,null,this.gore);
+    }
   }
-  _particle(pos, velocity, color, size, life, { spark = false, blood = false, gravity = 7, stretch = 1 } = {}) {
+  _particle(pos, velocity, color, size, life, { spark = false, blood = false, gravity = 7, stretch = 1, stamp = false, drag = 0, alignVelocity = false } = {}) {
     const list = spark ? this.sparks : this.particles, capacity = spark ? this.maxSparks : this.maxParticles;
     const recycled = list.length >= capacity ? list.shift() : this.particlePool.pop();
     const p = recycled ?? { color: new THREE.Color() };
@@ -226,28 +279,133 @@ export class ActorSystem {
     p.color.set(color);
     p.size = size; p.life = life;
     p.rx = Math.random() * 6; p.ry = Math.random() * 6; p.spin = (Math.random() - .5) * 12;
-    p.gravity = gravity; p.blood = blood; p.stretch = stretch;
+    p.gravity = gravity; p.blood = blood; p.stretch = stretch; p.stamp = stamp;
+    p.drag=drag;p.alignVelocity=alignVelocity;
     list.push(p);
   }
   _smoke(pos, count, scale = 1) {
     count = Math.min(count, this.maxSmoke);
-    for (let i = 0; i < count; i++) { if (this.smoke.length >= this.maxSmoke) this.smoke.shift(); const life = 1.2 + Math.random() * 1.5;
+    for (let i = 0; i < count; i++) { if (this.smoke.length >= this.maxSmoke) {const mist=this.smoke.findIndex(p=>p.mist);this.smoke.splice(mist<0?0:mist,1);} const life = 1.2 + Math.random() * 1.5;
       this.smoke.push({ x: pos.x + (Math.random() - .5) * .4 * scale, y: pos.y, z: pos.z + (Math.random() - .5) * .4 * scale, vx: (Math.random() - .5) * .5 * scale, vy: .22 + Math.random() * .6 * scale, vz: (Math.random() - .5) * .5 * scale, size: (.2 + Math.random() * .5) * scale, life, maxLife: life }); }
   }
-  _blood(pos, count = 18, direction, heavy = false) {
-    if (!this.gore) return this._sparks(pos, 5, .65);
-    if (direction) BLOOD_DIRECTION.set(direction.x || 0, direction.y || 0, direction.z || 0);
-    const speed = heavy ? 4 : 2.3;
-    for (let i = 0; i < count; i++) {
-      const v = PARTICLE_VELOCITY.set((Math.random() - .5) * speed, Math.random() * 2.7 + .3, (Math.random() - .5) * speed);
-      if (direction) v.addScaledVector(BLOOD_DIRECTION, 1.5);
-      this._particle(pos, v, BLOOD_COLORS[i % BLOOD_COLORS.length], .025 + Math.random() * (heavy ? .07 : .035), .6 + Math.random() * 1.2, BLOOD_PARTICLE);
+  _mist(pos,frame,count,source,force) {
+    if(!this.gore||this.reducedMotion)return;
+    let occupied=this.smoke.reduce((n,p)=>n+(p.mist?1:0),0);
+    count=Math.min(count,this.maxMist);
+    for(let i=0;i<count;i++){
+      if(occupied>=this.maxMist||this.smoke.length>=this.maxSmoke){
+        const oldest=this.smoke.findIndex(p=>p.mist);
+        if(oldest<0)return;
+        this.smoke.splice(oldest,1);occupied--;
+      }
+      const drop=sampleSpray(frame,source,i+1,Math.random,false,force), life=.22+Math.random()*.23;
+      this.smoke.push({x:pos.x,y:pos.y,z:pos.z,vx:drop.velocity.x*.43,vy:drop.velocity.y*.43,vz:drop.velocity.z*.43,
+        size:.085+Math.random()*.13,life,maxLife:life,mist:true});
+      occupied++;
     }
-    if (heavy || direction) {
-      if (this.puddles.length >= 42) this.puddles.shift();
-      this.puddles.push({ x: pos.x, z: pos.z, size: heavy ? .32 + Math.random() * .31 : .08 + Math.random() * .09,
-        angle: Math.random() * 6.28, age: heavy ? 0 : 2 });
-      this.puddlesDirty = true;
+  }
+  _stain(pos, size, growing = false, normal = null, shape = null, surface = null) {
+    if (!this.gore || !Number.isFinite(pos.x) || !Number.isFinite(pos.z)) return;
+    if(this.puddles.length>=this.maxStains){
+      // Retain larger pools rather than allowing a spray of tiny dots to erase them immediately.
+      const small=this.puddles.findIndex(p=>!p.pool);this.puddles.splice(small<0?0:small,1);
+    }
+    const stain={x:pos.x,z:pos.z,size,angle:Math.random()*6.28,age:growing?0:2,wetAge:0,pool:growing};
+    if(normal && Number.isFinite(pos.y)){
+      stain.y=pos.y;stain.normal={x:normal.x||0,y:normal.y||0,z:normal.z||0};
+    }
+    if(shape){stain.stretch=shape.stretch;stain.tangent=shape.tangent;}
+    if(surface?.barrierId!=null)stain.surface=surface;
+    this.puddles.push(stain);
+    this.puddlesDirty=true;
+  }
+  _blood(pos,count=18,direction,heavy=false,source,normal,force=1) {
+    if(!this.gore)return this._sparks(pos,5,.65);
+    const frame=sprayFrame(direction,normal,source);
+    SPRAY_ORIGIN.copy(pos);
+    if(frame.normal)SPRAY_ORIGIN.addScaledVector(BLOOD_DIRECTION.set(frame.normal.x,frame.normal.y,frame.normal.z),.024);
+    count=Math.min(count,this.maxParticles);
+    for(let i=0;i<count;i++){
+      const drop=sampleSpray(frame,source,i,Math.random,heavy,force);
+      this._particle(SPRAY_ORIGIN,drop.velocity,BLOOD_COLORS[i%BLOOD_COLORS.length],drop.size,drop.life,{
+        ...BLOOD_PARTICLE,gravity:9.8,stretch:drop.stretch,drag:drop.drag,stamp:drop.stamp,alignVelocity:drop.kind!=='bead'});
+    }
+    if(count>=8)this._mist(SPRAY_ORIGIN,frame,this.quality==='low'?1:Math.min(4,Math.ceil(count/12)),source,force);
+  }
+  _blastLayers(pos,radius){
+    for(const puff of createBlastLayers(pos,this.quality,this.reducedMotion)){
+      if(this.smoke.length>=this.maxSmoke){
+        const mist=this.smoke.findIndex(p=>p.mist);this.smoke.splice(mist<0?0:mist,1);
+      }
+      this.smoke.push(puff);
+    }
+    if(!this.reducedMotion){
+      const energy=clamp(radius/6.2,.35,1.25);
+      this.blastFlashes.push({x:pos.x,y:pos.y+.55,z:pos.z,age:0,energy});
+      if(this.blastFlashes.length>MAX_BLAST_FLASHES)this.blastFlashes.shift();
+    }
+  }
+  _updateBlastLight(dt,viewer){
+    for(let i=this.blastFlashes.length-1;i>=0;i--){
+      const flash=this.blastFlashes[i];flash.age+=dt;
+      if(flash.age>=.36)this.blastFlashes.splice(i,1);
+    }
+    const selected=this.reducedMotion?null:selectBlastFlash(this.blastFlashes,viewer);
+    if(!selected){this.explosionLight.intensity=0;this.flashLife=0;return;}
+    const {flash,color,intensity,range}=selected;
+    this.explosionLight.position.set(flash.x,flash.y,flash.z);
+    this.explosionLight.color.setRGB(...color);
+    const clear=!viewer||!this.simulation?._blastClear||this.simulation._blastClear(flash,viewer);
+    this.explosionLight.intensity=intensity*(clear?1:.24);
+    this.explosionLight.distance=range;
+    this.flashLife=.36-flash.age;
+  }
+  _waterContact(pos,speed){
+    // A local ripple is distinct from the large grenade shockwave.
+    if(!this.reducedMotion){
+      const material=new THREE.MeshBasicMaterial({color:0x8eacaa,transparent:true,opacity:.32,
+        side:THREE.DoubleSide,forceSinglePass:true,depthWrite:false,blending:THREE.AdditiveBlending});
+      const ring=new THREE.Mesh(this.shockGeometry,material);ring.rotation.x=-Math.PI/2;ring.position.set(pos.x,pos.y+.012,pos.z);
+      this.scene.add(ring);this.shockwaves.push({mesh:ring,age:0,radius:Math.min(.65,.18+speed*.085),water:true});
+      if(this.shockwaves.length>6){const old=this.shockwaves.shift();this.scene.remove(old.mesh);old.mesh.material.dispose();}
+    }
+    for(let i=0;i<(this.quality==='low'?3:6);i++){
+      const v=PARTICLE_VELOCITY.set((Math.random()-.5)*1.2,.7+Math.random()*1.3,(Math.random()-.5)*1.2);
+      this._particle(pos,v,0x819898,.013+Math.random()*.014,.35+Math.random()*.24,{gravity:9.8,stretch:1.3});
+    }
+  }
+  _fragmentContact(event){
+    const pos=pointFor(event,null,.15);
+    if(event.material==='water')this._waterContact(pos,event.speed);
+    else if(event.speed>1.6&&event.material==='masonry')this._smoke(pos,1,.22+event.speed*.025);
+    // The owner routes only these bounded presentation events to spatial audio.
+    this.onContact?.(event);
+  }
+  _surfaceStrike(trace,weapon){
+    const pos=pointFor({position:trace.end},null);
+    const contact=trace.contact;
+    if(!contact){this._sparks(pos,4,1.7);this._smoke(pos,1,.35);return;}
+    if(contact.material==='water'){this._waterContact(pos,1.5);return;}
+    this.surfaceMarks.add(trace,weapon);
+    const profile=surfaceProfile(contact.material),quality=this.quality==='low'?.55:1;
+    const n=contact.normal,source=new THREE.Vector3(pos.x+n.x*.043,pos.y+n.y*.043,pos.z+n.z*.043);
+    for(let i=0;i<Math.ceil(profile.chips*quality);i++){
+      const d=surfaceScatter(contact);
+      const speed=.8+Math.random()*2;
+      this._particle(source,{x:d.x*speed,y:d.y*speed,z:d.z*speed},profile.color,.018+Math.random()*.014,.45+Math.random()*.65,
+        {gravity:9.8,stretch:profile.stretch,alignVelocity:profile.stretch>2});
+    }
+    for(let i=0;i<Math.ceil(profile.sparks*quality);i++){
+      const d=surfaceScatter(contact),speed=2.0+Math.random()*3.8;
+      SPARK_COLOR.setRGB(4+Math.random()*2,1.6+Math.random(),.23);
+      this._particle(source,{x:d.x*speed,y:d.y*speed,z:d.z*speed},SPARK_COLOR,.012+Math.random()*.006,.12+Math.random()*.25,
+        {spark:true,gravity:5,stretch:2.6,alignVelocity:true});
+    }
+    for(let i=0;i<Math.ceil(profile.dust*quality);i++){
+      if(this.smoke.length>=this.maxSmoke){const mist=this.smoke.findIndex(p=>p.mist);this.smoke.splice(mist<0?0:mist,1);}
+      const d=surfaceScatter(contact),life=.32+Math.random()*.38;
+      this.smoke.push({x:source.x,y:source.y,z:source.z,vx:d.x*.65,vy:d.y*.65,vz:d.z*.65,
+        size:.07+Math.random()*.055,life,maxLife:life,tint:profile.tint,surfaceDust:true});
     }
   }
   _sparks(pos, count = 10, speed = 3) {
@@ -260,12 +418,50 @@ export class ActorSystem {
   }
   event(event, camera) {
     if (!event?.type) return;
+    if(event.type==='shoot')this.fragments.strikeTraces(event.traces);
+    if(event.type==='barricadehit'&&event.surface){
+      const pieces=plankFragments(event.surface);
+      if(pieces.length){
+        const s=event.surface,center=new THREE.Vector3((s.minX+s.maxX)*.5,(s.minY+s.maxY)*.5,(s.minZ+s.maxZ)*.5),from=event.enemy||event.origin;
+        const direction=from?{x:from.x-center.x,y:.25,z:from.z-center.z}:{x:1,y:.2,z:0};
+        this.fragments.emit({source:event.source||'enemy',direction,origin:event.origin,pieces});
+        this._smoke(center,this.quality==='low'?1:3,.45);
+      }
+    }
     const actor = this.actors.get(event.enemyId ?? event.enemy?.id ?? event.id);
+    if(event.type==='partbreak'){
+      if(this.gore)this.fragments.emit(event,event.enemy?.dead?actor:null);
+      if(event.shattered&&actor)actor.group.visible=false;
+      return;
+    }
     if (event.type === 'hit' || event.type === 'kill') {
       const kill = event.type === 'kill', pos = pointFor(event, camera, event.headshot ? 1.65 : 1.2);
-      this._blood(pos, kill ? event.headshot ? 38 : 26 : event.headshot ? 24 : 15, event.direction, kill);
+      const blast=event.source==='grenade', pellet=event.source==='shotgun';
+      // A fatal hit emits both hit and kill; only the latter emits the heavy burst.
+      if(kill || event.enemy?.health!==0){
+        const count=kill?(blast?48:event.headshot?38:29):blast?23:pellet?10:event.headshot?20:14;
+        // Gear contact gives a smaller liquid burst and more neutral fragments.
+        const covered=event.contact?.material==='fabric'||event.contact?.material==='gear';
+        const budget=(this.quality==='low'?.55:1)*(blast?Math.max(.24,event.exposure??1):1)*(event.contact?.gear?.55:covered?.78:1);
+        this._blood(pos,Math.ceil(count*budget),event.direction,kill,event.source,event.contact?.worldNormal,event.impactForce);
+      }
+      if(blast && (event.exposure??1)>.5 && (kill || event.enemy?.health!==0)){
+        this._smoke(pos,kill?4:2,kill?.8:.42);
+        for(let j=0;j<(kill?7:3);j++){
+          const velocity=PARTICLE_VELOCITY.set((Math.random()-.5)*3+(event.direction?.x||0)*2.5,1+Math.random()*2.5,(Math.random()-.5)*3+(event.direction?.z||0)*2.5);
+          this._particle(pos,velocity,DEBRIS_COLORS[j%DEBRIS_COLORS.length],.027+Math.random()*.04,1+Math.random(),DEBRIS_PARTICLE);
+        }
+      }
+      if(!kill&&event.contact?.material==='fabric'&&event.contact.worldNormal){
+        // A few neutral fabric fibres inherit the garment's palette and hit direction.
+        const n=event.contact.worldNormal;
+        for(let j=0;j<(this.quality==='low'?1:3);j++){
+          const v=PARTICLE_VELOCITY.set(n.x*.85+(Math.random()-.5)*.55,n.y*.85+.25+Math.random()*.35,n.z*.85+(Math.random()-.5)*.55);
+          this._particle(pos,v,event.contact.color??0x766e59,.010+Math.random()*.007,.26+Math.random()*.25,{gravity:3,stretch:2.7,alignVelocity:true});
+        }
+      }
       if (!kill && event.contact?.gear) {
-        for(let j=0;j<4;j++) this._particle(pos,{x:(Math.random()-.5)*2.5,y:1.3+Math.random(),z:(Math.random()-.5)*2.5},
+        for(let j=0;j<4;j++) this._particle(pos,{x:(Math.random()-.5)*2.5+(event.direction?.x||0)*2,y:1.3+Math.random(),z:(Math.random()-.5)*2.5+(event.direction?.z||0)*2},
           j%2?0x525247:0x807861,.032+j*.008,.85,{gravity:9,stretch:1.8});
       }
       if (!kill && event.contact?.severed && this.gore) {
@@ -275,16 +471,47 @@ export class ActorSystem {
         actor.deathAge = 0; actor.headshot = !!event.headshot;
         syncInfectedHeadScale(actor, this.gore);
       }
+    } else if(event.type==='bodycontact'){
+      const pos=pointFor(event,camera,.3),speed=clamp(event.speed||0,0,8.5);
+      const wall=event.kind==='wall',floor=event.kind==='floor';
+      if(wall||floor)this._smoke(pos,this.quality==='low'?1:Math.min(4,1+Math.ceil(speed*.4)),.3+speed*.045);
+      const normal=event.normal||{x:0,y:1,z:0};
+      if(wall||floor){
+        for(let j=0;j<(this.quality==='low'?2:5);j++){
+          const v=PARTICLE_VELOCITY.set((Math.random()-.5)*1.6+(normal.x||0)*speed*.2,
+            .25+Math.random()*1.2+(normal.y||0)*speed*.12,(Math.random()-.5)*1.6+(normal.z||0)*speed*.2);
+          this._particle(pos,v,DEBRIS_COLORS[j%DEBRIS_COLORS.length],.018+Math.random()*.027,.6+Math.random()*.6,DEBRIS_PARTICLE);
+        }
+      }
+      if(wall&&this.gore&&speed>2.1){
+        // Resolve the actual surface rather than stamping a guessed wall plane.
+        const start={x:pos.x+(normal.x||0)*.12,y:pos.y,z:pos.z+(normal.z||0)*.12};
+        const delta={x:-(normal.x||0)*.24,y:0,z:-(normal.z||0)*.24};
+        const hit=this.simulation?.sweepEnvironment(start,delta,.006);
+        if(hit&&!hit.overlapping){
+          const n=hit.normal||{x:0,y:0,z:0};
+          if(hit.axis)n[hit.axis]=hit.sign;
+          STAIN_CONTACT.set(start.x+delta.x*hit.t-n.x*.003,start.y+delta.y*hit.t-n.y*.003,start.z+delta.z*hit.t-n.z*.003);
+          this._stain(STAIN_CONTACT,Math.min(.19,.06+speed*.015),false,n,null,hit.surface);
+        }
+      }
+    } else if(event.type==='corpseimpact'){
+      const pos=pointFor(event,camera,.3),force=clamp(event.impactForce||0,0,8.5);
+      const blast=event.source==='grenade';
+      this._blood(pos,this.quality==='low'?3:Math.min(blast?18:8,3+Math.ceil(force*1.5)),event.direction,false,event.source);
+      if(blast&&(event.exposure??1)>.5)this._smoke(pos,this.quality==='low'?1:3,.38+force*.06);
     } else if (event.type === 'explosion') {
-      const pos = pointFor(event, camera, .25); this._sparks(pos, 65, 11); this._smoke(pos, 16, 2.2);
-      for (let i = 0; i < 30; i++) {
+      this.fragments.disturb(event);
+      const pos=pointFor(event,camera,.25);
+      this._sparks(pos,this.quality==='low'?25:55,9);
+      this._blastLayers(pos,event.radius||6.2);
+      for(let i=0;i<(this.quality==='low'?14:30);i++){
         const velocity = PARTICLE_VELOCITY.set((Math.random() - .5) * 10, 2 + Math.random() * 6, (Math.random() - .5) * 10);
         this._particle(pos, velocity, DEBRIS_COLORS[i % DEBRIS_COLORS.length], .03 + Math.random() * .08, 1.2 + Math.random(), DEBRIS_PARTICLE);
       }
-      this.flashLife = .28; this.explosionLight.position.copy(pos).add(new THREE.Vector3(0, .8, 0));
-      if (!this.reducedMotion) {
+      if(!this.reducedMotion){
         const material = new THREE.MeshBasicMaterial({ color: 0xe9b16b, transparent: true, opacity: .5, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false, blending: THREE.AdditiveBlending });
-        const ring = new THREE.Mesh(this.shockGeometry, material); ring.rotation.x = -Math.PI / 2; ring.position.set(pos.x, .075, pos.z); this.scene.add(ring); this.shockwaves.push({ mesh: ring, age: 0 });
+        const ring = new THREE.Mesh(this.shockGeometry, material); ring.rotation.x = -Math.PI / 2; ring.position.set(pos.x,Math.max(.075,pos.y*.12),pos.z); this.scene.add(ring); this.shockwaves.push({ mesh: ring, age: 0, radius: event.radius || 6.2 });
         if (this.shockwaves.length > 6) { const old = this.shockwaves.shift(); this.scene.remove(old.mesh); old.mesh.material.dispose(); }
       }
     } else if (event.type === 'shoot' && camera) {
@@ -305,7 +532,7 @@ export class ActorSystem {
           this.tracers.push({ position: start.addScaledVector(vector, offset), direction: vector,
             length: Math.min(distance - offset, 22), life: .048, fresh: true });
         }
-        if (trace.impact === 'world' && trace.end) { this._sparks(end, 4, 1.7); this._smoke(end, 1, .35); }
+        if(trace.impact==='world'&&trace.end)this._surfaceStrike(trace,event.weaponId||event.weapon);
       }
       if (Math.random() > .45) this._smoke(pos.clone().addScaledVector(direction, .4), 1, .35);
     } else if (event.type === 'impact' || event.type === 'wallhit') {
@@ -324,6 +551,8 @@ export class ActorSystem {
         this._smoke(new THREE.Vector3(enemy.x,.2,enemy.z),5,.8);
         actor.arriving = true;
       }
+    } else if (enemy?.deathFall || actor.impactFall) {
+      this._animateImpactDeath(actor,enemy,dt,time);
     } else {
       const low = actor.type === 'k9' || actor.type === 'crawler';
       if (actor.fallLimit === undefined) {
@@ -369,6 +598,171 @@ export class ActorSystem {
       if(actor.deathAge>7) group.scale.multiplyScalar(Math.max(0,1-dt*1.6));
     }
     finishInfectedPose(actor);
+    this._updateAftermath(actor,enemy,dt);
+  }
+
+  _groundStain(point,size,pool=false,shape=null){
+    if(!this.gore)return false;
+    // Deposit onto a real support under the current pose, including prop tops.
+    // Do not paint across an open floor recess or use an arbitrary wall face.
+    const start={x:point.x,y:Math.max(.15,point.y+.08),z:point.z};
+    const hit=this.simulation?.sweepEnvironment(start,GROUND_DELTA,.005,false,false,true);
+    if(hit){
+      const n=hit.normal||{x:0,y:0,z:0};
+      if(hit.axis)n[hit.axis]=hit.sign;
+      if(n.y<.95||hit.surface?.soundMaterial==='water')return false;
+      STAIN_CONTACT.set(start.x,start.y+GROUND_DELTA.y*hit.t-.004,start.z);
+      this._stain(STAIN_CONTACT,size,pool,n,shape,hit.surface);return true;
+    }
+    if(this.simulation?.world?.floorRecesses?.some(r=>start.x>r.minX&&start.x<r.maxX&&start.z>r.minZ&&start.z<r.maxZ))return false;
+    if(start.y>1.2)return false;
+    STAIN_CONTACT.set(start.x,.056,start.z);
+    this._stain(STAIN_CONTACT,size,pool,{x:0,y:1,z:0},shape);return true;
+  }
+
+  _updateAftermath(actor,enemy,dt){
+    if(!this.gore)return;
+    const group=actor.group;
+    if(actor.deathAge>=0){
+      actor.trailRemaining=0;
+      if(!actor.impactFall||!actor.impactSettled)return;
+      if(!actor.pendingPool&&(!enemy?.impactPhysics||!actor.lastSmear||Math.hypot(enemy.impactPhysics.vx||0,enemy.impactPhysics.vz||0)<.025))return;
+      const lift=enemy?.impactPhysics?.lift||0;
+      if(lift>.04)return;
+      const bone=actor.bones.torso;
+      group.updateWorldMatrix(true,false);
+      TRAIL_POINT.setFromMatrixPosition(bone.matrixWorld).applyMatrix4(group.matrixWorld);
+      if(actor.pendingPool){
+        actor.pendingPool=false;
+        this._groundStain(TRAIL_POINT,(actor.impactFall.source==='grenade'?.36:.25)+Math.random()*.12,true);
+        actor.lastSmear={x:TRAIL_POINT.x,z:TRAIL_POINT.z};
+      }else if(dt>0 && this.trailBudget>0 && actor.lastSmear){
+        const dx=TRAIL_POINT.x-actor.lastSmear.x,dz=TRAIL_POINT.z-actor.lastSmear.z;
+        const travel=Math.hypot(dx,dz);
+        if(travel>.16 && travel<1.5){
+          const shape=depositShape({x:dx,y:0,z:dz},{x:0,y:1,z:0},.065);
+          if(this._groundStain(TRAIL_POINT,.09,false,shape))this.trailBudget--;
+          actor.lastSmear={x:TRAIL_POINT.x,z:TRAIL_POINT.z};
+        }
+      }
+      return;
+    }
+    if(!enemy||enemy.arrival>0)return;
+    const version=enemy.woundVersion||0;
+    if(actor.trailVersion!==version){
+      actor.trailVersion=version;
+      const hit=enemy.lastImpact;
+      if(hit&&enemy.impactTime>0&&!hit.severed&&Number.isInteger(hit.bone)){
+        actor.trailContact={bone:hit.bone,x:hit.x,y:hit.y,z:hit.z,nx:hit.nx,ny:hit.ny,nz:hit.nz};
+        actor.trailRemaining=1.8;
+        actor.trailTimer=.18;
+      }
+    }
+    const remaining=actor.trailRemaining||0;
+    actor.trailRemaining=Math.max(0,remaining-dt);
+    if(dt<=0||remaining<=0||!actor.trailContact)return;
+    actor.trailTimer=Math.max(0,(actor.trailTimer||0)-dt);
+    if(actor.trailTimer>0||this.trailBudget<=0)return;
+    const w=actor.trailContact,bone=actor.skeletonBones[w.bone];
+    if(!bone || (actor.model.bones[w.bone].mask & (enemy.lostParts||0)))return;
+    group.updateWorldMatrix(true,false);
+    TRAIL_POINT.set(w.x+w.nx*.024,w.y+w.ny*.024,w.z+w.nz*.024)
+      .applyMatrix4(bone.matrixWorld).applyMatrix4(group.matrixWorld);
+    if(TRAIL_POINT.y<.09)return;
+    // This is a short-lived decorative aftermath, not a damage-over-time effect.
+    // Source moves with the wound on the skinned model; no new simulation RNG.
+    const p=enemy.impactPhysics, speed=Math.min(1,enemy.motion||0),yaw=enemy.yaw||0;
+    const velocity=PARTICLE_VELOCITY.set(Math.sin(yaw)*speed*.45+(p?.vx||0)*.18,-.38,
+      Math.cos(yaw)*speed*.45+(p?.vz||0)*.18);
+    this._particle(TRAIL_POINT,velocity,0x70231c,.024,1.6,{...BLOOD_PARTICLE,gravity:9.8,drag:.8,stamp:true});
+    actor.trailTimer=(this.quality==='low'?.60:.33)+(1-remaining/1.8)*.18;
+    this.trailBudget--;
+  }
+
+  _animateImpactDeath(actor,enemy,dt,time) {
+    const {group,bones}=actor;
+    if(!actor.impactFall){
+      const fall=enemy.deathFall, physics=enemy.impactPhysics;
+      actor.impactFall={...fall,startYaw:fall.startYaw??enemy.yaw??group.rotation.y,force:physics?.deathForce||0,source:physics?.deathSource};
+      poseInfectedActor(actor,enemy,time);
+      actor.impactDeathPose=Object.fromEntries(Object.entries(bones).map(([name,b])=>[name,{x:b.rotation.x,y:b.rotation.y,z:b.rotation.z,hip:b.position.y}]));
+      group.rotation.order='YXZ';
+      actor.eyes.visible=false;
+    }
+    const f=actor.impactFall, start=actor.impactDeathPose;
+    // While simulation retains the corpse, use its clock. Reconstructed
+    // actors must not advance a second independent copy of the same tick.
+    if(enemy?.dead&&Number.isFinite(enemy.deathAge))actor.deathAge=enemy.deathAge;
+    else actor.deathAge+=dt;
+    const {duration,t,fall}=deathFallProgress(f,f.force,actor.deathAge);
+    const settleTime=Math.max(0,actor.deathAge-duration);
+    const disturbance=enemy?.impactPhysics?.disturbance;
+    const secondary=this.reducedMotion||!disturbance||disturbance.age>1?0:
+      Math.sin(disturbance.age*21+.7)*Math.exp(-disturbance.age*6)*Math.min(.30,disturbance.force*.06);
+    const wobble=(this.reducedMotion||settleTime>1.1?0:
+      t*Math.sin(settleTime*18)*Math.exp(-settleTime*6)*Math.min(.23,.06+f.force*.018))+secondary;
+    const lift=enemy?.impactPhysics?.lift||0;
+    // Preserve original heading and tip around the world-space fall axis.
+    // A confined body folds rather than shrinking out of existence.
+    group.quaternion.fromArray(deathOrientation(f,fall,wobble,actor.type));
+    const shrink=actor.deathAge>7?Math.max(.03,1-(actor.deathAge-7)/1.2):1;
+    group.scale.setScalar(actor.model.scale*(f.clear?1:1-.19*fall)*shrink);
+    const poseAge=Math.min(actor.deathAge,duration+.12);
+    const supportKey=[actor.lostParts,actor.lostHands,actor.brokenGear,actor.gore,shrink].join(':');
+    const rootMoved=actor.contactRootX!==group.position.x||actor.contactRootZ!==group.position.z||actor.contactRootLift!==lift;
+    const poseChanged=actor.impactFallAmount!==fall || actor.impactWobble!==wobble || actor.impactPoseAge!==poseAge;
+    const needsPose=poseChanged||rootMoved||actor.floorSupportKey!==supportKey||actor.floorSupport===undefined||actor.contactDeferred;
+    if(needsPose){
+      actor.impactFallAmount=fall;actor.impactWobble=wobble;actor.impactPoseAge=poseAge;actor.poseDirty=true;
+      const angle=(name,x,y,z,delay=0)=>{
+        const bone=bones[name], rest=start[name];if(!bone||!rest)return;
+        const k=Math.sin(clamp((actor.deathAge-delay)/duration,0,1)*Math.PI/2);
+        // Offset phase and amplitude by joint: distal limbs lag behind the root.
+        const sign=name.startsWith('left')?-1:1;
+        const trailing=name.endsWith('Hand')||name.endsWith('Foot')?1.35:name.endsWith('Forearm')||name.endsWith('Shin')?1.15:.75;
+        bone.rotation.set(THREE.MathUtils.lerp(rest.x,x,k)+wobble*trailing,
+          THREE.MathUtils.lerp(rest.y,y,k)+secondary*sign*.28,THREE.MathUtils.lerp(rest.z,z,k)+wobble*sign*.22);
+      };
+      bones.pelvis.position.y=start.pelvis.hip*(1-(f.clear?(f.low?.63:0):.66)*fall);
+      const lowHuman=f.low&&actor.type!=='crawler'&&actor.type!=='k9';
+      angle('torso',lowHuman?1.02:f.clear?.04:.44,0,0);
+      angle('head',lowHuman?-.80:f.low?-.15:.04,0,f.sign*.10,.04);
+      angle('jaw',.16,0,0,.06);
+      for(const [side,sign] of [['left',-1],['right',1]]){
+        angle(side+'Arm',!f.clear?-.35:f.low?-.55:-.30,0,f.clear?sign*.13:sign*.06,.045);
+        angle(side+'Forearm',!f.clear?-1.20:f.low?-.70:-.46,0,-sign*.06,.085);
+        angle(side+'Hand',.13,0,sign*.08,.11);
+        angle(side+'Thigh',f.low?.35:f.clear?-.12:.68,0,sign*.055,.025);
+        angle(side+'Shin',f.low?.56:f.clear?.20:1.1,0,0,.065);
+        angle(side+'Foot',f.low?-.18:.08,0,0,.095);
+      }
+    }
+    // Ground clearance is measured from the rotated, visible solids, not a
+    // fixed root offset. Recalculate only while pose, damage or scale changes.
+    if(needsPose||actor.poseDirty){
+      actor.floorSupport=infectedFloorOffset(actor);actor.floorSupportKey=supportKey;
+      group.position.y=lift+actor.floorSupport;
+      actor.contactRootX=group.position.x;actor.contactRootZ=group.position.z;actor.contactRootLift=lift;
+      // The global query budget keeps a simultaneous horde collapse bounded.
+      actor.contactDeferred=fall>.12&&!!this.simulation&&this.corpseQueryBudget<=0;
+      if(fall>.12&&this.corpseQueryBudget>0&&this.simulation){
+        const result=constrainCorpse(actor,this.simulation,{iterations:this.quality==='low'?1:2,
+          budget:Math.min(this.corpseQueryBudget,this.quality==='low'?16:34),previous:actor.corpseContactSamples});
+        this.corpseQueryBudget-=result.queries;this.corpseContactQueries+=result.queries;
+        this.corpseCorrections+=result.corrections;
+        if(result.corrections){
+          const oldSupport=actor.floorSupport;actor.floorSupport=infectedFloorOffset(actor);
+          for(const point of actor.corpseContactSamples.values())point.y+=actor.floorSupport-oldSupport;
+        }
+      }
+    }
+    group.position.y=lift+actor.floorSupport;
+    const landed=(actor.lastDeathLift||0)>.025&&lift<=.025;
+    if(landed&&(f.source==='grenade'||f.force>2.5))this._smoke(new THREE.Vector3(group.position.x,.14,group.position.z),this.quality==='low'?1:3,.52);
+    if(!actor.impactSettled&&t===1&&lift<=.025){
+      actor.impactSettled=true;actor.pendingPool=this.gore;
+    }
+    actor.lastDeathLift=lift;
   }
   _updateParticles(list, mesh, dt) {
     for (let i = list.length - 1; i >= 0; i--) {
@@ -378,10 +772,11 @@ export class ActorSystem {
         list[i] = null;
         continue;
       }
-      p.vy -= p.gravity * dt;
-      const delta = PARTICLE_DELTA.set(p.vx*dt, p.vy*dt, p.vz*dt);
+      let delta;
+      if(p.blood && p.drag>0){const d=integrateDroplet(p,dt);delta=PARTICLE_DELTA.set(d.x,d.y,d.z);}
+      else {p.vy-=p.gravity*dt;delta=PARTICLE_DELTA.set(p.vx*dt,p.vy*dt,p.vz*dt);}
       const radius = p.size * .5 * Math.hypot(1,1,p.stretch);
-      const hit = this.simulation?.sweepEnvironment(p, delta, radius, true);
+      const hit = this.simulation?.sweepEnvironment(p,delta,radius,true,false,true);
       const t = hit?.t ?? 1;
       p.x += delta.x*t; p.y += delta.y*t; p.z += delta.z*t;
       p.rx += p.spin*dt; p.ry += p.spin*.7*dt;
@@ -394,11 +789,37 @@ export class ActorSystem {
         const n = hit.normal || { x:0, y:0, z:0 };
         if (hit.axis) n[hit.axis] = hit.sign;
         const dot = p.vx*n.x + p.vy*n.y + p.vz*n.z;
+        if(p.stamp && p.blood && dot<-.1){
+          // Sphere sweep reports the center; project back to the contact plane.
+          STAIN_CONTACT.set(p.x-n.x*(radius-.003),p.y-n.y*(radius-.003),p.z-n.z*(radius-.003));
+          if(hit.surface?.soundMaterial!=='water'){
+            const shape=depositShape({x:p.vx,y:p.vy,z:p.vz},n,p.size);
+            this._stain(STAIN_CONTACT,shape.size,false,n,shape,hit.surface);
+          }
+          p.stamp=false;
+          this.particlePool.push(p);list[i]=null;continue;
+        }
         p.vx = .72*(p.vx-1.2*dot*n.x); p.vy = .72*(p.vy-1.2*dot*n.y); p.vz = .72*(p.vz-1.2*dot*n.z);
         p.x += n.x*.0001; p.y += n.y*.0001; p.z += n.z*.0001;
         p.spin *= .75;
       }
-      p.y = Math.max(.0395 + radius,p.y);
+      // The old floor clamp never lost energy; settle debris and stamp a few
+      // real landing locations instead of placing every stain below the hit.
+      const floor=.0395+radius;
+      const recess=this.simulation?.world?.floorRecesses?.some(r=>p.x>r.minX&&p.x<r.maxX&&p.z>r.minZ&&p.z<r.maxZ);
+      const onFloor=!recess&&p.y<=floor+.002 && (p.vy<=0 || hit?.axis==='y' && hit.sign===1);
+      if(onFloor){
+        if(p.stamp && p.blood){
+          const n={x:0,y:1,z:0},shape=depositShape({x:p.vx,y:p.vy,z:p.vz},n,p.size);
+          STAIN_CONTACT.set(p.x,.056,p.z);
+          this._stain(STAIN_CONTACT,shape.size,false,n,shape);
+          p.stamp=false;
+        }
+        if(!hit && p.vy<0)p.vy=Math.abs(p.vy)>.8?-p.vy*(p.blood?.12:.28):0;
+        p.vx*=.67;p.vz*=.67;p.spin*=.65;
+      }
+      if(!recess)p.y=Math.max(floor,p.y);
+      else if(p.y< -4){this.particlePool.push(p);list[i]=null;}
     }
     // Pack the surviving instances in their original draw order.
     let colorDirty = false, visible = 0;
@@ -406,7 +827,12 @@ export class ActorSystem {
       if (!p) continue;
       list[visible] = p;
       const size = p.size * Math.min(1, p.life / .18);
-      TEMP.position.set(p.x, p.y, p.z); TEMP.rotation.set(p.rx, p.ry, 0); TEMP.scale.set(size, size, size * p.stretch);
+      TEMP.position.set(p.x,p.y,p.z);
+      if(p.alignVelocity && Math.hypot(p.vx,p.vy,p.vz)>.08){
+        PARTICLE_VELOCITY.set(p.vx,p.vy,p.vz).normalize();
+        TEMP.quaternion.setFromUnitVectors(FORWARD,PARTICLE_VELOCITY);
+      }else TEMP.rotation.set(p.rx,p.ry,0);
+      TEMP.scale.set(size,size,size*p.stretch);
       TEMP.updateMatrix(); mesh.setMatrixAt(visible, TEMP.matrix);
       const color = mesh.instanceColor;
       if (!color || color.getX(visible) !== Math.fround(p.color.r) || color.getY(visible) !== Math.fround(p.color.g) || color.getZ(visible) !== Math.fround(p.color.b)) {
@@ -462,10 +888,28 @@ export class ActorSystem {
         this.smoke.splice(i, 1);
         continue;
       }
-      puff.x += puff.vx * dt;
-      puff.y += puff.vy * dt;
-      puff.z += puff.vz * dt;
-      puff.size += dt * .35;
+      if(puff.blast){
+        const decay=Math.exp(-dt*puff.drag),factor=(1-decay)/puff.drag;
+        const delta=PARTICLE_DELTA.set(puff.vx*factor,puff.vy*factor,puff.vz*factor);
+        const hit=this.simulation?.sweepEnvironment(puff,delta,.025,false,true);
+        if(hit){
+          const n=hit.normal||{x:hit.axis==='x'?hit.sign:0,y:hit.axis==='y'?hit.sign:0,z:hit.axis==='z'?hit.sign:0};
+          puff.x+=delta.x*(hit.t||0);puff.y+=delta.y*(hit.t||0);puff.z+=delta.z*(hit.t||0);
+          if(hit.overlapping){puff.x+=n.x*Math.min(.12,hit.depth||0);puff.y+=n.y*Math.min(.12,hit.depth||0);puff.z+=n.z*Math.min(.12,hit.depth||0);}
+          const into=puff.vx*n.x+puff.vy*n.y+puff.vz*n.z;
+          if(into<0){puff.vx-=into*n.x;puff.vy-=into*n.y;puff.vz-=into*n.z;}
+        }else{puff.x+=delta.x;puff.y+=delta.y;puff.z+=delta.z;}
+        puff.vx*=decay;puff.vy*=decay;puff.vz*=decay;puff.size+=dt*puff.expansion;
+      }else if(puff.mist||puff.surfaceDust){
+        const decay=Math.exp(-dt*6),factor=(1-decay)/6;
+        const delta=PARTICLE_DELTA.set(puff.vx*factor,puff.vy*factor,puff.vz*factor);
+        const hit=this.simulation?.sweepEnvironment(puff,delta,.018,true);
+        if(hit){this.smoke.splice(i,1);continue;}
+        puff.x+=delta.x;puff.y=Math.max(.06,puff.y+delta.y);puff.z+=delta.z;
+        puff.vx*=decay;puff.vy*=decay;puff.vz*=decay;puff.size+=dt*.62;
+      }else{
+        puff.x+=puff.vx*dt;puff.y+=puff.vy*dt;puff.z+=puff.vz*dt;puff.size+=dt*.35;
+      }
     }
     const cull = camera && this.smoke.length > 0;
     if (cull) {
@@ -476,7 +920,7 @@ export class ActorSystem {
       }
     }
     const geometry = this.smokeMesh.geometry;
-    const { center, aSize, aAlpha } = geometry.attributes;
+    const { center, aSize, aAlpha, aTint } = geometry.attributes;
     let visible = 0;
     for (const puff of this.smoke) {
       if (cull && camera.isPerspectiveCamera) {
@@ -490,21 +934,36 @@ export class ActorSystem {
       }
       center.setXYZ(visible, puff.x, puff.y, puff.z);
       aSize.setX(visible, puff.size);
-      aAlpha.setX(visible, Math.sin(Math.PI * puff.life / puff.maxLife) * .25);
+      if(puff.blast){
+        const appearance=blastPuffAppearance(puff);aAlpha.setX(visible,appearance.alpha);aTint.setXYZ(visible,...appearance.tint);
+      }else{
+        aAlpha.setX(visible,Math.sin(Math.PI*puff.life/puff.maxLife)*(puff.mist?.40:.25));
+        if(puff.mist)aTint.setXYZ(visible,.34,.032,.041);
+        else if(puff.tint)aTint.setXYZ(visible,...puff.tint);
+        else aTint.setXYZ(visible,.22,.24,.22);
+      }
       visible++;
     }
     geometry.instanceCount = visible;
     this.smokeMesh.visible = visible > 0;
     uploadPrefix(center, visible);
     uploadPrefix(aSize, visible);
-    uploadPrefix(aAlpha, visible);
+    uploadPrefix(aAlpha,visible);
+    uploadPrefix(aTint,visible);
   }
   update(dt, { enemies = [], projectiles = [], pickups = [], player, time } = {}, camera) {
-    dt = clamp(dt, 0, .1); this.time = Number.isFinite(time) ? time : this.time + dt;
+    dt=clamp(dt,0,.1);this.time=Number.isFinite(time)?time:this.time+dt;
+    this.trailBudget=this.quality==='low'?2:6;
+    this.corpseQueryBudget=this.quality==='low'?48:136;
+    this.corpseContactQueries=0;this.corpseCorrections=0;
     const simulationIds = new Set(enemies.map(enemy => enemy.id));
     for (const id of this.retired) if (!simulationIds.has(id)) this.retired.delete(id);
     const present = new Set();
     for (const enemy of enemies) {
+      if(enemy.shattered){
+        const gone=this.actors.get(enemy.id);if(gone){this.scene.remove(gone.group);gone.dispose();this.actors.delete(enemy.id);}
+        this.retired.add(enemy.id);continue;
+      }
       // A burst of kills must not recreate corpses evicted by the visual budget.
       if (this.retired.has(enemy.id) && (enemy.dead || enemy.health <= 0)) continue;
       present.add(enemy.id); let actor = this.actors.get(enemy.id);
@@ -525,19 +984,47 @@ export class ActorSystem {
     for (const [id, actor] of this.actors) { if (!present.has(id)) { if (actor.deathAge < 0) actor.deathAge = 0; this._animate(actor, null, dt, player, this.time); } if (actor.deathAge >= 0) corpses.push(actor); }
     corpses.sort((a, b) => b.deathAge - a.deathAge); const limit = this.quality === 'low' ? 5 : 12;
     for (let i = 0; i < corpses.length; i++) { const actor = corpses[i]; if (actor.deathAge > 8.2 || corpses.length - i > limit) { this.scene.remove(actor.group); actor.dispose(); this.actors.delete(actor.id); if (simulationIds.has(actor.id)) this.retired.add(actor.id); } }
+    this.fragments.update(dt,player);
+    for(const contact of this.fragments.drainContacts())this._fragmentContact(contact);
+    this.surfaceMarks.update();
     this._updateParticles(this.particles, this.debrisMesh, dt); this._updateParticles(this.sparks, this.sparkMesh, dt);
     this._updateSmoke(dt, camera);
-    let growing = this.puddlesDirty;
-    for (let i = 0; i < this.puddles.length; i++) {
-      const p = this.puddles[i];
-      if (!this.puddlesDirty && p.age >= 1.875) continue;
-      p.age += dt; const scale = p.size * Math.min(1, .25 + p.age * .4);
-      TEMP.position.set(p.x, .056 + i * .00015, p.z); TEMP.rotation.set(-Math.PI / 2, 0, p.angle);
-      TEMP.scale.set(scale * 1.5, scale, 1); TEMP.updateMatrix(); this.puddleMesh.setMatrixAt(i, TEMP.matrix);
+    // A removed barricade must not leave its deposits floating in the air.
+    if(this.simulation?._surfaceActive){
+      for(let i=this.puddles.length-1;i>=0;i--){
+        const surface=this.puddles[i].surface;
+        if(surface&&!this.simulation._surfaceActive(surface)){this.puddles.splice(i,1);this.puddlesDirty=true;}
+      }
+    }
+    let growing=this.puddlesDirty, tintDirty=this.puddlesDirty;
+    for(let i=0;i<this.puddles.length;i++){
+      const p=this.puddles[i];
+      const wetAge=p.wetAge||0;
+      p.wetAge=Math.min(24,wetAge+dt);
+      if(this.puddlesDirty||p.wetAge!==wetAge){
+        STAIN_COLOR.copy(FRESH_STAIN).lerp(DRY_STAIN,Math.min(1,p.wetAge/24));
+        this.puddleMesh.setColorAt(i,STAIN_COLOR);tintDirty=true;
+      }
+      if(!this.puddlesDirty&&p.age>=1.875)continue;
+      p.age+=dt;const scale=p.size*Math.min(1,.25+p.age*.4);
+      if(p.normal){
+        STAIN_NORMAL.set(p.normal.x,p.normal.y,p.normal.z).normalize();
+        TEMP.position.set(p.x,p.y,p.z).addScaledVector(STAIN_NORMAL,.0015+i*.000035);
+        if(p.tangent){
+          STAIN_TANGENT.set(p.tangent.x,p.tangent.y,p.tangent.z).normalize();
+          STAIN_UP.crossVectors(STAIN_NORMAL,STAIN_TANGENT).normalize();
+          STAIN_BASIS.makeBasis(STAIN_TANGENT,STAIN_UP,STAIN_NORMAL);
+          TEMP.quaternion.setFromRotationMatrix(STAIN_BASIS);
+        }else{TEMP.quaternion.setFromUnitVectors(FORWARD,STAIN_NORMAL);TEMP.rotateZ(p.angle);}
+      }else{
+        TEMP.position.set(p.x, .056 + i * .00015, p.z); TEMP.rotation.set(-Math.PI / 2, 0, p.angle);
+      }
+      TEMP.scale.set(scale*(p.stretch||1.5),scale,1);TEMP.updateMatrix();this.puddleMesh.setMatrixAt(i,TEMP.matrix);
       growing = true;
     }
     showInstances(this.puddleMesh, this.gore ? this.puddles.length : 0);
-    if (growing) uploadPrefix(this.puddleMesh.instanceMatrix, this.puddleMesh.count);
+    if(growing)uploadPrefix(this.puddleMesh.instanceMatrix,this.puddleMesh.count);
+    if(tintDirty)uploadPrefix(this.puddleMesh.instanceColor,this.puddleMesh.count);
     this.puddlesDirty = false;
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const tracer = this.tracers[i]; tracer.life -= dt;
@@ -547,11 +1034,20 @@ export class ActorSystem {
     for (let i = 0; i < this.tracers.length; i++) { const t = this.tracers[i]; TEMP.position.copy(t.position).addScaledVector(t.direction, t.length * .5); TEMP.quaternion.setFromUnitVectors(FORWARD, t.direction); TEMP.scale.set(.007, .007, t.length); TEMP.updateMatrix(); this.tracerMesh.setMatrixAt(i, TEMP.matrix); }
     showInstances(this.tracerMesh, this.tracers.length);
     uploadPrefix(this.tracerMesh.instanceMatrix, this.tracers.length);
-    this.flashLife = Math.max(0, this.flashLife - dt); this.explosionLight.intensity = this.reducedMotion ? 0 : this.flashLife * 85;
-    for (let i = this.shockwaves.length - 1; i >= 0; i--) { const s = this.shockwaves[i]; s.age += dt; s.mesh.scale.setScalar(.4 + s.age * 11); s.mesh.material.opacity = Math.max(0, .46 - s.age * 1.2); if (s.age > .42) { this.scene.remove(s.mesh); s.mesh.material.dispose(); this.shockwaves.splice(i, 1); } }
+    this._updateBlastLight(dt,camera?camera.getWorldPosition(TRAIL_POINT):player);
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) { const s = this.shockwaves[i]; s.age += dt; const duration=s.water?.58:.42; s.mesh.scale.setScalar((s.water?.025:.25) + s.radius * Math.min(1,s.age/duration)); s.mesh.material.opacity = Math.max(0, (s.water?.30:.46)*(1-s.age/duration)); if (s.age > duration) { this.scene.remove(s.mesh); s.mesh.material.dispose(); this.shockwaves.splice(i, 1); } }
     this._objects(projectiles, pickups, dt, this.time);
   }
+  combatStats(){
+    let corpses=0;for(const actor of this.actors.values())if(actor.deathAge>=0)corpses++;
+    return {actors:this.actors.size,corpses,fragments:this.fragments.pieces.length,fragmentCells:this.fragments.mesh.count,
+      particles:this.particles.length,sparks:this.sparks.length,smoke:this.smoke.length,visibleSmoke:this.smokeMesh.geometry.instanceCount,
+      stains:this.puddles.length,marks:this.surfaceMarks.marks.length,flashes:this.blastFlashes.length,
+      contactQueries:this.corpseContactQueries||0,contactCorrections:this.corpseCorrections||0};
+  }
   reset() {
+    this.fragments.reset();this.surfaceMarks.reset();
+    this.corpseContactQueries=0;this.corpseCorrections=0;
     for (const a of this.actors.values()) { this.scene.remove(a.group); a.dispose(); } this.actors.clear(); this.retired.clear();
     for (const m of this.grenades.values()) this.scene.remove(m); for (const m of this.pickups.values()) this.scene.remove(m); this.grenades.clear(); this.pickups.clear();
     for (const s of this.shockwaves) { this.scene.remove(s.mesh); s.mesh.material.dispose(); }
@@ -559,11 +1055,12 @@ export class ActorSystem {
     for (const key of ['particles', 'sparks', 'smoke', 'puddles', 'tracers', 'shockwaves']) this[key].length = 0;
     for (const mesh of [this.debrisMesh, this.sparkMesh, this.puddleMesh, this.tracerMesh]) showInstances(mesh, 0);
     this.smokeMesh.geometry.instanceCount = 0; this.smokeMesh.visible = false;
-    this.puddlesDirty = false; this.flashLife = 0; this.explosionLight.intensity = 0;
+    this.puddlesDirty=false;this.flashLife=0;this.blastFlashes.length=0;this.explosionLight.intensity=0;
   }
   dispose() {
     this.reset();
     this.particlePool.length = 0;
+    this.fragments.dispose();this.surfaceMarks.dispose();
     if (this.warmActor) { this.scene.remove(this.warmActor.group); this.warmActor.dispose(); this.warmActor = null; }
     this.infectedSurfaces?.dispose();
     for (const mesh of [this.debrisMesh, this.sparkMesh, this.smokeMesh, this.puddleMesh, this.tracerMesh, this.explosionLight]) this.scene.remove(mesh);

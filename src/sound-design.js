@@ -1,3 +1,4 @@
+import {surfaceProfile,fragmentContactResponse} from './surface-response.js';
 /** Sample library for the Kaltvar bunker. Room beds have their own persistent voices. */
 export const productionEffects = [
   'step-stone', 'step-rail', 'step-water', 'step-stone-return', 'step-rail-return', 'step-water-return',
@@ -93,14 +94,33 @@ export function playProductionEvent(audio, event) {
     case 'shoot': {
       const weapon = event.weaponId || event.weapon || 'pistol';
       audio.play('report-' + weapon, weapon === 'smg' ? .34 : .48, null, .045);
-      const impact = event.traces?.find(trace => trace.impact === 'world');
-      if (impact) {
-        const key = { steel: 'impact-steel', wood: 'impact-wood', canvas: 'impact-canvas' }[impact.material] || 'wall-chip';
-        audio.play(key, .33, impact.end, .13);
+      const materials=new Set();
+      for(const impact of event.traces||[]){
+        if(impact.impact!=='world')continue;
+        const key=surfaceProfile(impact.material).cue;
+        if(materials.has(key))continue;
+        materials.add(key);
+        const incidence=impact.contact?.incidence??1;
+        audio.play(key,.24+incidence*.09,impact.end,.13,false,1.12-incidence*.12);
+        if(materials.size>=2)break;
       }
       break;
     }
     case 'kill': audio.play('fall', .39, event, .28); break;
+    case 'fragmentcontact': {
+      const response=fragmentContactResponse(event.material,event.speed);
+      const mass=Number.isFinite(event.mass)?Math.max(.08,Math.min(2.7,event.mass)):1;
+      const gain=response.level*Math.min(1.2,.65+Math.sqrt(mass)*.32);
+      audio.play(response.cue,gain,event,.16,false,response.rate);
+      break;
+    }
+    case 'bodycontact': {
+      const speed=Math.max(0,Math.min(8.5,event.speed||0));
+      audio.play('fall',.12+speed*.035,event,.14,false,.88+speed*.022);
+      if(event.kind==='wall'&&speed>1.8)audio.play('wall-chip',.12+speed*.017,event,.16);
+      if(event.kind==='body'&&speed>1.4)audio.play('gear',.13+speed*.017,event,.16);
+      break;
+    }
     case 'spawn': audio.play('spawn', .33, event, 2.3); break;
     case 'melee': if (event.hit) audio.play('blade-hit', .44, null, .22); break;
     case 'grenade': audio.play('grenade-cast', .34); break;

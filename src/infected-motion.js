@@ -1,4 +1,6 @@
 import { getAnatomy } from './infected-anatomy.js';
+import { cellPresent, partMissing, damageGait, infectedSurfaceMaterial } from './infected-damage.js';
+import { sampleImpactReaction } from './impact-physics.js';
 
 const clamp = (v,a,b) => Math.max(a,Math.min(b,v));
 export const MAX_WOUNDS = 12;
@@ -6,7 +8,7 @@ export const POUNCE_TELL = .54, POUNCE_TIME = .38, HEAVE_TELL = .87;
 
 // The shooter and renderer sample the same clock, gait, joints and impact pose.
 // Scratch storage belongs to this individual, including between shotgun pellets.
-export function sampleInfectedPose(model, enemy, time = 0) {
+export function sampleInfectedPose(model, enemy, time = 0, withImpact = true) {
   const pose = model.pose ??= model.bones.map(() => ({}));
   for(let i=0;i<pose.length;i++){
     const rest=model.bones[i], p=pose[i];
@@ -103,8 +105,78 @@ export function sampleInfectedPose(model, enemy, time = 0) {
       chest.rx-=tell*.21; head.ry+=tell*.21;
     }
   }
+  if(enemy.lostParts){
+    const gait=damageGait(model,enemy);
+    if(type==='k9'&&gait.mode==='low'){
+      const blend=enemy.damagePoseFrom?1:clamp(enemy.damagePoseBlend??1,0,1);
+      root.y-=.14*blend;chest.rx+=.17*blend;head.rx-=.12*blend;
+      for(const side of ['left','right']){
+        p(side+'Arm').rx-=.30*blend;p(side+'Forearm').rx-=.42*blend;
+        p(side+'Thigh').rx+=.36*blend;p(side+'Shin').rx+=.42*blend;
+      }
+    }else if(type!=='crawler'&&type!=='k9'&&gait.mode==='crawl'){
+      // A ground-level, arm-driven gait uses the same bones and pose clock
+      // as the mesh and the ray intersection. Blend from the old stance.
+      const blend=enemy.damagePoseFrom?1:clamp(enemy.damagePoseBlend??1,0,1);
+      const mix=(joint,key,value)=>{joint[key]+=(value-joint[key])*blend;};
+      const pitch=1.12+.05*Math.cos(g*2)*moving, hip=.235+.023*Math.cos(g*2)*moving;
+      mix(root,'y',hip);mix(root,'ry',-step*.055*moving);mix(root,'rx',0);
+      mix(chest,'rx',pitch);mix(chest,'ry',step*.11*moving);mix(chest,'rz',(gait.arms[0]-gait.arms[1])*.09);
+      mix(head,'rx',-.93+breath*.04-swing*.15);mix(head,'ry',step*.07);
+      for(const [i,side] of ['left','right'].entries()){
+        const s=i===0?-1:1,v=s*step*moving;
+        const arm=p(side+'Arm'),fore=p(side+'Forearm'),hand=p(side+'Hand');
+        const upper=Math.abs(model.bones[model.parts[side+'Forearm']].y);
+        const lower=Math.abs(model.bones[model.parts[side+'Hand']].y);
+        // Approximate two-link hand placement relative to the raised shoulder.
+        const shoulderY=hip+chest.y+arm.y*Math.cos(pitch);
+        const down=clamp(shoulderY-(gait.arms[i]===.5?.12:.085),.07,upper+lower-.012);
+        const reach=.12+v*.13+swing*.11;
+        const bend=Math.acos(clamp((down*down+reach*reach-upper*upper-lower*lower)/(2*upper*lower),-1,1));
+        const shoulder=-Math.atan2(reach,down)+Math.atan2(lower*Math.sin(bend),upper+lower*Math.cos(bend));
+        mix(arm,'rx',gait.arms[i]>0?shoulder-pitch:.35);
+        mix(arm,'rz',s*.18);mix(arm,'ry',0);
+        mix(fore,'rx',gait.arms[i]>0?-bend:-.30);mix(fore,'rz',-s*.10);
+        mix(hand,'rx',-1.35-shoulder+bend);mix(hand,'rz',0);
+        mix(p(side+'Thigh'),'rx',1.44+v*.075);mix(p(side+'Thigh'),'rz',s*.15);
+        mix(p(side+'Shin'),'rx',.12);mix(p(side+'Foot'),'rx',1.25);
+      }
+    }else if(type!=='crawler'&&type!=='k9'&&gait.mode==='kneel'){
+      const blend=enemy.damagePoseFrom?1:clamp(enemy.damagePoseBlend??1,0,1);
+      const mix=(joint,key,value)=>{joint[key]+=(value-joint[key])*blend;};
+      const damaged=gait.legs[0]===2?0:1;
+      mix(root,'y',.65+.025*Math.sin(g*2)*moving);
+      mix(chest,'rx',.30+.09*step*moving);mix(chest,'rz',damaged===0?-.20:.20);
+      mix(head,'rx',-.15+breath*.035);
+      for(const [i,side] of ['left','right'].entries()){
+        const v=(i===0?-1:1)*step*moving;
+        mix(p(side+'Thigh'),'rx',i===damaged?1.05+v*.13:-.62+v*.20);
+        mix(p(side+'Shin'),'rx',i===damaged?.12:1.43-v*.14);
+        mix(p(side+'Foot'),'rx',i===damaged?1.1:-.80);
+        mix(p(side+'Arm'),'rx',-.85+v*.25-.6*swing);
+        mix(p(side+'Forearm'),'rx',-.46-v*.16);
+      }
+    }else if(type==='crawler'){
+      // No arm support on a side: it cannot perform the normal pulling stroke.
+      for(const [i,side] of ['left','right'].entries())if(gait.arms[i]===0){
+        p(side+'Arm').rx+=.40;p(side+'Forearm').rx=-.28;
+      }
+      chest.rz+=(gait.arms[0]-gait.arms[1])*.10;
+    }
+  }
+  // Blend from the actual previous base pose, not from an upright default.
+  // A second injury during a transition starts from the interpolated pose.
+  const from=enemy.damagePoseFrom;
+  if(from&&enemy.damagePoseBlend<1&&from.length===pose.length){
+    const t=clamp(enemy.damagePoseBlend,0,1),weight=t*t*(3-2*t);
+    for(let i=0;i<pose.length;i++)for(const key of ['x','y','z','rx','ry','rz']){
+      const p=pose[i],old=from[i][key];
+      p[key]=old+(p[key]-old)*weight;
+    }
+  }
   const impact=enemy.lastImpact;
-  if(impact && enemy.impactTime>0){
+  if(withImpact&&enemy.impactPhysics)sampleImpactReaction(model,pose,enemy.impactPhysics);
+  else if(withImpact&&impact && enemy.impactTime>0){
     const recoil=Math.sin(clamp(enemy.impactTime/.24,0,1)*Math.PI*.5)*impact.impulse;
     const hit=pose[impact.bone];
     hit.rx+=impact.nz*recoil*.38; hit.rz-=impact.nx*recoil*.43;
@@ -168,8 +240,7 @@ export function intersectInfected(enemy, origin, ray, limit, shotCache) {
     const lo=part.min,hi=part.max;
     if(slab(u,v,w,du,dv,dw,...lo,...hi,nearest)===Infinity) continue;
     for(const cell of part.cells) {
-      if(cell.gore || (cell.gear & enemy.brokenGear) || (cell.hand & enemy.lostHands) ||
-          (cell.stump && !(cell.stump & enemy.lostHands))) continue;
+      if(!cellPresent(cell,enemy,true,true))continue;
       const a=u-cell.x,b=v-cell.y,d=w-cell.z, basis=cell.basis;
       let ex=a,ey=b,ez=d, vx=du,vy=dv,vz=dw;
       if(cell.rotated){
@@ -183,9 +254,14 @@ export function intersectInfected(enemy, origin, ray, limit, shotCache) {
       if(Math.abs(at[2])>Math.abs(at[axis])) axis=2;
       const sign=Math.sign(at[axis])||1, j=axis*3;
       nearest=t;
-      hit={ distance:t, bone:i, region:part.region, gear:cell.gear, x:u+du*t,y:v+dv*t,z:w+dw*t,
+      hit={ distance:t, bone:i, region:part.region, gear:cell.gear, material:infectedSurfaceMaterial(model,cell), color:cell.clean??cell.color, x:u+du*t,y:v+dv*t,z:w+dw*t,
         nx:sign*basis[j], ny:sign*basis[j+1], nz:sign*basis[j+2], side:ox+dx*t<0?-1:1 };
     }
+  }
+  if(hit){
+    const m=frame[hit.bone],nx=hit.nx,ny=hit.ny,nz=hit.nz;
+    const lx=m[0]*nx+m[3]*ny+m[6]*nz,ly=m[1]*nx+m[4]*ny+m[7]*nz,lz=m[2]*nx+m[5]*ny+m[8]*nz;
+    hit.worldNormal={x:c*lx+s*lz,y:ly,z:-s*lx+c*lz};
   }
   return hit;
 }
@@ -227,4 +303,55 @@ export function recordGunWound(enemy, hit, amount, weapon) {
   }
   enemy.lastImpact={...hit,impulse:clamp(amount/36,.45,1.35)};
   enemy.impactTime=.24;
+}
+
+// Snapshot the original posed voxel cells before their visibility bits change.
+// A fragment is a bounded rigid cluster, with the exact original voxel palette.
+export function captureDetachedParts(enemy,model,roots,previous){
+  if(!roots.length)return [];
+  const old={...enemy,...previous},pose=sampleInfectedPose(model,old);
+  const frame=buildTransforms(model,pose),c=Math.cos(enemy.yaw||0),s=Math.sin(enemy.yaw||0),scale=model.scale;
+  const groups=new Map(roots.map(i=>[i,[]]));
+  const transform=(m,x,y,z,point=false)=>{
+    const a=m[0]*x+m[3]*y+m[6]*z+(point?m[9]:0), b=m[1]*x+m[4]*y+m[7]*z+(point?m[10]:0),d=m[2]*x+m[5]*y+m[8]*z+(point?m[11]:0);
+    return [c*a+s*d,b,-s*a+c*d];
+  };
+  for(const cell of model.cells){
+    if(!cellPresent(cell,old,true)||cellPresent(cell,enemy,true))continue;
+    let parent=cell.bone;
+    while(parent>=0&&!groups.has(parent))parent=model.bones[parent].parent;
+    if(parent<0)continue;
+    const m=frame[cell.bone],xyz=transform(m,cell.x,cell.y,cell.z,true);
+    const basis=[];
+    for(let j=0;j<9;j+=3)basis.push(...transform(m,cell.basis[j],cell.basis[j+1],cell.basis[j+2]));
+    groups.get(parent).push({x:enemy.x+xyz[0]*scale,y:(enemy.y||0)+xyz[1]*scale,z:enemy.z+xyz[2]*scale,
+      basis,size:[cell.w*scale,cell.h*scale,cell.d*scale],color:cell.color,clean:cell.clean??cell.color,gore:cell.gore,
+      bone:cell.bone,localPosition:[cell.x,cell.y,cell.z],localBasis:cell.basis,localSize:[cell.w,cell.h,cell.d]});
+  }
+  const pieces=[];
+  function cluster(name,all){
+    if(!all.length)return;
+    all.sort((a,b)=>b.size[0]*b.size[1]*b.size[2]-a.size[0]*a.size[1]*a.size[2]);
+    const cells=all.slice(0,42),center={x:0,y:0,z:0};
+    for(const cell of cells){center.x+=cell.x;center.y+=cell.y;center.z+=cell.z;}
+    center.x/=cells.length;center.y/=cells.length;center.z/=cells.length;
+    let radius=.025;
+    for(const cell of cells){
+      cell.x-=center.x;cell.y-=center.y;cell.z-=center.z;
+      radius=Math.max(radius,Math.hypot(cell.x,cell.y,cell.z)+Math.max(...cell.size)*.5);
+    }
+    pieces.push({name,position:center,radius:Math.min(.48,radius),cells});
+  }
+  for(const [index,all] of groups){
+    const name=model.bones[index].name;
+    if(enemy.shattered&&['head','torso','pelvis'].includes(name)&&all.length>=12){
+      // Divide the central solids into independently moving voxel clusters.
+      // No new geometry or per-voxel rigid-body allocation is needed.
+      const coordinate=name==='pelvis'?0:1;
+      const ordered=all.slice().sort((a,b)=>a.localPosition[coordinate]-b.localPosition[coordinate]);
+      const cuts=name==='torso'?3:2;
+      for(let i=0;i<cuts;i++)cluster(name+'-'+i,ordered.slice(Math.floor(i*ordered.length/cuts),Math.floor((i+1)*ordered.length/cuts)));
+    }else cluster(name,all);
+  }
+  return pieces;
 }
