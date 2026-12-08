@@ -56,3 +56,7 @@ Loose fragments now respond to material-specific restitution/friction rather tha
 ## Directional body settling
 
 Fatal upright impacts now compose the original facing with a world-space tip toward the checked fall corridor, avoiding instantaneous yaw snaps and producing different front/back/side landing orientations. Confined deaths fold into a compact pose without rapidly shrinking away. Ground support projects the actual currently visible skinned voxel solids onto world Y, excluding missing limbs and hidden geometry. The body root is supported at its measured minimum clearance, with cached support for static settled poses. This improves procedural body presentation; it is still not a general per-limb collision solver.
+
+## Contact-constrained articulated deaths
+
+A presentation-only angular constraint pass now checks visible distal bone proxies against the same active environment collision surfaces used by fragments. Previous corrected endpoints provide motion sweeps; overlaps are projected into parent-space joint rotations with per-pass and total angular limits. The skeleton hierarchy preserves limb lengths. Missing parts are excluded. The authored pose is rebuilt before a new contact pass, and stable bodies do not repeat the solve. A global 48/136-query frame budget bounds simultaneous corpse contacts at low/high quality. The final ground support is recalculated from the adjusted visible voxel geometry. This is a bounded procedural articulation solver, not a general-purpose rigid-body ragdoll or exact corpse hitbox.

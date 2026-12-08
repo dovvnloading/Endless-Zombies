@@ -4,6 +4,7 @@ import { getWeaponProfile, sampleReloadPose, sampleShotPose, ShotMotion } from '
 import { sprayFrame, sampleSpray, integrateDroplet, depositShape } from './impact-spray.js';
 import { VoxelFragments } from './voxel-fragments.js';
 import { deathFallProgress, deathOrientation } from './impact-physics.js';
+import { constrainCorpse } from './corpse-constraints.js';
 import { surfaceProfile, surfaceScatter } from './surface-response.js';
 import { SurfaceMarks } from './surface-marks.js';
 
@@ -653,8 +654,11 @@ export class ActorSystem {
     const shrink=actor.deathAge>7?Math.max(.03,1-(actor.deathAge-7)/1.2):1;
     group.scale.setScalar(actor.model.scale*(f.clear?1:1-.19*fall)*shrink);
     const poseAge=Math.min(actor.deathAge,duration+.12);
+    const supportKey=[actor.lostParts,actor.lostHands,actor.brokenGear,actor.gore,shrink].join(':');
+    const rootMoved=actor.contactRootX!==group.position.x||actor.contactRootZ!==group.position.z||actor.contactRootLift!==lift;
     const poseChanged=actor.impactFallAmount!==fall || actor.impactWobble!==wobble || actor.impactPoseAge!==poseAge;
-    if(poseChanged){
+    const needsPose=poseChanged||rootMoved||actor.floorSupportKey!==supportKey||actor.floorSupport===undefined;
+    if(needsPose){
       actor.impactFallAmount=fall;actor.impactWobble=wobble;actor.impactPoseAge=poseAge;actor.poseDirty=true;
       const angle=(name,x,y,z,delay=0)=>{
         const bone=bones[name], rest=start[name];if(!bone||!rest)return;
@@ -681,9 +685,18 @@ export class ActorSystem {
     }
     // Ground clearance is measured from the rotated, visible solids, not a
     // fixed root offset. Recalculate only while pose, damage or scale changes.
-    const supportKey=[actor.lostParts,actor.lostHands,actor.brokenGear,actor.gore,shrink].join(':');
-    if(poseChanged||actor.poseDirty||actor.floorSupportKey!==supportKey||actor.floorSupport===undefined){
+    if(needsPose||actor.poseDirty){
       actor.floorSupport=infectedFloorOffset(actor);actor.floorSupportKey=supportKey;
+      group.position.y=lift+actor.floorSupport;
+      actor.contactRootX=group.position.x;actor.contactRootZ=group.position.z;actor.contactRootLift=lift;
+      // The global query budget keeps a simultaneous horde collapse bounded.
+      if(fall>.12&&this.corpseQueryBudget>0&&this.simulation){
+        const result=constrainCorpse(actor,this.simulation,{iterations:this.quality==='low'?1:2,
+          budget:Math.min(this.corpseQueryBudget,this.quality==='low'?16:34),previous:actor.corpseContactSamples});
+        this.corpseQueryBudget-=result.queries;this.corpseContactQueries+=result.queries;
+        this.corpseCorrections+=result.corrections;
+        if(result.corrections)actor.floorSupport=infectedFloorOffset(actor);
+      }
     }
     group.position.y=lift+actor.floorSupport;
     const landed=(actor.lastDeathLift||0)>.025&&lift<=.025;
@@ -867,6 +880,8 @@ export class ActorSystem {
   update(dt, { enemies = [], projectiles = [], pickups = [], player, time } = {}, camera) {
     dt=clamp(dt,0,.1);this.time=Number.isFinite(time)?time:this.time+dt;
     this.trailBudget=this.quality==='low'?2:6;
+    this.corpseQueryBudget=this.quality==='low'?48:136;
+    this.corpseContactQueries=0;this.corpseCorrections=0;
     const simulationIds = new Set(enemies.map(enemy => enemy.id));
     for (const id of this.retired) if (!simulationIds.has(id)) this.retired.delete(id);
     const present = new Set();
