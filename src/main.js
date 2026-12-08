@@ -56,7 +56,7 @@ let shotDirection,shotOrigin,dragFallback=false,captureEpoch=0;
 const pointers=new PointerOwners();
 const dragLook=new DragLook();
 let debugReadout=null,lastDebug=0;
-const frameSamples=[];
+const frameSamples=[],combatSamples=[];
 const preparedHudImages=[];
 if(new URLSearchParams(window.location.search).get('debug')==='1'){
   debugReadout=document.createElement('output');debugReadout.id='debug-readout';debugReadout.className='instrument';
@@ -150,7 +150,7 @@ function startRun(){
   byId('tutorial').innerHTML=tutorialMarkup;byId('tutorial').classList.remove('faded');tutorialTime=18;
   document.body.classList.remove('low-health','aiming');weaponView.setVisible(true);
   updateLampStatus(true);updateCamera(0);updateHud();last=performance.now();
-  frameSamples.length=0;lastDebug=last;frameTime=0;
+  frameSamples.length=0;combatSamples.length=0;lastDebug=last;frameTime=0;
   announce('KALTVAR / CONTAINMENT LOST','STAY ALIVE.','Find supplies. Restore the generator. Outlast the signal.',3);
   requestCapture();
   prepareQuality(settings.quality,{deferredOnly:true});
@@ -166,7 +166,7 @@ function resumeRun(){
   if(!ready||graphicsLost||mode!=='paused'||document.querySelector('dialog[open]'))return;
   void audio.unlock();audio.setPaused(false);setMode('playing');sim.pause(false);resetInput();
   hide('pause-screen');hide('touch-controls',!isTouch);last=performance.now();
-  frameSamples.length=0;lastDebug=last;frameTime=0;requestCapture();
+  frameSamples.length=0;combatSamples.length=0;lastDebug=last;frameTime=0;requestCapture();
 }
 function returnToMenu(){
   if(!ready||graphicsLost)return;
@@ -726,7 +726,9 @@ function frame(now){
     if(redraw){
       world.syncBarricades(sim.barricades);
       world.update(visualDt,renderTime,sim.power,settings.reducedMotion,engine.camera.position.z,sim.vault);
+      const measure=debugReadout&&mode==='playing',combatStart=measure?performance.now():0;
       actors.update(visualDt,{enemies:sim.enemies,projectiles:sim.projectiles,pickups:sim.pickups,player:sim.player,time:renderTime},engine.camera);
+      if(measure)combatSamples.push(performance.now()-combatStart);
       bakeStaticShadows();
     }
     setStyle(el.hitmarker,'opacity',String(clamp(hitTime/.12,0,1)));setStyle(el['score-pop'],'opacity',String(clamp(scoreTime/.25,0,1)));
@@ -739,8 +741,10 @@ function frame(now){
       const sorted=frameSamples.sort((a,b)=>a-b);
       const percentile=p=>sorted[Math.ceil(sorted.length*p)-1]?.toFixed(1);
       const timing=sorted.length?`${Math.round(1/Math.max(.001,frameTime))} FPS · p95 ${percentile(.95)} ms · p99 ${percentile(.99)} ms · `:'';
-      debugReadout.textContent=`${timing}${info.calls} draws · ${info.triangles.toLocaleString('en-US')} tris · ${alive} active enemies · ${mode.toUpperCase()}`;
-      frameSamples.length=0;
+      const stats=actors.combatStats(),fx=combatSamples.sort((a,b)=>a-b);
+      const fxP95=fx.length?` · combat CPU p95 ${fx[Math.ceil(fx.length*.95)-1].toFixed(2)} ms`:'';
+      debugReadout.textContent=`${timing}${info.calls} draws · ${info.triangles.toLocaleString('en-US')} tris · ${alive} active enemies${fxP95} · ${stats.corpses} bodies · ${stats.fragments}/${stats.fragmentCells} fragments/voxels · ${stats.particles+stats.sparks} particles · ${stats.smoke} puffs · ${stats.contactQueries} contact queries · ${mode.toUpperCase()}`;
+      frameSamples.length=0;combatSamples.length=0;
       lastDebug=now;
     }
     if(mode==='playing'||(mode==='dead'&&damage>.22))queueFrame();

@@ -6,6 +6,7 @@ import { VoxelFragments } from './voxel-fragments.js';
 import { deathFallProgress, deathOrientation } from './impact-physics.js';
 import { constrainCorpse } from './corpse-constraints.js';
 import { MAX_BLAST_FLASHES, selectBlastFlash, createBlastLayers, blastPuffAppearance } from './blast-effects.js';
+import { plankFragments } from './plank-fragments.js';
 import { surfaceProfile, surfaceScatter } from './surface-response.js';
 import { SurfaceMarks } from './surface-marks.js';
 
@@ -253,7 +254,7 @@ export class ActorSystem {
     if (this.gore === !!value) return;
     this.gore = !!value;
     if (!this.gore) {
-      this.fragments.reset();
+      this.fragments.clearBiological();
       this.particles = this.particles.filter(p => {
         if (!p.blood) return true;
         this.particlePool.push(p);
@@ -417,7 +418,16 @@ export class ActorSystem {
   }
   event(event, camera) {
     if (!event?.type) return;
-    if(event.type==='shoot'&&this.gore)this.fragments.strikeTraces(event.traces);
+    if(event.type==='shoot')this.fragments.strikeTraces(event.traces);
+    if(event.type==='barricadehit'&&event.surface){
+      const pieces=plankFragments(event.surface);
+      if(pieces.length){
+        const center=pointFor(event,camera,1.5),from=event.enemy||event.origin;
+        const direction=from?{x:from.x-center.x,y:.25,z:from.z-center.z}:{x:1,y:.2,z:0};
+        this.fragments.emit({source:event.source||'enemy',direction,origin:event.origin,pieces});
+        this._smoke(center,this.quality==='low'?1:3,.45);
+      }
+    }
     const actor = this.actors.get(event.enemyId ?? event.enemy?.id ?? event.id);
     if(event.type==='partbreak'){
       if(this.gore)this.fragments.emit(event,event.enemy?.dead?actor:null);
@@ -491,7 +501,7 @@ export class ActorSystem {
       this._blood(pos,this.quality==='low'?3:Math.min(blast?18:8,3+Math.ceil(force*1.5)),event.direction,false,event.source);
       if(blast&&(event.exposure??1)>.5)this._smoke(pos,this.quality==='low'?1:3,.38+force*.06);
     } else if (event.type === 'explosion') {
-      if(this.gore)this.fragments.disturb(event);
+      this.fragments.disturb(event);
       const pos=pointFor(event,camera,.25);
       this._sparks(pos,this.quality==='low'?25:55,9);
       this._blastLayers(pos,event.radius||6.2);

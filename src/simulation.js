@@ -686,8 +686,8 @@ export class Simulation {
       if (barrier) {
         enemy.yaw = Math.atan2(barrier.x - enemy.x, barrier.z - enemy.z);
         if (enemy.attackTimer <= 0) {
-          barrier.integrity--; enemy.attackTimer = enemy.type === 'brute' ? 0.65 : 1.2; enemy.attackPose = 0.38;
-          this._emit('barricadehit', { id: barrier.id, enemyId: enemy.id, enemy, integrity: barrier.integrity, x: barrier.x, z: barrier.z });
+          this._breakBarricade(barrier,'enemy',enemy);
+          enemy.attackTimer = enemy.type === 'brute' ? 0.65 : 1.2; enemy.attackPose = 0.38;
         }
         continue;
       }
@@ -1026,6 +1026,37 @@ export class Simulation {
     return !this._raycastWorld(origin, direction, 1).obstacle;
   }
 
+  _barricadeSurface(barrier){
+    const index=barrier.integrity-1;
+    return this.world.shotObstacles.find(b=>b.barrierId===barrier.id&&b.plankIndex===index);
+  }
+
+  _breakBarricade(barrier,source,enemy=null,origin=null){
+    if(barrier.integrity<=0)return false;
+    const surface=this._barricadeSurface(barrier);
+    barrier.integrity--;
+    this._emit('barricadehit',{id:barrier.id,enemyId:enemy?.id,enemy,source,origin,
+      integrity:barrier.integrity,x:barrier.x,z:barrier.z,y:surface?(surface.minY+surface.maxY)*.5:1.5,surface});
+    return true;
+  }
+
+  _blastBarricades(grenade){
+    // One exposed plank per nearby board bank. Resolve after enemy/player
+    // damage so the same blast cannot retroactively ignore its own cover.
+    this._ensureCollisionIndex();
+    for(const barrier of this.barricades){
+      if(barrier.integrity<=0)continue;
+      const surface=this._barricadeSurface(barrier);
+      if(!surface||surface.soundMaterial!=='wood')continue;
+      const target={x:(surface.minX+surface.maxX)*.5,y:(surface.minY+surface.maxY)*.5,z:(surface.minZ+surface.maxZ)*.5};
+      const delta={x:target.x-grenade.x,y:target.y-grenade.y,z:target.z-grenade.z};
+      if(Math.hypot(delta.x,delta.y,delta.z)>2.6)continue;
+      const hit=this._raycastWorld(grenade,delta,1);
+      if(hit.obstacle&&hit.obstacle!==surface)continue;
+      this._breakBarricade(barrier,'grenade',null,{x:grenade.x,y:grenade.y,z:grenade.z});
+    }
+  }
+
   _explode(grenade) {
     this._emit('explosion', { id: grenade.id, x: grenade.x, y: grenade.y, z: grenade.z, radius: 6.2 });
     for (const enemy of this.enemies) {
@@ -1052,6 +1083,7 @@ export class Simulation {
     const target = { x: this.player.x, y: this.player.y * 0.65, z: this.player.z };
     const d = Math.hypot(grenade.x - target.x, grenade.y - target.y, grenade.z - target.z);
     if (d < 3.6 && this._blastClear(grenade, target)) this._hurt(Math.ceil(48 * (1 - d / 3.6)), grenade);
+    this._blastBarricades(grenade);
   }
 
   _updatePickups(dt) {

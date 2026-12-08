@@ -68,7 +68,8 @@ export class VoxelFragments {
       const shape=clusterBounds(cells);
       this.layoutDirty=true;this.matrixDirty=true;
       this.pieces.push({id:++this.serial,name:part.name,position:p,velocity,angular,orientation:new THREE.Quaternion(),cells:prioritizeFragmentCells(cells),
-        shape,radius:shape.radius,mass:shape.mass,life:5.6+Math.random()*2.2,rest:false,age:0,quiet:0,supportClock:0,generation:0,strikes:0,scuffAt:-Infinity,contactAt:-Infinity});
+        shape,radius:shape.radius,mass:shape.mass,environment:!!part.environment,material:part.material||null,
+        life:part.environment?9+Math.random()*3:5.6+Math.random()*2.2,rest:false,age:0,quiet:0,supportClock:0,generation:0,strikes:0,scuffAt:-Infinity,contactAt:-Infinity});
     }
   }
   disturb(event){
@@ -372,6 +373,10 @@ export class VoxelFragments {
       for(const attr of attrs){attr.clearUpdateRanges();attr.addUpdateRange(0,count*attr.itemSize);attr.needsUpdate=true;}
     }
     this.layoutDirty=false;this.matrixDirty=false;
+  }
+  clearBiological(){
+    this.pieces=this.pieces.filter(p=>p.environment);this.contacts.length=0;
+    this.layoutDirty=true;this.matrixDirty=true;this.update(0,this.lastPlayer);
   }
   reset(){this.pieces.length=0;this.contacts.length=0;this.clock=0;this.serial=0;this.lastPlayer=null;this.layoutDirty=true;this.matrixDirty=true;this.mesh.count=0;this.mesh.visible=false;}
   dispose(){this.reset();this.scene.remove(this.mesh);this.mesh.dispose();this.geometry.dispose();this.material.dispose();}
