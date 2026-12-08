@@ -47,3 +47,17 @@ test('missing parts are excluded from constraint proxies',()=>{
     assert.ok(!actor.contactProxies.some(p=>p.sample.startsWith('leftHand')||p.sample.startsWith('leftForearm')));
   }finally{actors.dispose();}
 });
+
+test('angular projection honors the total limit across multiple overlapping passes',()=>{
+  const {actors,actor}=setup();
+  try{
+    const before=new Map(actor.skeletonBones.map(b=>[b.name,b.quaternion.clone()]));
+    const sim={sweepEnvironment(){return {overlapping:true,depth:.19,normal:{x:1,y:0,z:0}};}};
+    const result=constrainCorpse(actor,sim,{iterations:6,budget:160});
+    assert.ok(result.corrections>0);
+    for(const p of actor.contactProxies){
+      assert.ok(actor.bones[p.control].quaternion.angleTo(before.get(p.control))<=p.limit+.001);
+    }
+    assert.ok(result.queries<=160);
+  }finally{actors.dispose();}
+});

@@ -110,3 +110,15 @@ export function stanceHeight(enemy){
   const blend=t*t*(3-2*t);
   return from+(target-from)*blend;
 }
+
+// A single classification drives the baked surface atlas and contact FX.
+// Keep existing authored material palettes and atlas indices stable.
+export function infectedSurfaceTile(model,cell){
+  if(cell.gore)return 6;
+  const skin=model.skin.includes(cell.color)||(model.type==='k9'&&cell.finish>=.7);
+  return skin?(model.type==='k9'?5:1+model.rot):cell.finish<.58?7:0;
+}
+export function infectedSurfaceMaterial(model,cell){
+  const tile=infectedSurfaceTile(model,cell);
+  return cell.gear||tile===7?'gear':tile===0?'fabric':tile===5?'hide':tile===6?'exposed':'skin';
+}

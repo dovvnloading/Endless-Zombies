@@ -397,7 +397,8 @@ export class ActorSystem {
       if(kill || event.enemy?.health!==0){
         const count=kill?(blast?48:event.headshot?38:29):blast?23:pellet?10:event.headshot?20:14;
         // Gear contact gives a smaller liquid burst and more neutral fragments.
-        const budget=(this.quality==='low'?.55:1)*(blast?Math.max(.24,event.exposure??1):1)*(event.contact?.gear ? .55 : 1);
+        const covered=event.contact?.material==='fabric'||event.contact?.material==='gear';
+        const budget=(this.quality==='low'?.55:1)*(blast?Math.max(.24,event.exposure??1):1)*(event.contact?.gear?.55:covered?.78:1);
         this._blood(pos,Math.ceil(count*budget),event.direction,kill,event.source,event.contact?.worldNormal,event.impactForce);
       }
       if(blast && (event.exposure??1)>.5 && (kill || event.enemy?.health!==0)){
@@ -405,6 +406,14 @@ export class ActorSystem {
         for(let j=0;j<(kill?7:3);j++){
           const velocity=PARTICLE_VELOCITY.set((Math.random()-.5)*3+(event.direction?.x||0)*2.5,1+Math.random()*2.5,(Math.random()-.5)*3+(event.direction?.z||0)*2.5);
           this._particle(pos,velocity,DEBRIS_COLORS[j%DEBRIS_COLORS.length],.027+Math.random()*.04,1+Math.random(),DEBRIS_PARTICLE);
+        }
+      }
+      if(!kill&&event.contact?.material==='fabric'&&event.contact.worldNormal){
+        // A few neutral fabric fibres inherit the garment's palette and hit direction.
+        const n=event.contact.worldNormal;
+        for(let j=0;j<(this.quality==='low'?1:3);j++){
+          const v=PARTICLE_VELOCITY.set(n.x*.85+(Math.random()-.5)*.55,n.y*.85+.25+Math.random()*.35,n.z*.85+(Math.random()-.5)*.55);
+          this._particle(pos,v,event.contact.color??0x766e59,.010+Math.random()*.007,.26+Math.random()*.25,{gravity:3,stretch:2.7,alignVelocity:true});
         }
       }
       if (!kill && event.contact?.gear) {
@@ -657,7 +666,7 @@ export class ActorSystem {
     const supportKey=[actor.lostParts,actor.lostHands,actor.brokenGear,actor.gore,shrink].join(':');
     const rootMoved=actor.contactRootX!==group.position.x||actor.contactRootZ!==group.position.z||actor.contactRootLift!==lift;
     const poseChanged=actor.impactFallAmount!==fall || actor.impactWobble!==wobble || actor.impactPoseAge!==poseAge;
-    const needsPose=poseChanged||rootMoved||actor.floorSupportKey!==supportKey||actor.floorSupport===undefined;
+    const needsPose=poseChanged||rootMoved||actor.floorSupportKey!==supportKey||actor.floorSupport===undefined||actor.contactDeferred;
     if(needsPose){
       actor.impactFallAmount=fall;actor.impactWobble=wobble;actor.impactPoseAge=poseAge;actor.poseDirty=true;
       const angle=(name,x,y,z,delay=0)=>{
@@ -690,12 +699,16 @@ export class ActorSystem {
       group.position.y=lift+actor.floorSupport;
       actor.contactRootX=group.position.x;actor.contactRootZ=group.position.z;actor.contactRootLift=lift;
       // The global query budget keeps a simultaneous horde collapse bounded.
+      actor.contactDeferred=fall>.12&&!!this.simulation&&this.corpseQueryBudget<=0;
       if(fall>.12&&this.corpseQueryBudget>0&&this.simulation){
         const result=constrainCorpse(actor,this.simulation,{iterations:this.quality==='low'?1:2,
           budget:Math.min(this.corpseQueryBudget,this.quality==='low'?16:34),previous:actor.corpseContactSamples});
         this.corpseQueryBudget-=result.queries;this.corpseContactQueries+=result.queries;
         this.corpseCorrections+=result.corrections;
-        if(result.corrections)actor.floorSupport=infectedFloorOffset(actor);
+        if(result.corrections){
+          const oldSupport=actor.floorSupport;actor.floorSupport=infectedFloorOffset(actor);
+          for(const point of actor.corpseContactSamples.values())point.y+=actor.floorSupport-oldSupport;
+        }
       }
     }
     group.position.y=lift+actor.floorSupport;

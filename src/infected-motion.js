@@ -1,5 +1,5 @@
 import { getAnatomy } from './infected-anatomy.js';
-import { cellPresent, partMissing, damageGait } from './infected-damage.js';
+import { cellPresent, partMissing, damageGait, infectedSurfaceMaterial } from './infected-damage.js';
 import { sampleImpactReaction } from './impact-physics.js';
 
 const clamp = (v,a,b) => Math.max(a,Math.min(b,v));
@@ -254,7 +254,7 @@ export function intersectInfected(enemy, origin, ray, limit, shotCache) {
       if(Math.abs(at[2])>Math.abs(at[axis])) axis=2;
       const sign=Math.sign(at[axis])||1, j=axis*3;
       nearest=t;
-      hit={ distance:t, bone:i, region:part.region, gear:cell.gear, x:u+du*t,y:v+dv*t,z:w+dw*t,
+      hit={ distance:t, bone:i, region:part.region, gear:cell.gear, material:infectedSurfaceMaterial(model,cell), color:cell.clean??cell.color, x:u+du*t,y:v+dv*t,z:w+dw*t,
         nx:sign*basis[j], ny:sign*basis[j+1], nz:sign*basis[j+2], side:ox+dx*t<0?-1:1 };
     }
   }

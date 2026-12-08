@@ -64,10 +64,10 @@ function projectAngular(actor,bone,point,correction,reference,limit){
   rotation.setFromUnitVectors(a,b);
   const angle=rotation.angleTo(base.identity());
   if(angle<.002)return false;
-  if(angle>.24)rotation.slerpQuaternions(base,rotation,.24/angle);
+  if(angle>.24)rotation.slerp(base,1-.24/angle);
   candidate.multiplyQuaternions(rotation,bone.quaternion).normalize();
   const total=reference.angleTo(candidate);
-  if(total>limit)candidate.slerpQuaternions(reference,candidate,limit/total);
+  if(total>limit)candidate.slerp(reference,1-limit/total);
   if(bone.quaternion.angleTo(candidate)<.001)return false;
   bone.quaternion.copy(candidate);
   actor.poseDirty=true;
