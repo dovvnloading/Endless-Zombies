@@ -49,3 +49,16 @@ test('physical plank pieces retain authored tilt and remain visible in clean mod
     actors.reset();assert.equal(actors.fragments.mesh.count,0);
   }finally{actors.dispose();}
 });
+
+test('enemy-broken plank dust originates at the removed board, not the attacker',()=>{
+  const {sim}=fixture();
+  const actors=new ActorSystem(new THREE.Scene(),{simulation:sim});
+  try{
+    const enemy={id:7,x:3.8,y:0,z:0};
+    const event={type:'barricadehit',source:'enemy',enemy,surface:sim.world.shotObstacles[0]};
+    let center;
+    actors._smoke=pos=>{center=pos.clone();};
+    actors.event(event);
+    assert.ok(center);assert.equal(center.x,2);assert.ok(Math.abs(center.y-.9)<1e-9);
+  }finally{actors.dispose();}
+});

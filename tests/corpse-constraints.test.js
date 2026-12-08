@@ -4,6 +4,7 @@ import * as THREE from '../vendor/three.module.js';
 import {ActorSystem} from '../src/actors.js';
 import {constrainCorpse} from '../src/corpse-constraints.js';
 import {finishInfectedPose} from '../src/infected-mesh.js';
+import {Simulation} from '../src/simulation.js';
 
 function setup(){
   const actors=new ActorSystem(new THREE.Scene());
@@ -59,5 +60,25 @@ test('angular projection honors the total limit across multiple overlapping pass
       assert.ok(actor.bones[p.control].quaternion.angleTo(before.get(p.control))<=p.limit+.001);
     }
     assert.ok(result.queries<=160);
+  }finally{actors.dispose();}
+});
+
+test('articulated contact resolves against the real environment overlap query',()=>{
+  const {actors,actor}=setup();
+  try{
+    constrainCorpse(actor,{sweepEnvironment(){return null;}});
+    const proxy=actor.contactProxies.find(p=>p.sample==='leftForearm');
+    const point=actor.corpseContactSamples.get('leftForearm:0').clone(),radius=proxy.points[0].radius;
+    const r=radius;
+    const sim=new Simulation({world:{bounds:{minX:-10,maxX:10,minZ:-10,maxZ:10},
+      shotObstacles:[{minX:point.x-r-.05,maxX:point.x-r*.25,minY:point.y-r*.6,maxY:point.y+r*.6,
+        minZ:point.z-r*.6,maxZ:point.z+r*.6}]}});
+    const overlap=sim.sweepEnvironment(point,{x:0,y:0,z:0},r,false,true);
+    assert.ok(overlap?.overlapping&&overlap.depth>0);
+    const result=constrainCorpse(actor,sim,{iterations:3,budget:90});
+    assert.ok(result.corrections>0);assert.ok(result.contacts.length>0);
+    const after=actor.corpseContactSamples.get('leftForearm:0');
+    assert.ok(after.distanceTo(point)>.0001);
+    assert.ok(Number.isFinite(after.x+after.y+after.z));
   }finally{actors.dispose();}
 });

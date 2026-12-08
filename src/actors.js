@@ -422,7 +422,7 @@ export class ActorSystem {
     if(event.type==='barricadehit'&&event.surface){
       const pieces=plankFragments(event.surface);
       if(pieces.length){
-        const center=pointFor(event,camera,1.5),from=event.enemy||event.origin;
+        const s=event.surface,center=new THREE.Vector3((s.minX+s.maxX)*.5,(s.minY+s.maxY)*.5,(s.minZ+s.maxZ)*.5),from=event.enemy||event.origin;
         const direction=from?{x:from.x-center.x,y:.25,z:from.z-center.z}:{x:1,y:.2,z:0};
         this.fragments.emit({source:event.source||'enemy',direction,origin:event.origin,pieces});
         this._smoke(center,this.quality==='low'?1:3,.45);
