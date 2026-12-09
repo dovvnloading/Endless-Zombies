@@ -702,7 +702,12 @@ export class Simulation {
       }
       // Hold the stride weight as well as its clock so a raised leg stays raised.
       enemy.listening = this.vault.pulse > 0 && enemy.z < VAULT.join;
-      if (enemy.listening) continue;
+      if (enemy.listening) {
+        // The archive is an existing player-controlled counter to the
+        // transmission. Do not leave a stale raised-arm signal frozen in time.
+        if (enemy.warden) this._interruptWarden(enemy,'vault');
+        continue;
+      }
       enemy.poseTime = (enemy.poseTime || 0)+dt;
       enemy.impactTime = Math.max(0,(enemy.impactTime || 0)-dt);
       enemy.specialCooldown = Math.max(0,(enemy.specialCooldown || 0)-dt);
@@ -825,8 +830,25 @@ export class Simulation {
     this.enemies = this.enemies.filter(e => !e.dead || e.deathAge < 3.2);
   }
 
+  _interruptWarden(enemy,reason) {
+    if (enemy.action!=='signal' || !this.director?.cancelSignal()) return false;
+    enemy.action='recover';enemy.actionTime=.64;enemy.attackTimer=1.15;
+    this._emit('wardenjam',{enemyId:enemy.id,x:enemy.x,z:enemy.z,reason});
+    return true;
+  }
+
   _advanceCreatureAttack(enemy, dt) {
     const action=enemy.action, stepTime=Math.min(dt,enemy.actionTime);
+    if (action==='signal') {
+      const visible=distance(enemy,this.player)<=WARDEN_RANGE && this._lineOpen(enemy,this.player);
+      const count=this.enemies.filter(e=>!e.dead).length;
+      // Breaking sight at any point cancels the tell. A stale group, full
+      // cap or rejected slot must not produce an obsolete transmission.
+      if (!this.director?.signalValid(this.waveSlot,this.spawnTimer,count,visible)) {
+        this._interruptWarden(enemy,visible?'schedule':'sight');
+        return;
+      }
+    }
     enemy.actionTime=Math.max(0,enemy.actionTime-dt);
     if(action==='coil' && !enemy.actionTime) {
       enemy.action='bound'; enemy.actionTime=POUNCE_TIME;
@@ -952,10 +974,7 @@ export class Simulation {
   _damageEnemy(enemy, amount, { headshot = false, position, direction, source, contact, exposure = 1, blastDistance = Infinity, blastOrigin } = {}) {
     if (enemy.dead) return;
     enemy.health = Math.max(0, enemy.health - amount); enemy.hitFlash = 0.14;
-    if (enemy.warden && amount>0 && enemy.action==='signal' && this.director?.cancelSignal()) {
-      enemy.action='recover';enemy.actionTime=.64;enemy.attackTimer=1.15;
-      this._emit('wardenjam',{enemyId:enemy.id,x:enemy.x,z:enemy.z});
-    }
+    if (enemy.warden && amount>0) this._interruptWarden(enemy,'hit');
     enemy.stagger = Math.max(enemy.stagger, source === 'shotgun' || source === 'melee' ? 0.2 : 0.06);
     const previous=snapshotDamage(enemy);
     if(contact) {

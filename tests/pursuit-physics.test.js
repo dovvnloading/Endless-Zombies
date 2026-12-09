@@ -457,12 +457,15 @@ test('directed rounds deliver their full budget using production bunker collisio
   // isolate scheduling and map connectivity from combat and player skill.
   const start={x:sim.player.x,z:sim.player.z};
   const vault=sim.world.stations.find(station=>station.id==='playback');
-  for(const [round,position] of [[5,start],[6,start],[7,vault],[24,vault]]){
+  const pump=sim.world.stations.find(station=>station.id==='pumpStores');
+  const transmitter={x:0,z:-32};
+  for(const [round,position] of [[5,start],[6,start],[7,vault],[24,vault],
+    [10,start],[10,transmitter],[10,pump],[10,vault]]){
     sim.start();
     Object.assign(sim.player,sim._closestOpen(position.x,position.z,.3));
     sim.round=round-1;sim._nextWave();sim._updateEnemies=()=>{};
     const total=sim.unspawned;
-    let spawned=0;
+    let spawned=0,wardens=0;
     for(let step=0;step<4000&&sim.phase==='wave';step++){
       sim.update(.04);
       for(const enemy of sim.enemies){
@@ -470,10 +473,15 @@ test('directed rounds deliver their full budget using production bunker collisio
         assert.ok(sim._pathOpen(enemy,sim.player,enemy.radius)||
           sim._attackApproach(enemy,enemy.radius,1.72)||sim._flowTarget(enemy));
         spawned++;
+        if(enemy.warden){
+          wardens++;
+          assert.equal(enemy.type,'brute');
+        }
       }
       sim.enemies=[];
     }
     assert.equal(spawned,total,'all slots must find a connected production anchor');
+    assert.equal(wardens,round%10===0?1:0,'one Warden from each real sector on milestone waves');
     assert.equal(sim.phase,'intermission');
   }
 });

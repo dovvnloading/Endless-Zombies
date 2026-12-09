@@ -133,12 +133,15 @@ export class HordeDirector {
     this.signalGroup=-1;
     return true;
   }
-  finishSignal(slot,timer,aliveCount,visible) {
+  signalValid(slot,timer,aliveCount,visible) {
     const group=this.groupAt(slot);
-    if (this.warden!=='signaling') return {timer,rallied:false};
-    const rallied=visible && !!group && group.index===this.signalGroup &&
+    return this.warden==='signaling' && visible && !!group && group.index===this.signalGroup &&
       group.start===slot && timer>WARNING_SECONDS+.04 && aliveCount<ALIVE_CAP &&
       !this.retries && !this.capacityPending && !this.rearming;
+  }
+  finishSignal(slot,timer,aliveCount,visible) {
+    if (this.warden!=='signaling') return {timer,rallied:false};
+    const rallied=this.signalValid(slot,timer,aliveCount,visible);
     this.warden=rallied?'spent':'jammed';
     this.signalGroup=-1;
     // Never bypass the regular inbound warning, resurrect a group or add slots.

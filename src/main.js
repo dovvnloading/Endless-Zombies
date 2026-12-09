@@ -232,7 +232,8 @@ function onGameEvent(event){
   }else if(event.type==='hordewarning'){
     setText(el['horde-announcer'],hordeWarningText(event.horde,event.reason));
   }else if(['wardensignal','wardenjam','wardenrally','wardendown'].includes(event.type)){
-    const message={wardensignal:'WARDEN SIGNAL · HIT TO INTERRUPT',wardenjam:'SIGNAL DISRUPTED',
+    const message={wardensignal:'WARDEN SIGNAL · HIT OR BREAK SIGHT',
+      wardenjam:event.reason==='vault'?'ARCHIVE · SIGNAL DISRUPTED':'SIGNAL DISRUPTED',
       wardenrally:'SIGNAL SENT · CONTACTS INBOUND',wardendown:'WARDEN DOWN'}[event.type];
     setText(el['horde-announcer'],message);
     if(event.type==='wardenjam'||event.type==='wardendown')scorePopup(message);
