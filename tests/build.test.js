@@ -102,9 +102,12 @@ test('the complete production release stages the director, HUD and versioned dep
     assert.match(main,/from ['"]\.\/horde-hud\.js\?v=[a-f\d]{12}['"]/);
     assert.match(simulation,/from ['"]\.\/wave-director\.js\?v=[a-f\d]{12}['"]/);
     assert.match(read('src/wave-director.js'),/export class HordeDirector/);
+    assert.match(read('src/wave-director.js'),/from ['"]\.\/horde-tactics\.js\?v=[a-f\d]{12}['"]/);
+    assert.match(read('src/horde-tactics.js'),/export class HordeTactics/);
+    assert.match(html,/id="warden-status"/);
     assert.match(read('src/horde-hud.js'),/export function hordeHud/);
     assert.match(read('styles.css'),/\.visually-hidden\s*\{/);
-    assert.equal(read('src/wave-director.js'),fs.readFileSync(path.join(root,'src/wave-director.js'),'utf8'));
+    assert.equal(read('src/horde-tactics.js'),fs.readFileSync(path.join(root,'src/horde-tactics.js'),'utf8'));
     assert.ok(fs.statSync(path.join(destination,'assets/ui/relay-seal.png')).size>0);
   } finally {
     fs.rmSync(temporary,{recursive:true,force:true});

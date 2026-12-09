@@ -6,7 +6,11 @@ export function hordeHud(horde,next) {
     holding:'HOLD',blocked:'RETRY',cleanup:'SWEEP'
   }[horde.phase];
   return { primary:`${horde.active+horde.pending} LEFT · ${horde.active} ACTIVE`,
-    secondary:`${horde.short} ${horde.group}/${horde.groups} · ${suffix}`,phase:horde.phase };
+    secondary:`${horde.short} ${horde.group}/${horde.groups} · ${suffix}`,phase:horde.phase,
+    ...(horde.warden?{warden:{
+      queued:'WARDEN INBOUND',active:'WARDEN ACTIVE',signaling:'SIGNAL · INTERRUPT',
+      jammed:'SIGNAL DISRUPTED',spent:'SIGNAL SENT',eliminated:'WARDEN DOWN',absent:'NO WARDEN CONTACT'
+    }[horde.warden],wardenState:horde.warden}:{}) };
 }
 
 export function hordeWarningText(horde,reason) {

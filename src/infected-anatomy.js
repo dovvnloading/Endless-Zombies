@@ -1,4 +1,5 @@
 import { partBit } from './infected-damage.js';
+import { WARDEN_ARMOR } from './horde-tactics.js';
 // One set of bone-local solids drives both the character mesh and bullet intersections.
 // Forward is +Z. All measurements are in metres.
 export const SPECIES = Object.freeze({
@@ -44,7 +45,7 @@ export function getAnatomy(enemy) {
   const role = enemy.occupation ?? pick(occupations.length), rot = enemy.decay ?? pick(4);
   const injury = INJURIES[pick(INJURIES.length)], second = INJURIES[(INJURIES.indexOf(injury)+2+pick(5)) % INJURIES.length];
   const model = {
-    type, role: occupations[role], rot, injury, second, side: rand() > .5 ? 1 : -1,
+    type, warden:type==='brute'&&!!enemy.warden, role: occupations[role], rot, injury, second, side: rand() > .5 ? 1 : -1,
     scale: (type === 'brute' ? 1.19 : type === 'mutant' ? 1.13 : type === 'runner' ? .96 : 1) * (.98 + rand()*.04),
     build: .91 + rand()*.19, cant: (rand()-.5)*.18, phase: rand()*Math.PI*2, gaitStyle:(seed>>>17)&3,
     bones: [], cells: [], eyes: [], parts: {}, scars: {}, uniform: uniforms[role], skin: skins[rot],
@@ -287,8 +288,10 @@ function dress(a) {
   if(m.type==='brute') {
     course('torso',0,.164,.042,.46,.35,.286,0x4b5652);
     for(const s of [-1,1]) {
-      box('torso',s*.11,.16,.20,.182,.27,.04,0x66726b,{rz:s*.09,gear:2,finish:.47});
-      course(s<0?'leftArm':'rightArm',0,-.042,0,.232,.16,.231,0x515e57);
+      // Warden signal detachment uses the same armor solids and damage
+      // masks. Brass/ochre insignia are visible independently of gore.
+      box('torso',s*.11,.16,.20,.182,.27,.04,m.warden?WARDEN_ARMOR:0x66726b,{rz:s*.09,gear:2,finish:.47});
+      course(s<0?'leftArm':'rightArm',0,-.042,0,.232,.16,.231,m.warden?WARDEN_ARMOR:0x515e57);
     }
   }
 }

@@ -249,3 +249,19 @@ test('directed arrival and carrier cues are bounded, directional and safe before
   assert.equal(sounds.length,5);
   assert.doesNotThrow(()=>new AudioEngine().event({type:'hordewarning'}));
 });
+
+
+test('Warden carrier cues are rate limited and obey mute and pause',()=>{
+  const audio=new AudioEngine(),sounds=[];
+  audio.context={currentTime:1,state:'running'};audio.buffers={};
+  audio._tone=(f,o)=>sounds.push({f,...o});audio._noise=o=>sounds.push(o);
+  audio.event({type:'wardensignal'});
+  audio.event({type:'wardensignal'});
+  assert.equal(sounds.length,2);
+  audio.event({type:'wardenjam'});audio.event({type:'wardenrally'});audio.event({type:'wardendown'});
+  assert.equal(sounds.length,5);
+  assert.ok(sounds.every(s=>s.volume<=.055));
+  audio.muted=true;audio.event({type:'wardenjam'});
+  audio.muted=false;audio.paused=true;audio.event({type:'wardenrally'});
+  assert.equal(sounds.length,5);
+});

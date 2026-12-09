@@ -1,4 +1,5 @@
 import { getAnatomy } from './infected-anatomy.js';
+import { WARDEN_SIGNAL_TIME } from './horde-tactics.js';
 import { cellPresent, partMissing, damageGait, infectedSurfaceMaterial } from './infected-damage.js';
 import { sampleImpactReaction } from './impact-physics.js';
 
@@ -96,6 +97,16 @@ export function sampleInfectedPose(model, enemy, time = 0, withImpact = true) {
         chest.rx+=.09;p('leftForearm').rx-=.57;p('rightForearm').rx-=.32;
         jaw.rx+=.15;head.ry+=Math.sin(t*.71+phase)*.12;
       }
+    }
+    if(model.warden && enemy.action==='signal') {
+      // Shared collision/render pose: the raised arms and exposed torso
+      // are the Warden's readable tell; no separate decorative hitbox.
+      const charge=clamp(1-enemy.actionTime/WARDEN_SIGNAL_TIME,0,1);
+      const raise=Math.min(1,charge*4);
+      p('rightArm').rx=-.70-raise*1.62;p('leftArm').rx=-.80-raise*1.62;
+      p('rightArm').rz=-.18-raise*.40;p('leftArm').rz=.18+raise*.40;
+      p('rightForearm').rx=-.30-raise*.62;p('leftForearm').rx=-.30-raise*.62;
+      chest.rx-=raise*.12;head.rx-=raise*.24;jaw.rx+=raise*.42;
     }
     if(mutant){
       const hammer=p('rightArm');

@@ -440,6 +440,19 @@ body[data-mode="paused"] #hud { visibility: hidden; }
   overflow-wrap: anywhere;
 }
 #horde-status[hidden] { display: none; }
+#warden-status {
+  display: block;
+  color: var(--paper);
+  font: 700 9px/1.25 var(--mono);
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+  max-width: 24ch;
+}
+#warden-status[data-state="active"], #warden-status[data-state="signaling"] {
+  color: var(--amber);
+}
+#warden-status[data-state="signaling"] { text-decoration: underline; text-underline-offset: 2px; }
+#warden-status[hidden] { display:none; }
 #horde-status[data-phase="lull"], #horde-status[data-phase="cleanup"] { color: var(--paper); }
 #horde-status[data-phase="warning"], #horde-status[data-phase="surge"] { color: var(--amber); }
 #horde-status[data-phase="holding"], #horde-status[data-phase="blocked"] { color: var(--paper); }

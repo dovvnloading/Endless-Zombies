@@ -104,7 +104,7 @@ test('route spread only chooses from already legal candidates and falls back saf
 });
 
 test('real scheduler delivers every slot with staged lulls, one warning per later group and unchanged clear rewards',()=>{
-  for(const round of [5,6,7,24,100]){
+  for(const round of [5,6,7,10,24,100]){
     const {sim,events}=fixture(round),plan=sim.director.plan;
     const arrivals=[];
     for(let step=0;step<4000&&sim.phase==='wave';step++){
@@ -197,18 +197,20 @@ test('seeded decks preserve introductions, cover all encounters, avoid adjacent 
   const unique=new Set();
   for(const seed of [0,1,7,123456,0xffffffff,0x80000000]){
     let prior=encounterForRound(7,seed).id;
-    for(let round=8;round<=1001;round+=3){
-      const block=[0,1,2].map(i=>encounterForRound(round+i,seed).id);
+    const normal=Array.from({length:1100},(_,i)=>i+8).filter(r=>r%10!==0);
+    for(let index=0;index+2<normal.length;index+=3){
+      const rounds=normal.slice(index,index+3),block=rounds.map(r=>encounterForRound(r,seed).id);
       assert.equal(new Set(block).size,3);
       assert.notEqual(block[0],prior);
       prior=block[2];
       for(let i=0;i<3;i++){
-        const p=createWavePlan(round+i,seed);
+        const p=createWavePlan(rounds[i],seed);
         assert.equal(p.encounter.id,block[i]);
         assert.equal(p.groups.flatMap(g=>g.species).length,p.total);
-        assert.deepEqual(p,createWavePlan(round+i,seed));
+        assert.deepEqual(p,createWavePlan(rounds[i],seed));
       }
     }
+    for(let round=10;round<=1000;round+=10)assert.equal(encounterForRound(round,seed).id,'containment');
     unique.add(Array.from({length:12},(_,i)=>encounterForRound(i+8,seed).id).join());
     assert.equal(createWavePlan(1e9,seed).total,60);
   }
@@ -218,7 +220,7 @@ test('seeded decks preserve introductions, cover all encounters, avoid adjacent 
     const p=createWavePlan(r,3);late[p.encounter.id]=p.cadence;
   }
   assert.deepEqual(late,{hunt:.34,breach:.42,frequency:.28});
-  const patterns=new Set(Array.from({length:20},(_,seed)=>JSON.stringify(createWavePlan(50,seed).groups.map(g=>g.species))));
+  const patterns=new Set(Array.from({length:20},(_,seed)=>JSON.stringify(createWavePlan(51,seed).groups.map(g=>g.species))));
   assert.ok(patterns.size>3,'later squads must vary beyond encounter identity');
 });
 
@@ -349,7 +351,7 @@ test('HUD distinguishes living and pending contacts and does not promise an arri
 
 test('actual pursuit and repeated kills complete directed waves with finite populations and no budget loss',()=>{
   const sim=new Simulation({world,random:()=>.5,directorSeed:17});
-  for(const round of [5,6,7,25]){
+  for(const round of [5,6,7,10,25,30]){
     sim.start();sim.round=round-1;sim._nextWave();
     sim.player.maxHealth=sim.player.health=100000;
     const total=sim.unspawned;

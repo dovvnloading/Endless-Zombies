@@ -264,3 +264,24 @@ test('positional PCM survives movement at the preload edge and an active tail', 
   audio.loadNearbyBeds(near);
   assert.deepEqual(loads, [key, key]);
 });
+
+
+test('director score anticipates incoming groups but never suppresses nearby danger or exceeds combat mix',()=>{
+  const gains=[];
+  const audio=Object.assign(Object.create(EncounterAudio.prototype),{
+    loadNearbyBeds(){},ambience:{update(){}},running:true,age:2,answered:true,bed:true,audible:false,nextPresence:Infinity,
+    context:{currentTime:1},musicGain:{gain:{setTargetAtTime(level){gains.push(level);}}},updatePursuit(){}
+  });
+  const player={x:0,z:0,yaw:0};
+  audio.update(.1,player,[],true,{phase:'lull'});
+  audio.update(.1,player,[],true,{phase:'warning'});
+  audio.update(.1,player,[],true,{phase:'warning'}); // no repeated automation
+  audio.update(.1,player,[],true,{phase:'lull',warden:'signaling'});
+  audio.update(.1,player,[{type:'runner',x:0,z:4}],true,{phase:'lull',warden:'signaling'});
+  audio.update(.1,player,[{type:'runner',x:0,z:4}],true,{phase:'lull'});
+  audio.update(.1,player,[],true,{phase:'lull'});
+  audio.update(.1,player,[],false,{phase:'warning',warden:'signaling'});
+  assert.deepEqual(gains,[.12,.18,.34,0]);
+  audio.paused=true;audio.update(.1,player,[],true,{phase:'warning'});
+  assert.deepEqual(gains,[.12,.18,.34,0]);
+});

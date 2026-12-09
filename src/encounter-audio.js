@@ -74,6 +74,7 @@ export class EncounterAudio {
     this.stop();
     this.running = true;
     this.audible = false;
+    this.musicLevel=0;
     this.answered = false;
     this.nextPresence = 0;
     this.taunted = new WeakSet();
@@ -178,6 +179,7 @@ export class EncounterAudio {
     this.lastTake.clear();
     this.musicGain.gain.cancelScheduledValues(this.context.currentTime);
     this.musicGain.gain.setValueAtTime(0, this.context.currentTime);
+    this.musicLevel=0;
     for (const [key, request] of this.pending) {
       if (!interfaceEffects.includes(key)) this.cancelLoad(key, request);
     }
@@ -277,7 +279,7 @@ export class EncounterAudio {
     return true;
   }
 
-  update(dt, player, enemies, wave) {
+  update(dt, player, enemies, wave, horde = null) {
     if (!this.running || this.paused) return;
     this.player = player;
     this.age += dt;
@@ -302,9 +304,16 @@ export class EncounterAudio {
       if (d < tauntDistance && !this.taunted.has(enemy)) { taunt = enemy; tauntDistance = d; }
     }
     const combat = wave && (nearby >= 2 || distance < (this.audible ? 10 : 7));
-    if (combat !== this.audible) {
-      this.audible = combat;
-      this.musicGain.gain.setTargetAtTime(combat ? .34 : 0, this.context.currentTime, combat ? .35 : .85);
+    this.audible = combat;
+    // A distant inbound group can bring the score in quietly before contact.
+    // Existing local danger always wins over the director; lulls never silence
+    // nearby threats. Original radio, creature and playback ducking remain downstream.
+    const level = combat ? .34 : wave && horde?.warden==='signaling' ? .18
+      : wave && horde?.phase==='warning' ? .12 : 0;
+    if (level !== (this.musicLevel??0)) {
+      const rising=level>(this.musicLevel??0);
+      this.musicLevel=level;
+      this.musicGain.gain.setTargetAtTime(level,this.context.currentTime,rising?.35:.85);
     }
     this.updatePursuit(closest, distance);
     if (taunt && this.vocalize('taunt', taunt)) {

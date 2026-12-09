@@ -655,6 +655,21 @@ export class AudioEngine {
         this._noise({kind:'brown',type:'bandpass',frequency:480,endFrequency:180,volume:.085,duration:.23,attack:.025,pan,wet:.24});
         break;
       }
+      case 'wardensignal':
+        if (!this._limited('wardensignal',1)) break;
+        // Rising carrier, never a siren/strobe; leaves the normal attack mix intact.
+        this._tone(145,{end:310,type:'triangle',cutoff:750,volume:.055,duration:1.0,attack:.10,wet:.28});
+        this._noise({kind:'pink',type:'bandpass',frequency:650,endFrequency:1250,volume:.035,duration:.50,attack:.06,wet:.15});
+        break;
+      case 'wardenjam':
+        this._noise({type:'bandpass',frequency:1600,endFrequency:240,volume:.055,duration:.18,wet:.08});
+        break;
+      case 'wardenrally':
+        this._tone(310,{end:160,type:'triangle',volume:.052,duration:.25,wet:.24});
+        break;
+      case 'wardendown':
+        this._tone(180,{end:65,type:'triangle',volume:.045,duration:.32,wet:.30});
+        break;
       case 'hordewarning':
         // Low-level carrier pulse: distinct from creature attack tells and
         // the round-start sting. The HUD gives the same warning with audio off.
