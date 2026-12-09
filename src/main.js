@@ -223,6 +223,7 @@ function onGameEvent(event){
   }else if(event.type==='explosion'){
     const d=Math.hypot(event.x-sim.player.x,event.z-sim.player.z);shake=Math.max(shake,settings.reducedMotion?0:Math.max(0,1.3-d*.07));
   }else if(event.type==='wave'){
+    audio.encounter?.score.wave(event.round,sim.elapsed);
     announce('THE SIGNAL IS GETTING STRONGER',`ROUND ${String(event.round).padStart(2,'0')}`,`${event.count} CONTACTS INBOUND`,3.5);
   }else if(event.type==='roundclear'){
     const reward=event.round===1&&sim.nightVisionUnlocked
@@ -713,6 +714,7 @@ function frame(now){
         if(audio.encounter && audio.encounter.aiming!==handling.aiming){
           audio.encounter.aiming=handling.aiming;audio.event({type:'aim'});
         }
+        audio.encounter?.score.update(sim.elapsed);
         audio.encounter?.update(dt,sim.player,sim.enemies,sim.phase==='wave');
         let nearest=40;for(const e of sim.enemies)if(!e.dead)nearest=Math.min(nearest,Math.hypot(e.x-sim.player.x,e.z-sim.player.z));
         audio.update(dt,{health:sim.player.health,round:sim.round,threat:clamp(1-nearest/14,0,1),moving:Math.hypot(sim.player.x-previousX,sim.player.z-previousZ)>.0001,sprinting:sim.player.sprinting,stamina:sim.player.stamina,surface:()=>world.footSurface(sim.player.x,sim.player.z)});

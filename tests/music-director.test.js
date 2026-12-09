@@ -1,123 +1,89 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AdaptiveScore, ScoreState, ScoreTransport, measureMusicPressure } from '../src/music-director.js';
+import { CueSheet, SCORE_CUES, ScriptedScore } from '../src/music-director.js';
 
-const player={x:0,z:0,health:100};
-const enemy=(x,type='shambler',extra={})=>({x,z:0,type,...extra});
-const advance=(state,seconds,enemies=[],wave=true,p=player,step=.05)=>{
-  for(let i=0;i<Math.round(seconds/step);i++)state.update(step,p,enemies,wave);
-  return state.stage;
-};
-
-test('opening, empty waves, isolated distant enemies and intermission leave musical space',()=>{
-  const s=new ScoreState();
-  assert.equal(advance(s,5,[]),0);
-  assert.equal(advance(s,10,[enemy(16)]),0);
-  assert.equal(advance(s,2,[enemy(10)]),1);
-  assert.equal(advance(s,3,[enemy(2)]),2);
-  assert.equal(advance(s,.05,[enemy(2)],false),0);
-  assert.equal(s.damage,0);
-});
-test('weighted local pressure escalates for crowds and special enemies, not round number',()=>{
-  const s=new ScoreState();
-  assert.ok(measureMusicPressure(player,[enemy(5,'mutant')])>measureMusicPressure(player,[enemy(5)]));
-  assert.equal(advance(s,3,[enemy(2)]),2);
-  assert.equal(advance(s,2,Array.from({length:6},()=>enemy(3))),3);
-  assert.equal(advance(s,1,[]),3);
-  assert.equal(advance(s,7,[]),0);
-});
-test('dead, listening, arriving and distant enemies do not drive the score',()=>{
-  const s=new ScoreState();
-  s.event({type:'damage'});s.event({type:'hit'});
-  const enemies=[enemy(1,'mutant',{dead:true}),enemy(1,'k9',{listening:true}),
-    enemy(1,'brute',{arrival:.5}),enemy(35)];
-  assert.equal(measureMusicPressure({...player,health:5},enemies,s),0);
-  assert.equal(advance(s,10,enemies),0);
-});
-test('actual player damage accelerates entry; shots and low health alone cannot start music',()=>{
-  const s=new ScoreState();
-  s.event({type:'shoot'});assert.equal(advance(s,4,[],true,{...player,health:5}),0);
-  s.event({type:'damage'});assert.ok(advance(s,.4,[enemy(3)],true,{...player,health:20})>=2);
-  s.event({type:'roundclear'});assert.equal(s.stage,0);assert.equal(s.damage,0);
-});
-test('hysteresis and dwell suppress boundary chatter at different refresh rates',()=>{
-  for(const step of [1/30,1/144]){
-    const s=new ScoreState();
-    assert.equal(advance(s,3,[enemy(2)],true,player,step),2);
-    for(let i=0;i<20;i++){
-      assert.equal(advance(s,.4,[enemy(6)],true,player,step),2);
-      assert.equal(advance(s,.4,[enemy(7)],true,player,step),2);
-    }
-    assert.equal(advance(s,8,[],true,player,step),0);
+test('authored clock entrances are independent of frame rate',()=>{
+  for(const step of [1/30,1/60,1/144]){
+    const sheet=new CueSheet(),heard=[];
+    for(let time=0;time<=500;time+=step){const cue=sheet.takeDue(time);if(cue)heard.push(cue.at);}
+    assert.deepEqual(heard,[12,252,492]);
   }
 });
-
+test('milestone entrance occurs three seconds after the round alert, once',()=>{
+  const sheet=new CueSheet();
+  sheet.wave(4,40);assert.equal(sheet.takeDue(43),null);
+  sheet.wave(5,50);assert.equal(sheet.takeDue(52.99),null);
+  assert.deepEqual(sheet.takeDue(53),{id:'round-5',at:53});
+  sheet.wave(5,54);assert.equal(sheet.takeDue(57),null);
+  sheet.wave(10,80);sheet.wave(11,81);assert.equal(sheet.takeDue(83),null);
+});
+test('late and coincident cues are consumed without backfill',()=>{
+  const sheet=new CueSheet();
+  assert.equal(sheet.takeDue(20),null);assert.equal(sheet.takeDue(400),null);
+  assert.equal(sheet.takeDue(492).at,492);
+  sheet.reset();sheet.wave(5,249);
+  assert.equal(sheet.takeDue(252).id,'timed-252');assert.equal(sheet.takeDue(252),null);
+});
 function harness({deferred=false}={}){
-  const param=()=>({value:0,writes:[],cancelScheduledValues(){},
-    setValueAtTime(value){this.value=value;this.writes.push(value);},
-    setTargetAtTime(value){this.value=value;this.writes.push(value);}});
-  const node=()=>({gain:param(),frequency:param(),Q:param(),connect(n){return n;},disconnect(){this.disconnected=true;}});
-  const context={currentTime:0,createGain:node,createBiquadFilter:node,createMediaElementSource:node};
-  const media={paused:true,currentTime:0,plays:0,pauses:0,play(){
-    this.paused=false;this.plays++;
-    return deferred?new Promise(resolve=>{this.finish=resolve;}):Promise.resolve();
-  },pause(){this.paused=true;this.pauses++;}};
-  const transport=new ScoreTransport(context,node(),'test.mp3',media);
-  return {context,media,transport,node};
+  const param=()=>({value:0,cancelScheduledValues(){},setValueAtTime(v){this.value=v;},setTargetAtTime(v){this.value=v;}});
+  const node=()=>({gain:param(),frequency:param(),Q:param(),connect(n){return n;},disconnect(){}});
+  const context={currentTime:0,createGain:node,createBiquadFilter:node,createMediaElementSource:node},requests=[];
+  const media={paused:true,currentTime:0,ended:false,plays:0,
+    play(){this.paused=false;this.plays++;this.ended=false;
+      return deferred?new Promise(resolve=>requests.push(resolve)):Promise.resolve();},pause(){this.paused=true;}};
+  const score=new ScriptedScore(context,node(),'test.mp3',media);
+  return {media,score,t:score.transport,requests};
 }
 const flush=async()=>{for(let i=0;i<5;i++)await Promise.resolve();};
-test('the opening primes without silently advancing the score; one shared cursor survives intensity changes',async()=>{
-  const {context,media,transport:t}=harness();
-  t.start();t.resume();
-  media.currentTime=.4;await flush();
-  assert.equal(media.paused,true);assert.equal(media.currentTime,0);
-  t.setStage(1);await flush();assert.equal(media.paused,false);
-  media.currentTime=21;t.setStage(2);t.setStage(3);await flush();
-  assert.equal(media.plays,2);assert.equal(media.currentTime,21);
-  t.setStage(0,true);assert.equal(media.paused,false);
-  context.currentTime=2;t.update();assert.equal(media.paused,true);
-  assert.equal(t.envelope.gain.value,0);
-  t.setStage(2);await flush();assert.equal(media.currentTime,21);
-  assert.equal(media.paused,false);
+async function open(h){h.score.start();h.score.resume();await flush();h.score.update(12);await flush();}
+test('one-shot music starts at the beginning and plays across rounds without interruption',async()=>{
+  const {score,media,t}=harness();score.start();score.resume();
+  media.currentTime=.4;await flush();assert.equal(media.paused,true);assert.equal(media.currentTime,0);
+  score.update(11.99);assert.equal(media.paused,true);score.update(12);await flush();
+  assert.equal(media.paused,false);assert.equal(media.loop,false);assert.equal(t.envelope.gain.value,SCORE_CUES.level);
+  media.currentTime=21;
+  for(let round=2;round<=6;round++){score.wave(round,round*10+20);score.update(round*10+23);}
+  assert.equal(media.currentTime,21);assert.equal(media.plays,2);assert.equal(t.envelope.gain.value,SCORE_CUES.level);
 });
-test('pause and zero music volume freeze the cursor; retry and death reset it',async()=>{
-  const {media,transport:t}=harness();
-  t.start();t.resume();await flush();t.setStage(2);await flush();
-  media.currentTime=42;t.pause();assert.equal(media.paused,true);
-  t.resume();await flush();assert.equal(media.currentTime,42);
-  t.setVolume(0);assert.equal(media.paused,true);assert.equal(t.envelope.gain.value,0);
-  t.update();assert.equal(media.paused,true);
-  t.setVolume(.8);await flush();assert.equal(media.paused,false);
-  assert.equal(media.currentTime,42);
-  t.stop();assert.equal(media.currentTime,0);assert.equal(media.paused,true);
-  t.start();t.resume();await flush();assert.equal(media.currentTime,0);
+test('natural ending, silence budget and skipped slots never interrupt a composition',async()=>{
+  const h=harness(),{score,media,t}=h;await open(h);
+  score.wave(5,30);score.update(33);assert.equal(t.cue.id,'opening');
+  media.ended=true;media.paused=true;score.update(91);assert.equal(t.cue,null);
+  score.wave(10,100);score.update(103);assert.equal(media.paused,true);
+  score.wave(15,149);score.update(152);await flush();assert.equal(t.cue.id,'round-15');assert.equal(media.currentTime,0);
+  score.update(252);assert.equal(t.cue.id,'round-15');
+  media.ended=true;media.paused=true;score.update(253);
+  score.update(314);assert.equal(media.paused,true);
+  score.update(492);await flush();assert.equal(t.cue.id,'timed-492');
 });
-test('late play resolution cannot revive a stopped run or rewind a newer run',async()=>{
-  const {media,transport:t}=harness({deferred:true});
-  t.start();t.resume();t.setStage(2);t.stop();
-  media.finish();await flush();assert.equal(media.paused,true);
-  assert.equal(media.currentTime,0);
-  t.start();t.resume();t.setStage(2);
-  media.currentTime=3;media.finish();await flush();
-  assert.equal(media.paused,false);assert.equal(media.currentTime,3);
+test('pause preserves active clock and cursor; retry resets the authored timeline',async()=>{
+  const h=harness(),{score,media,t}=h;await open(h);
+  score.update(32);media.currentTime=20;score.pause();
+  score.update(400);assert.equal(t.elapsed,32);assert.equal(media.paused,true);
+  score.resume();await flush();assert.equal(media.currentTime,20);
+  score.stop();assert.equal(media.paused,true);assert.equal(media.currentTime,0);
+  score.start();score.resume();await flush();score.update(11);assert.equal(media.paused,true);
+  score.update(12);await flush();assert.equal(t.cue.id,'opening');
 });
-test('a rejected media start is nonfatal and retries are bounded while a cue is active',async()=>{
-  const {context,media,transport:t}=harness();
-  media.play=function(){this.plays++;return Promise.reject(new Error('blocked'));};
-  t.start();t.resume();await flush();t.setStage(2);await flush();
-  const attempts=media.plays;
-  for(let i=0;i<100;i++)t.update();
-  assert.equal(media.plays,attempts);
-  context.currentTime=3;t.update();await flush();assert.equal(media.plays,attempts+1);
-  t.stop();context.currentTime=10;t.update();assert.equal(media.plays,attempts+1);
+test('zero volume consumes a cue without delayed playback on unmute',async()=>{
+  const {score,media,t}=harness();score.setVolume(0);score.start();score.resume();score.update(12);
+  assert.equal(media.plays,0);score.setVolume(1);score.update(13);assert.equal(media.plays,0);
+  score.update(252);await flush();assert.equal(t.cue.id,'timed-252');
+  score.setVolume(0);assert.equal(media.paused,true);assert.equal(t.cue,null);
+  score.setVolume(.8);score.update(254);assert.equal(media.paused,true);
 });
-test('wave clear and game over override pressure and preserve the existing stinger space',async()=>{
-  const {context,media,node}=harness();
-  const score=new AdaptiveScore(context,node(),'test.mp3',media);
-  score.start();score.resume();await flush();
-  for(let i=0;i<70;i++)score.update(.05,player,[enemy(2)],true);
-  await flush();assert.equal(score.state.stage,2);
-  score.event({type:'roundclear'});assert.equal(score.transport.stage,0);
-  context.currentTime=2;score.update(.05,player,[],false);assert.equal(media.paused,true);
-  score.event({type:'gameover'});assert.equal(score.transport.running,false);assert.equal(media.currentTime,0);
+test('blocked media retries only within the authored start window',async()=>{
+  const {score,media,t}=harness();media.play=function(){this.plays++;return Promise.reject(new Error('blocked'));};
+  score.start();score.resume();await flush();score.update(12);await flush();const attempts=media.plays;
+  for(let i=0;i<10;i++)score.update(12+i*.01);
+  assert.equal(media.plays,attempts);score.update(13);await flush();assert.equal(media.plays,attempts+1);
+  score.update(16);assert.equal(t.cue,null);score.update(60);assert.equal(media.plays,attempts+1);
+});
+test('late media promises cannot revive a stopped cue or alter a newer cue',async()=>{
+  const {score,media,t,requests}=harness({deferred:true});
+  score.start();score.resume();score.update(12);assert.equal(requests.length,2);
+  score.stop();requests[0]();requests[1]();await flush();
+  assert.equal(t.cue,null);assert.equal(t.envelope.gain.value,0);assert.equal(media.paused,true);
+  score.start();score.resume();score.update(12);requests[2]();requests[3]();await flush();
+  assert.equal(t.playing,true);assert.equal(t.envelope.gain.value,SCORE_CUES.level);
 });

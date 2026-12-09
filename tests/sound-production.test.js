@@ -39,7 +39,7 @@ test('pausing a wax recording resumes at the same groove and a new run clears it
     context,running:true,buffers:new Map([['vault-playback',{duration:5.4}]]),
     pending:new Map(),requestedBeds:new Map(),
     active:new Set(),nextCue:new Map(),creatureVoices:new Map(),lastTake:new Map(),
-    playbackDuck:{gain:envelope},creatureDuck:{gain:envelope},
+    playbackDuck:{gain:envelope},
     score:{pause(){},resume(){},stop(){}},radio:{pause(){},reset(){}},ambience:{stop(){}},
   });
   const first=audio.play('vault-playback',.72,{x:0,z:-82},.2);
