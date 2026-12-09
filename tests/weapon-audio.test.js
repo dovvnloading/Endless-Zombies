@@ -218,3 +218,34 @@ test('malformed or regressing progress is bounded and cannot repeatedly trigger 
   audio.dispose();
   assert.equal(audio.weaponHandling, null);
 });
+
+
+test('directed arrival and carrier cues are bounded, directional and safe before audio unlock',()=>{
+  const audio=new AudioEngine(),sounds=[];
+  audio.context={currentTime:10,state:'running'};
+  audio.buffers={};
+  audio.encounter={player:{x:0,z:0,yaw:0},event(){}};
+  audio._noise=opts=>sounds.push(['noise',opts]);
+  audio._tone=(freq,opts)=>sounds.push(['tone',opts]);
+  audio.event({type:'spawn',closeArrival:false,x:4,z:0});
+  assert.equal(sounds.length,0);
+  audio.event({type:'spawn',closeArrival:true,x:4,z:0});
+  assert.equal(sounds.length,1);
+  assert.equal(sounds[0][1].pan,1);
+  audio.event({type:'spawn',closeArrival:true,x:-4,z:0});
+  assert.equal(sounds.length,1,'arrival sound must be rate-limited');
+  audio.context.currentTime+=.31;
+  audio.event({type:'spawn',closeArrival:true,x:-4,z:0});
+  assert.equal(sounds.at(-1)[1].pan,-1);
+  audio.event({type:'hordewarning'});
+  assert.equal(sounds.length,5);
+  audio.event({type:'hordewarning'});
+  assert.equal(sounds.length,5);
+  audio.muted=true;audio.context.currentTime+=2;
+  audio.event({type:'hordewarning'});
+  assert.equal(sounds.length,5);
+  audio.muted=false;audio.paused=true;
+  audio.event({type:'spawn',closeArrival:true,x:4,z:0});
+  assert.equal(sounds.length,5);
+  assert.doesNotThrow(()=>new AudioEngine().event({type:'hordewarning'}));
+});

@@ -643,6 +643,18 @@ export class AudioEngine {
         }
         this._noise({ kind: 'brown', frequency: 700, endFrequency: 95, volume: 0.09, attack: 0.09, duration: 1.5, wet: 1 });
         break;
+      case 'spawn': {
+        if (!event.closeArrival || !this._limited('closeArrival',.30)) break;
+        const player=this.encounter?.player;
+        let pan=0;
+        if (player && Number.isFinite(player.yaw)) {
+          const dx=event.x-player.x,dz=event.z-player.z;
+          pan=(dx*Math.cos(player.yaw)-dz*Math.sin(player.yaw))/Math.max(1,Math.hypot(dx,dz));
+        }
+        // Brief directional scrape for an unavoidable close surfacing contact.
+        this._noise({kind:'brown',type:'bandpass',frequency:480,endFrequency:180,volume:.085,duration:.23,attack:.025,pan,wet:.24});
+        break;
+      }
       case 'hordewarning':
         // Low-level carrier pulse: distinct from creature attack tells and
         // the round-start sting. The HUD gives the same warning with audio off.

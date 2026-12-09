@@ -20,7 +20,7 @@ The staff of Kaltvar are dead. They are also getting back up. They come in escal
 
 The rounds escalate: more of them, harder to kill and quicker on their feet. Every hit, kill and headshot pays out in salvage, and salvage is how you stay alive: weapons off the wall, ammunition, the field medic, boards back on the barricade. The break between rounds is short. When they get close, the death metal comes in.
 
-From round five, the **Horde Director** sends authored encounters instead of a constant stream. **The Hunt** brings fast infected; **The Breach** sends mixed heavy assault groups; **Dead Frequency** leaves longer, uneasy lulls before its next surge. Watch the round instrument for incoming groups and clear the last contacts before the next intermission. A lull is not a cleared round.
+From round five, the **Horde Director** sends authored encounters instead of a constant stream. **The Hunt** brings fast infected; **The Breach** sends mixed heavy assault groups; **Dead Frequency** leaves longer, uneasy lulls before its next surge. Rounds 5–7 introduce each encounter, then a seeded, non-repeating deck varies their order and squad arrangements from run to run. Watch the instrument for the active-contact count, incoming groups and countdowns. A lull is not a cleared round.
 
 <br>
 

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ALIVE_CAP, FIRST_DELAY, createWavePlan, encounterForRound, HordeDirector } from '../src/wave-director.js';
+import { ALIVE_CAP, FIRST_DELAY, WARNING_SECONDS, createWavePlan, encounterForRound, HordeDirector } from '../src/wave-director.js';
 import { Simulation } from '../src/simulation.js';
+import { hordeHud, hordeWarningText } from '../src/horde-hud.js';
 
 const caps = { k9:3, brute:2, mutant:2 };
 const world = { bounds:{minX:-12,maxX:12,minZ:-12,maxZ:12}, obstacles:[], stations:[],
@@ -31,7 +32,7 @@ test('rounds 1–4 retain legacy schedules and later plans are finite, determini
     assert.equal(sim.unspawned,6+3*(round-1));
     assert.equal(events.at(-1).horde,undefined);
   }
-  assert.deepEqual([5,6,7,8].map(r=>encounterForRound(r).id),['hunt','breach','frequency','hunt']);
+  assert.deepEqual([5,6,7].map(r=>encounterForRound(r).id),['hunt','breach','frequency']);
   for(let round=5;round<=500;round++){
     const plan=createWavePlan(round), slots=plan.groups.flatMap(group=>group.species);
     assert.deepEqual(plan,createWavePlan(round));
@@ -122,7 +123,7 @@ test('real scheduler delivers every slot with staged lulls, one warning per late
     assert.equal(sim.intermission,12);
     assert.equal(sim.player.points,500+100+50*round);
     assert.equal(sim.grenades,4);
-    assert.equal(sim.snapshot().nextEncounter.id,encounterForRound(round+1).id);
+    assert.equal(sim.snapshot().nextEncounter.id,encounterForRound(round+1,sim.runDirectorSeed).id);
     assert.equal(sim.snapshot().horde,null);
     assert.equal(events.filter(e=>e.type==='hordewarning').length,plan.groups.length-1);
     assert.deepEqual(arrivals.map(e=>e.type),plan.groups.flatMap(g=>g.species));
@@ -148,6 +149,10 @@ test('alive cap holds a pending slot, pause freezes its warning and reset discar
   assert.deepEqual(sim.snapshot().horde,before.horde);
   assert.equal(events.length,eventCount);
   sim.pause(false); sim.enemies=[]; sim.update(.04);
+  assert.equal(sim.waveSlot,0,'a held slot must warn again before arrival');
+  assert.equal(events.at(-1).type,'hordewarning');
+  assert.equal(events.at(-1).reason,'capacity');
+  advance(sim,WARNING_SECONDS+.04);
   assert.equal(sim.waveSlot,1);
   assert.equal(sim.unspawned,plan.total-1);
   sim._hurt(1000,{x:0,z:0});
@@ -186,4 +191,186 @@ test('directed close concealed arrivals receive the normal surfacing warning',()
   assert.ok(e);
   assert.equal(e.arrival,.65);
   assert.ok(e.y<0);
+});
+
+test('seeded decks preserve introductions, cover all encounters, avoid adjacent repeats and support random access',()=>{
+  const unique=new Set();
+  for(const seed of [0,1,7,123456,0xffffffff,0x80000000]){
+    let prior=encounterForRound(7,seed).id;
+    for(let round=8;round<=1001;round+=3){
+      const block=[0,1,2].map(i=>encounterForRound(round+i,seed).id);
+      assert.equal(new Set(block).size,3);
+      assert.notEqual(block[0],prior);
+      prior=block[2];
+      for(let i=0;i<3;i++){
+        const p=createWavePlan(round+i,seed);
+        assert.equal(p.encounter.id,block[i]);
+        assert.equal(p.groups.flatMap(g=>g.species).length,p.total);
+        assert.deepEqual(p,createWavePlan(round+i,seed));
+      }
+    }
+    unique.add(Array.from({length:12},(_,i)=>encounterForRound(i+8,seed).id).join());
+    assert.equal(createWavePlan(1e9,seed).total,60);
+  }
+  assert.ok(unique.size>1);
+  const late={};
+  for(let r=23;r<29;r++){
+    const p=createWavePlan(r,3);late[p.encounter.id]=p.cadence;
+  }
+  assert.deepEqual(late,{hunt:.34,breach:.42,frequency:.28});
+  const patterns=new Set(Array.from({length:20},(_,seed)=>JSON.stringify(createWavePlan(50,seed).groups.map(g=>g.species))));
+  assert.ok(patterns.size>3,'later squads must vary beyond encounter identity');
+});
+
+test('one run seed survives combat RNG draws and intermission preview matches the next real wave',()=>{
+  let draws=0;
+  const sim=new Simulation({world,random:()=>{draws++;return .12345;},directorSeed:42});
+  sim.start();sim.round=3;sim._nextWave();
+  assert.equal(draws,0,'do not draw director randomness in the introduction');
+  assert.equal(sim.runDirectorSeed,null);
+  sim._nextWave();
+  assert.equal(sim.runDirectorSeed,42);
+  assert.equal(draws,0,'explicit QA seed does not consume combat RNG');
+  sim.round=7;sim._clearWave();
+  const preview=sim.snapshot().nextEncounter;
+  for(let i=0;i<100;i++)sim.random();
+  sim._nextWave();
+  assert.equal(sim.director.plan.encounter.id,preview.id);
+  assert.deepEqual(sim.director.plan,createWavePlan(8,42));
+  sim.start();assert.equal(sim.runDirectorSeed,null);
+  sim.round=4;sim._nextWave();assert.equal(sim.runDirectorSeed,42);
+  const defaultSim=new Simulation({world,random:()=>.25});
+  defaultSim.start();defaultSim.round=4;defaultSim._nextWave();
+  assert.equal(defaultSim.runDirectorSeed,0x40000000);
+});
+
+test('cap stalls suppress stale group warnings and re-arm a single full countdown before a resumed spawn',()=>{
+  const {sim,events}=fixture(7),plan=sim.director.plan;
+  // Deliver opening group normally, then force the cap before the next warning.
+  for(let step=0;step<200&&sim.waveSlot<plan.groups[0].end;step++){
+    sim.update(.04);sim.enemies=[];
+  }
+  const slot=sim.waveSlot,warningCount=events.filter(e=>e.type==='hordewarning').length;
+  sim.enemies=Array.from({length:ALIVE_CAP},()=>({type:'shambler',dead:false,x:0,z:8,radius:.32}));
+  advance(sim,10);
+  assert.equal(sim.spawnTimer,0);
+  assert.equal(sim.waveSlot,slot);
+  assert.equal(sim.snapshot().horde.phase,'holding');
+  assert.equal(sim.snapshot().horde.seconds,null);
+  assert.equal(events.filter(e=>e.type==='hordewarning').length,warningCount);
+  sim.enemies=[];
+  sim.update(.04);
+  assert.equal(sim.spawnTimer,WARNING_SECONDS);
+  assert.equal(sim.snapshot().horde.phase,'warning');
+  assert.equal(events.at(-1).reason,'capacity');
+  advance(sim,1.2);
+  assert.equal(sim.waveSlot,slot);
+  advance(sim,.08);
+  assert.equal(sim.waveSlot,slot+1);
+  assert.equal(events.filter(e=>e.type==='hordewarning').length,warningCount+1);
+});
+
+test('mid-squad cap recovery also warns; a long cap hold never causes a batch spawn',()=>{
+  const {sim,events}=fixture(24);
+  advance(sim,FIRST_DELAY+.04);
+  assert.equal(sim.waveSlot,1);
+  sim.enemies=Array.from({length:ALIVE_CAP},()=>({type:'shambler',dead:false,x:0,z:8,radius:.32}));
+  advance(sim,3);
+  sim.enemies=[];
+  sim.update(.25);
+  assert.equal(sim.waveSlot,1);
+  assert.equal(sim.snapshot().horde.phase,'warning');
+  assert.equal(events.filter(e=>e.type==='hordewarning').length,1);
+  advance(sim,WARNING_SECONDS+.04);
+  assert.equal(sim.waveSlot,2);
+  assert.equal(sim.enemies.length,1);
+});
+
+test('pressure recovery ignores arriving, vault-held and occluded contacts',()=>{
+  const d=new HordeDirector(createWavePlan(7)),p={x:0,z:0},slot=d.plan.groups[0].end;
+  const contacts=Array.from({length:4},()=>({x:1,z:2,dead:false}));
+  const normal=d.afterSpawn(slot,p,[],p);
+  for(const kind of ['arrival','listening','dead']){
+    const modified=contacts.map((e,i)=>i===0?{...e,[kind]:kind==='arrival'?.1:true}:e);
+    assert.equal(d.afterSpawn(slot,p,modified,p),normal);
+  }
+  assert.equal(d.afterSpawn(slot,p,contacts,p,e=>e!==contacts[0]),normal);
+  assert.ok(d.afterSpawn(slot,p,contacts,p)>normal);
+});
+
+test('regional preference yields to a distant legal anchor before accepting a close arrival',()=>{
+  const {sim}=fixture(5,{bounds:{minX:-20,maxX:20,minZ:-80,maxZ:20},
+    playerStart:{x:0,z:0},spawnPoints:[{x:0,z:2},{x:0,z:-65,vault:true}]});
+  const enemy=sim._spawnEnemy();
+  assert.ok(enemy);
+  assert.equal(enemy.z,-65);
+});
+
+test('close fallback chooses the furthest viable point and gives a K9 a brief post-surface grace',()=>{
+  const {sim,events}=fixture(5,{spawnPoints:[{x:0,z:1},{x:0,z:2.8}]});
+  sim.waveSlot=2; // Hunt opening's K9 slot.
+  const e=sim._spawnEnemy();
+  assert.equal(e.type,'k9');
+  assert.ok(Math.hypot(e.x,e.z)>3.9);
+  assert.equal(e.arrival,.65);
+  assert.equal(e.specialCooldown,1.4);
+  assert.equal(events.at(-1).closeArrival,true);
+});
+
+test('spawn listeners observe the accepted slot and finite budget atomically',()=>{
+  const {sim}=fixture(5);
+  const total=sim.unspawned;
+  let observed;
+  sim.onEvent=e=>{
+    if(e.type==='spawn') observed={slot:sim.waveSlot,unspawned:sim.unspawned,snapshot:sim.snapshot(),timer:sim.spawnTimer};
+  };
+  advance(sim,FIRST_DELAY+.04);
+  assert.equal(observed.slot,1);
+  assert.equal(observed.unspawned,total-1);
+  assert.equal(observed.snapshot.remaining,total);
+  assert.equal(observed.snapshot.horde.pending,total-1);
+  assert.equal(observed.snapshot.horde.active,1);
+  assert.ok(observed.timer>0);
+});
+
+test('HUD distinguishes living and pending contacts and does not promise an arrival during a hold or retry',()=>{
+  const d=new HordeDirector(createWavePlan(5));
+  const lull=d.view(4,2.1,0);
+  assert.deepEqual(hordeHud(lull,null),{primary:'14 LEFT · 0 ACTIVE',secondary:'HUNT 2/4 · LULL 3s',phase:'lull'});
+  assert.match(hordeHud(d.view(4,1.1,2),null).secondary,/INBOUND 2s/);
+  assert.match(hordeHud(d.view(4,0,ALIVE_CAP),null).secondary,/HOLD$/);
+  d.rejectSpawn();
+  assert.match(hordeHud(d.view(4,.5,2),null).secondary,/RETRY$/);
+  assert.match(hordeHud(d.view(d.plan.total,0,2),null).secondary,/SWEEP$/);
+  assert.equal(hordeHud(null,encounterForRound(6)).secondary,'NEXT · THE BREACH');
+  assert.match(hordeWarningText(lull,'group'),/group 2 of 4 inbound/);
+  assert.match(hordeWarningText(lull,'capacity'),/reinforcements resuming/);
+});
+
+test('actual pursuit and repeated kills complete directed waves with finite populations and no budget loss',()=>{
+  const sim=new Simulation({world,random:()=>.5,directorSeed:17});
+  for(const round of [5,6,7,25]){
+    sim.start();sim.round=round-1;sim._nextWave();
+    sim.player.maxHealth=sim.player.health=100000;
+    const total=sim.unspawned;
+    let kills=0;
+    for(let step=0;step<5000&&sim.phase==='wave';step++){
+      sim.update(.04);
+      if(sim.phase!=='wave') break;
+      const living=sim.enemies.filter(e=>!e.dead);
+      assert.ok(living.length<=ALIVE_CAP);
+      assert.equal(sim.waveSlot+sim.unspawned,total);
+      assert.equal(sim.remaining,living.length+sim.unspawned);
+      if(step%25===0){
+        const target=living.find(e=>!e.arrival);
+        if(target){
+          sim._damageEnemy(target,target.health+1000,{source:'melee',direction:{x:0,y:0,z:-1}});
+          kills++;
+        }
+      }
+    }
+    assert.equal(sim.phase,'intermission');
+    assert.equal(kills,total);
+    assert.equal(sim.kills,total);
+  }
 });

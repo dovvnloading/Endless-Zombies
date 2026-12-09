@@ -1,42 +1,41 @@
 # DEAD SIGNAL — Horde Director
 ## Feature brief
-Turn the existing endless survival loop into authored encounters with cadence, readable threats and brief recovery opportunities, without adding an asset dependency, modifying enemy health/damage, or replacing the existing renderer and AI. This implements the bounded director and a subset of encounter identities proposed in [the wave audit](WAVE-DESIGN-AUDIT.md). All numerical tuning is an initial design choice, not measured balance.
+Turn the endless survival loop into authored encounters with cadence, readable threats and brief recovery opportunities, without adding asset dependencies, changing enemy health/damage or replacing the existing renderer and AI. Numerical tuning is an initial design choice, not measured player balance.
 
 ## Player experience
-Rounds 1–4 retain their original compositions, introductions and timing. In round 5 the player receives a named field transmission and the round instrument shows the current incoming group. Three encounter identities cycle deterministically, including beyond round 21:
+Rounds 1–4 retain their original compositions, introductions and timing. Rounds 5–7 introduce the three encounters in order. From round 8, each three-round deck contains one of each identity, with no adjacent repeat across deck boundaries. The per-run 32-bit seed also varies support squad order and within-squad entry order; the first squad retains each encounter's signature. The planner is deterministic for a given seed and round, requires no stored history, and stays bounded even far beyond round 21.
 
-| Round | Encounter | Composition | Between-group delay | Intra-group cadence |
+| Introduction | Encounter | Composition | Between-group delay | Intra-group cadence |
 | --- | --- | --- | --- | --- |
-| 5, 8, 11… | THE HUNT | Runners and K9s with slower support | 2.10–2.55 s | 0.72 × legacy interval |
-| 6, 9, 12… | THE BREACH | Mixed groups with brutes and mutants | 2.80–3.25 s | 0.68 × legacy interval |
-| 7, 10, 13… | DEAD FREQUENCY | Lower-pressure opening and mixed surges | 4.00–4.45 s | 0.60 × legacy interval |
+| 5 | THE HUNT | Runners and K9s with slower support | 2.10–2.55 s | 0.72 × legacy interval, floor 0.34 s |
+| 6 | THE BREACH | Mixed groups with brutes and mutants | 2.80–3.25 s | 0.68 × legacy interval, floor 0.42 s |
+| 7 | DEAD FREQUENCY | Lower-pressure opening, rapid mixed surges | 4.00–4.45 s | 0.60 × legacy interval, floor 0.28 s |
 
-All intra-group intervals are at least 0.28 seconds. The first group waits 1.4 seconds. Each later group is announced by a short radio-carrier cue and an INBOUND HUD state at 1.25 seconds before its earliest scheduled arrival. Actual arrival can be delayed by the living cap or placement. The final group may be shorter to fit the budget exactly. Existing threats remain dangerous during a lull.
+The first group waits 1.4 seconds. Subsequent groups display an INBOUND countdown and emit a short carrier cue around 1.25 seconds before the earliest arrival. A full living cap suppresses stale warnings: once capacity returns, a delayed slot gets a fresh 1.25-second warning, including mid-squad. This is not an additional spawn. Obstructed routes retry the same slot every 0.5 seconds without warning spam. The final group may be shorter to fit the exact budget.
 
-The instrument shows group index/count and LULL, INBOUND, SURGE, PENDING (alive cap), ROUTE BLOCKED (placement retry), or SWEEP (all slots delivered; enemies remain). The next encounter is previewed during the 12-second intermission. No timing-critical information is audio-only, and no new flash or camera motion is introduced. The existing remaining-contact count always stays visible.
+The instrument displays total remaining and active contacts (living enemies, including arrivals), current group and LULL/INBOUND countdown, SURGE, HOLD (cap), RETRY (placement), or SWEEP (all slots delivered). HOLD/RETRY never promise a time. The next encounter is previewed during intermission. A dedicated polite live region announces warning events, not every countdown tick. No new flash or camera motion. The field manual explains that lulls are not clears.
 
 ## State and architecture
-- `src/wave-director.js` — dependency-free pure plan generation, deterministic squads, per-slot species caps, once-per-group warning, bounded recovery and candidate spread. It owns no simulation time.
-- `Simulation._nextWave` creates the plan once, stores the director and retains the legacy budget. `waveSlot` is the number of accepted spawns; only a successful existing spawn transaction decrements `unspawned`. The director does not add an independent population.
-- The scheduler decrements its existing simulation timer, attempts at most one spawn per substep, and applies the returned delay. Four or more living contacts within 7 units at a group boundary add exactly 1.2 seconds once. There is no health, ammo, damage, kill-rate or skill-based hidden scaling.
-- Existing spawn legality and concealment filtering run before the director prefers a direction at least 60 degrees from the previous accepted arrival. No legal alternatives means the original candidates remain. Close fallback arrivals within 5 units receive the normal 0.65-second surfacing tell.
-- K9 (3), brute (2) and mutant (2) caps count living arrivals. A capped or twice-rejected desired type is replaced by a shambler in that same slot. Retry interval remains 0.5 seconds; persistent impossible maps retain their budget and expose ROUTE BLOCKED. No new path searches are introduced.
-- The director is removed on clear/reset. Pause and death stop simulation time and therefore spawning and warnings. HUD snapshots and the audio event are one-way presentation.
+- `wave-director.js`: pure plan generation, counter-based deck and squad variation, caps, scheduling decisions, once-per-group warnings, cap recovery, bounded relief and directional preference. No combat clock or spawn transactions owned here.
+- `Simulation`: on first directed round, draw one seed from its injected RNG (or use explicit `directorSeed` for reproducible QA); later plans/previews consume no random draws. Rounds 1–4 are unaffected. Reset discards the run seed; debug mode reports it and accepted slot count. Commit accepted spawn, budget, remaining and next delay before synchronous spawn event. Pause/death/reset do not advance director time.
+- A group boundary may add 1.2 seconds once when at least four exposed living contacts within 7 units can threaten the player. Arriving, vault-held and horizontally occluded contacts do not count. No health, ammunition or skill-based stat scaling.
+- Existing spawn collision, radius, separation, connectivity, and concealment are authoritative. If regional candidates are all close (at most 5 units), first try legal distant anchors in other regions. When no distant anchor is legal, prefer points within 0.25 units of the furthest legal close candidate and retain the 0.65-second surfacing tell. A close K9 receives 0.75 seconds of additional special-attack grace after surfacing. A quiet directional scrape reinforces the tell; it is rate-limited and obeys mute/pause. Prefer directions at least 60 degrees from the previous accepted arrival within valid candidates.
+- K9 (3), brute (2) and mutant (2) caps count living arrivals. Capped or twice-rejected types fall back to a shambler in the same slot. Persistent impossible maps retain their budget and show RETRY. No per-enemy pathfinding added; direct exposure checks run only at group boundaries, and extra candidate search only for close regional fallbacks.
+- `horde-hud.js` formats status and accessible event copy independently of the DOM. Existing audio engine emits bounded cues and continues to prioritize existing creature and combat systems.
 
 ## Budget and economy invariants
 Total = min(60, 6 + 3 × (round − 1)); concurrent living cap = 30.
 Accepted slots + unspawned = total; remaining = living + unspawned.
-No changes to health, speed, damage, salvage, drops, grenade grant, station prices, vault, intermission or record storage. Old personal records remain available, but the changed round-5+ pacing means records across versions are not strictly comparable. The fixed rotation is an intentionally readable first implementation rather than a randomized or player-personalized ruleset.
+No changes to enemy health, movement speed, attack damage, salvage, pickups, grenade grant, station prices, permanent power, vault, twelve-second intermission or record storage. Old records remain available, but round-5+ pacing differs across versions; cross-version records are not strictly comparable.
 
-## Example intended flow
-Round 5 (18 contacts) has four groups: 4 / 5 / 5 / 4. Each successful arrival advances the current group by one slot. After the fourth contact, the next group waits 2.10 seconds, plus optional 1.2-second proximity recovery. The next warning is emitted once during that gap. If the living cap is reached, the scheduler waits without discarding contacts. After slot 18 the HUD shows SWEEP until every enemy is dead.
+## Example flow
+Round 5 has 18 contacts in groups of 4 / 5 / 5 / 4. After contact 4, the next group waits 2.10 seconds, plus optional 1.2-second proximity recovery. The group warning precedes the next spawn; if the living cap blocks it, a new countdown begins when capacity returns. At slot 18 the HUD shows SWEEP until every living enemy dies. Round 7 begins with four mixed contacts, then leaves a longer lull before a faster six-contact surge.
 
-Round 7 (24 contacts) opens with four mixed contacts, pauses, then sends six faster mixed contacts. Unlike a round-clear intermission, the lull never pays rewards, replenishes grenades or freezes infected.
+## Verification and release gates
+- `tests/horde-director.test.js`: legacy introductions, deterministic deck coverage and no-repeat properties, seed/preview stability, finite plans across hundreds of rounds, late cadence floors, cap/retry and warning lifecycle, close-arrival selection, atomic event snapshots, readable HUD, pressure eligibility, full-budget delivery, real pursuit and repeated kills, pause/death/reset and rewards.
+- `tests/pursuit-physics.test.js`: existing production-map scheduling regression from Receiving and the Listening Vault.
+- `tests/weapon-audio.test.js`: cue rate limits, stereo direction, mute, pause and locked audio.
+- Run `npm run check`, `npm test`, `npm run build`. The pull-request workflow executes static and full gameplay tests. Actual human playtesting remains a release gate: desktop and touch HUD at minimum supported viewports, audio intelligibility with and without music/gore/reduced motion, station access, first contacts, late-wave duration, ammo/salvage and frame-time comparison against main. The automated tests are not a measure of player enjoyment or device frame rates.
 
-## Verification
-Automated tests in `tests/horde-director.test.js` cover the unchanged opening, finite plans across hundreds of rounds, composition identity, special caps, arrivals, retry fallback, bounded proximity relief, warnings, phase transitions, directional spread, wave completion, reward preservation, pause/death/reset and impossible maps. A production-map regression in `tests/pursuit-physics.test.js` exercises real collision and spawn routes from Receiving and the Listening Vault.
-
-Run `npm run check`, `npm test` and `npm run build`. The normal pull-request workflow runs static checks and the full test suite. For visual/audio acceptance, serve with `npm start` and play rounds 1–10 with keyboard/mouse and touch. Verify the wave title, compact HUD, muted warning visibility, quiet carrier under creature tells, first contact timing, readable close arrivals and station access. Then simulate/play a late wave (24+) and compare wave duration, survival, resource economy and frame times against main. Automated scheduler tests do not establish player enjoyment, device performance or subjective AAA quality.
-
-## Explicitly out of scope
-New bosses, blackout lighting, map geometry changes, new models, difficulty modes, dynamic music remixing and mid-run persistence. These should not be bundled into the pacing experiment; add only if playtests justify them.
+## Out of scope
+New bosses, blackout lighting, map geometry, new models, difficulty modes, dynamic music remixing and mid-run persistence. Validate pacing before broadening the feature.

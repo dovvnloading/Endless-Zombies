@@ -1,6 +1,6 @@
 /* ENDLESS / DEAD SIGNAL — original game systems, AGPL-3.0. */
 import { VAULT } from './vault-layout.js';
-import { ALIVE_CAP, FIRST_DELAY, HordeDirector, createWavePlan, encounterForRound } from './wave-director.js';
+import { ALIVE_CAP, FIRST_DELAY, SAFE_ARRIVAL_DISTANCE, HordeDirector, createWavePlan, encounterForRound } from './wave-director.js';
 import { describeSurface } from './surface-response.js';
 import { SPECIES, getAnatomy } from './infected-anatomy.js';
 import { snapshotDamage, applyPartDamage, partMissing, limbMovementScale, limbAttackScale, damageGait, canUseCreatureSpecial, stanceHeight } from './infected-damage.js';
@@ -206,8 +206,9 @@ function baseFloor(box){
 }
 
 export class Simulation {
-  constructor({ random = Math.random, onEvent = () => {}, world = DEFAULT_WORLD } = {}) {
+  constructor({ random = Math.random, onEvent = () => {}, world = DEFAULT_WORLD, directorSeed = null } = {}) {
     this.random = random;
+    this.fixedDirectorSeed = Number.isInteger(directorSeed) ? directorSeed>>>0 : null;
     this.onEvent = onEvent;
     this._serial = 0;
     this.setWorld(world);
@@ -342,6 +343,7 @@ export class Simulation {
     this.enemies = []; this.projectiles = []; this.pickups = [];
     this.waveSlot = 0; this.walkerCount = 0; this.wardrobeOffset = null;
     this.director = null;
+    this.runDirectorSeed = null;
     this.round = 0; this.kills = 0; this.headshots = 0; this.elapsed = 0;
     this.nightVisionOn = false;
     this.cellSeconds = CELL_SECONDS;
@@ -458,20 +460,17 @@ export class Simulation {
       if (!this.intermission) this._nextWave();
     }
     if (this.phase === 'wave') {
-      this.spawnTimer -= dt;
       const aliveCount = this.enemies.reduce((n, e) => n + (!e.dead ? 1 : 0), 0);
-      if (this.unspawned > 0 && this.director?.takeWarning(this.waveSlot, this.spawnTimer)) {
-        const horde = this.director.view(this.waveSlot, this.spawnTimer, aliveCount);
-        this._emit('hordewarning', { round:this.round, horde });
-      }
+      if (this.director) {
+        const schedule = this.director.advanceSchedule(this.waveSlot,this.spawnTimer,dt,aliveCount);
+        this.spawnTimer = schedule.timer;
+        if (this.unspawned > 0 && schedule.warning) {
+          const horde = this.director.view(this.waveSlot,this.spawnTimer,aliveCount);
+          this._emit('hordewarning', { round:this.round,horde,reason:schedule.warning });
+        }
+      } else this.spawnTimer -= dt;
       if (this.unspawned > 0 && aliveCount < ALIVE_CAP && this.spawnTimer <= 0) {
-        const enemy = this._spawnEnemy();
-        if (enemy) {
-          this.unspawned--;
-          this.spawnTimer = this.director
-            ? this.director.afterSpawn(this.waveSlot, enemy, this.enemies, this.player)
-            : Math.max(0.28, 1.15 - this.round * 0.055);
-        } else {
+        if (!this._spawnEnemy(true)) {
           // Never count a rejected spawn as a defeated enemy. Retry without a tight loop.
           this.director?.rejectSpawn();
           this.spawnTimer = 0.5;
@@ -490,7 +489,11 @@ export class Simulation {
   _nextWave() {
     this.round++;
     this.waveSlot = 0;
-    const plan = createWavePlan(this.round);
+    // Draw once on entering directed play, never during rounds 1–4. The
+    // counter-based planner makes all previews and later plans independent of combat draws.
+    if (this.round >= 5 && this.runDirectorSeed === null)
+      this.runDirectorSeed = this.fixedDirectorSeed ?? (this.random()*4294967296)>>>0;
+    const plan = createWavePlan(this.round,this.runDirectorSeed ?? 0);
     this.director = plan ? new HordeDirector(plan) : null;
     this.phase = 'wave'; this.unspawned = plan?.total ?? Math.min(60, 6 + (this.round - 1) * 3);
     this.remaining = this.unspawned; this.spawnTimer = plan ? FIRST_DELAY : 0.6;
@@ -505,7 +508,7 @@ export class Simulation {
     this._emit('roundclear', { round: this.round, reward });
   }
 
-  _spawnEnemy() {
+  _spawnEnemy(scheduled = false) {
     const spawnRoll = this.random(), roll = this.random();
     const type = this.director?.nextType(this.waveSlot, this.enemies) ?? waveSpecies(this.round, this.waveSlot, roll, this.enemies);
     const profile = SPECIES[type], radius = profile.radius;
@@ -544,6 +547,19 @@ export class Simulation {
     if (!points.length && nearby.length && nearby.length < this.world.spawnPoints.length)
       points = candidates(this.world.spawnPoints);
     if (!points.length) return null;
+    if (this.director && points.every(p=>distance(p,this.player)<=SAFE_ARRIVAL_DISTANCE)) {
+      // A close regional fallback is not safer than a legal distant arrival.
+      // Check other authored anchors before conceding a close spawn.
+      if (nearby.length && nearby.length < this.world.spawnPoints.length) {
+        const farther=candidates(this.world.spawnPoints.filter(p=>!nearby.includes(p)))
+          .filter(p=>distance(p,this.player)>SAFE_ARRIVAL_DISTANCE);
+        if (farther.length) points=farther;
+      }
+      if (points.every(p=>distance(p,this.player)<=SAFE_ARRIVAL_DISTANCE)) {
+        const farthest=Math.max(...points.map(p=>distance(p,this.player)));
+        points=points.filter(p=>distance(p,this.player)>=farthest-.25);
+      }
+    }
     // The concealment cone is horizontal; looking up or down must not turn
     // a forward arrival into an instantaneous offscreen spawn.
     const facing = { x: -Math.sin(this.player.yaw), z: -Math.cos(this.player.yaw) };
@@ -571,11 +587,23 @@ export class Simulation {
     this.waveSlot++;
     // Close fallback arrivals in directed waves get the same surfacing tell
     // as visible spawns, even when they are behind the player's camera.
-    enemy.arrival = this.phase === 'wave' && (!concealed.length ||
-      (this.director && distance(safe, this.player) <= 5)) ? 0.65 : 0;
+    const closeArrival = !!this.director && this.phase === 'wave' && distance(safe,this.player)<=SAFE_ARRIVAL_DISTANCE;
+    enemy.arrival = this.phase === 'wave' && (!concealed.length || closeArrival) ? 0.65 : 0;
     enemy.y = enemy.arrival ? -enemy.height-.2 : 0;
+    // A close K9 should not begin its pounce the instant it surfaces.
+    if (closeArrival && type==='k9') enemy.specialCooldown=1.4;
     this.enemies.push(enemy);
-    this._emit('spawn', { enemy, id: enemy.id, x: enemy.x, z: enemy.z });
+    // Commit the accepted slot before emitting. A synchronous listener sees
+    // the new population, budget and next schedule as one coherent snapshot.
+    if (scheduled) {
+      this.unspawned--;
+      this.remaining=this.unspawned+this.enemies.filter(e=>!e.dead).length;
+      this.spawnTimer=this.director
+        ? this.director.afterSpawn(this.waveSlot,enemy,this.enemies,this.player,
+            e=>!(this.vault.pulse>0 && e.z<VAULT.join) && this._lineOpen(e,this.player))
+        : Math.max(.28,1.15-this.round*.055);
+    }
+    this._emit('spawn', { enemy, id: enemy.id, x: enemy.x, z: enemy.z, closeArrival });
     return enemy;
   }
 
@@ -807,7 +835,7 @@ export class Simulation {
     this.hurtTimer = 0.65; this.regenDelay = 5;
     this._emit('damage', { amount, health: this.player.health, x: source?.x ?? this.player.x, z: source?.z ?? this.player.z });
     if (this.player.health <= 0) {
-      this.phase = 'gameover'; this.reloadTimer = 0;
+      this.phase = 'gameover'; this.reloadTimer = 0; this.director = null;
       this._emit('gameover', { round: this.round, kills: this.kills, headshots: this.headshots, elapsed: this.elapsed, points: this.player.points });
     }
     return true;
@@ -1223,7 +1251,8 @@ export class Simulation {
       phase: this.phase, paused: this.paused, round: this.round, remaining: this.remaining, intermission: this.intermission,
       horde: this.phase === 'wave' && this.director
         ? this.director.view(this.waveSlot, this.spawnTimer, this.enemies.filter(e => !e.dead).length) : null,
-      nextEncounter: this.phase === 'intermission' ? encounterForRound(this.round + 1) : null,
+      nextEncounter: this.phase === 'intermission' ? encounterForRound(this.round + 1,this.runDirectorSeed ?? 0) : null,
+      directorSeed: this.runDirectorSeed,
       health: this.player.health, maxHealth: this.player.maxHealth, stamina: this.player.stamina, points: this.player.points,
       ammo: weapon.ammo, reserve: weapon.reserve, magSize: weapon.magSize, weaponId: weapon.id, weaponName: weapon.name, weaponIndex: this.player.weaponIndex,
       upgraded: weapon.upgraded, reloading: this.reloadTimer > 0, reloadProgress: this.reloadTimer > 0 ? 1 - this.reloadTimer / this.reloadDuration : 0,
