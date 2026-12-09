@@ -105,6 +105,9 @@ test('the complete production release stages the director, HUD and versioned dep
     assert.match(read('src/wave-director.js'),/from ['"]\.\/horde-tactics\.js\?v=[a-f\d]{12}['"]/);
     assert.match(read('src/horde-tactics.js'),/export class HordeTactics/);
     assert.match(html,/id="warden-status"/);
+    assert.match(html,/id="musicVolume"/);
+    assert.match(read('src/encounter-audio.js'),/from ['"]\.\/music-director\.js\?v=[a-f\d]{12}['"]/);
+    assert.match(read('src/music-director.js'),/export class ScriptedScore/);
     assert.match(read('src/horde-hud.js'),/export function hordeHud/);
     assert.match(read('styles.css'),/\.visually-hidden\s*\{/);
     assert.equal(read('src/horde-tactics.js'),fs.readFileSync(path.join(root,'src/horde-tactics.js'),'utf8'));

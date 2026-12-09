@@ -1,6 +1,7 @@
 import { RadioChannel, radioCues } from './radio.js';
 import { BunkerAmbience, productionEffects, playProductionEvent, roomBedTail, roomBeds } from './sound-design.js';
 import { assetUrl } from './asset-url.js';
+import { ScriptedScore } from './music-director.js';
 const infectedCues = {
   attack: ['infected-attack-bark', 'infected-attack-rasp', 'infected-attack-snarl'],
   damage: ['infected-damage-choke', 'infected-damage-gasp', 'infected-damage-yelp'],
@@ -53,16 +54,10 @@ export class EncounterAudio {
     this.creatureVoices = new Map();
     this.lastTake = new Map();
     this.gore = true;
-    this.music = new Audio(asset('bunker-combat.mp3'));
-    this.music.preload = 'none';
-    this.music.loop = true;
-    this.musicGain = context.createGain();
-    this.musicGain.gain.value = 0;
-    this.musicSource = context.createMediaElementSource(this.music);
     const musicDuck = context.createGain();
     this.playbackDuck = context.createGain();
-    this.creatureDuck = context.createGain();
-    this.musicSource.connect(this.musicGain).connect(musicDuck).connect(this.playbackDuck).connect(this.creatureDuck).connect(output);
+    musicDuck.connect(this.playbackDuck).connect(output);
+    this.score = new ScriptedScore(context, musicDuck, asset('bunker-combat.mp3'));
     const speech = context.createGain();
     speech.gain.value = .80;
     speech.connect(output);
@@ -73,8 +68,7 @@ export class EncounterAudio {
     if (this.disposed) return;
     this.stop();
     this.running = true;
-    this.audible = false;
-    this.musicLevel=0;
+    this.score.start();
     this.answered = false;
     this.nextPresence = 0;
     this.taunted = new WeakSet();
@@ -84,7 +78,6 @@ export class EncounterAudio {
     this.player = null;
     this.age = 0;
     this.radio.request('opening');
-    this.music.currentTime = 0;
     if (!paused) this.resume();
     for (const key of runEffects) this.load(key, openingCues.has(key));
   }
@@ -140,7 +133,7 @@ export class EncounterAudio {
   resume() {
     if (this.running) {
       this.paused = false;
-      void this.music.play().catch(() => {});
+      this.score.resume();
       const tail=this.pausedPlayback;
       if(tail){
         this.pausedPlayback=null;
@@ -157,12 +150,10 @@ export class EncounterAudio {
       this.playbackVoice=null;
     }
     this.radio.pause();
-    this.music.pause();
+    this.score.pause();
     const now = this.context.currentTime;
-    for (const duck of [this.playbackDuck, this.creatureDuck]) {
-      duck.gain.cancelScheduledValues(now);
-      duck.gain.setValueAtTime(1, now);
-    }
+    this.playbackDuck.gain.cancelScheduledValues(now);
+    this.playbackDuck.gain.setValueAtTime(1, now);
     this.ambience.stop();
     this.walker = null;
     for (const voice of this.active) voice.stop();
@@ -177,9 +168,7 @@ export class EncounterAudio {
     this.radio.reset();
     this.nextCue.clear();
     this.lastTake.clear();
-    this.musicGain.gain.cancelScheduledValues(this.context.currentTime);
-    this.musicGain.gain.setValueAtTime(0, this.context.currentTime);
-    this.musicLevel=0;
+    this.score.stop();
     for (const [key, request] of this.pending) {
       if (!interfaceEffects.includes(key)) this.cancelLoad(key, request);
     }
@@ -191,6 +180,7 @@ export class EncounterAudio {
   dispose() {
     this.disposed = true;
     this.stop();
+    this.score.dispose();
     for (const [key, request] of this.pending) this.cancelLoad(key, request);
     this.buffers.clear();
   }
@@ -269,17 +259,10 @@ export class EncounterAudio {
     const voice = this.voice(key, level, enemy, cooldown, false, rate, null, { action, id, priority, delay, replace });
     if (!voice) return false;
     this.lastTake.set(bank, key);
-    if (action === 'tell') {
-      const now = this.context.currentTime;
-      const gain = this.creatureDuck.gain;
-      gain.cancelScheduledValues(now);
-      gain.setTargetAtTime(.55, now, .025);
-      gain.setTargetAtTime(1, now + this.buffers.get(key).duration / rate, .16);
-    }
     return true;
   }
 
-  update(dt, player, enemies, wave, horde = null) {
+  update(dt, player, enemies, wave) {
     if (!this.running || this.paused) return;
     this.player = player;
     this.age += dt;
@@ -291,29 +274,16 @@ export class EncounterAudio {
       this.answered = !!this.play('infected-idle-moan', .30, { x: -4, z: 6 }, 0, false, .80);
     }
     const canCall = wave && this.context.currentTime >= this.nextPresence;
-    let closest, distance = Infinity, nearby = 0;
+    let closest, distance = Infinity;
     let idle, taunt, idleDistance = vocalMix.idle.range, tauntDistance = vocalMix.taunt.range;
     for (const enemy of enemies) {
       if (enemy.dead || enemy.listening) continue;
       const d = Math.hypot(enemy.x - player.x, enemy.z - player.z);
       if (d < distance) { closest = enemy; distance = d; }
-      if (d < 12) nearby++;
       if (!canCall || d < 3.2 || enemy.arrival > 0 || enemy.action || enemy.attackPose > 0 ||
           enemy.stagger > 0 || this.creatureVoices.has(enemy.id)) continue;
       if (d < idleDistance) { idle = enemy; idleDistance = d; }
       if (d < tauntDistance && !this.taunted.has(enemy)) { taunt = enemy; tauntDistance = d; }
-    }
-    const combat = wave && (nearby >= 2 || distance < (this.audible ? 10 : 7));
-    this.audible = combat;
-    // A distant inbound group can bring the score in quietly before contact.
-    // Existing local danger always wins over the director; lulls never silence
-    // nearby threats. Original radio, creature and playback ducking remain downstream.
-    const level = combat ? .34 : wave && horde?.warden==='signaling' ? .18
-      : wave && horde?.phase==='warning' ? .12 : 0;
-    if (level !== (this.musicLevel??0)) {
-      const rising=level>(this.musicLevel??0);
-      this.musicLevel=level;
-      this.musicGain.gain.setTargetAtTime(level,this.context.currentTime,rising?.35:.85);
     }
     this.updatePursuit(closest, distance);
     if (taunt && this.vocalize('taunt', taunt)) {

@@ -35,6 +35,7 @@ export class AudioEngine {
   constructor() {
     this.context = null;
     this.volume = 0.7;
+    this.musicVolume = 0.8;
     this.muted = false;
     this.paused = false;
     this.disposed = false;
@@ -124,7 +125,10 @@ export class AudioEngine {
     this.compressor.connect(c.destination);
     this.buffers = this._noiseBuffers();
     this._buildAmbience();
-    if (typeof Audio !== 'undefined' && c.createMediaElementSource) this.encounter = new EncounterAudio(c, this.gameGate);
+    if (typeof Audio !== 'undefined' && c.createMediaElementSource) {
+      this.encounter = new EncounterAudio(c, this.gameGate);
+      this.encounter.score.setVolume(this.musicVolume);
+    }
   }
 
   _noiseBuffers() {
@@ -257,6 +261,11 @@ export class AudioEngine {
   setVolume(value) {
     this.volume = clamp(Number.isFinite(Number(value)) ? Number(value) : 0.7, 0, 1);
     this._applyGain();
+  }
+
+  setMusicVolume(value) {
+    this.musicVolume = clamp(Number.isFinite(Number(value)) ? Number(value) : 0.8, 0, 1);
+    this.encounter?.score.setVolume(this.musicVolume);
   }
 
   setMuted(muted) {
