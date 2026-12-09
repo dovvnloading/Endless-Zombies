@@ -15,10 +15,10 @@ function readSaved(key, fallback) {
 function writeSaved(key, value) {
   try { window.localStorage.setItem(key, JSON.stringify(value)); } catch { /* Private browsing may disable persistence. */ }
 }
-const defaults={quality:matchMedia('(pointer:coarse)').matches?'low':'high',brightness:1.1,volume:.65,sensitivity:.8,gore:true,reducedMotion:matchMedia('(prefers-reduced-motion:reduce)').matches,invertY:false};
+const defaults={quality:matchMedia('(pointer:coarse)').matches?'low':'high',brightness:1.1,volume:.65,musicVolume:.8,sensitivity:.8,gore:true,reducedMotion:matchMedia('(prefers-reduced-motion:reduce)').matches,invertY:false};
 const settings={...defaults,...readSaved('dead-signal-settings',{})};
 if(!['low','high','ultra'].includes(settings.quality))settings.quality='high';
-for(const [k,min,max] of [['brightness',.7,1.8],['volume',0,1],['sensitivity',.3,2]])settings[k]=Number.isFinite(Number(settings[k]))?clamp(Number(settings[k]),min,max):defaults[k];
+for(const [k,min,max] of [['brightness',.7,1.8],['volume',0,1],['musicVolume',0,1],['sensitivity',.3,2]])settings[k]=Number.isFinite(Number(settings[k]))?clamp(Number(settings[k]),min,max):defaults[k];
 let records=readSaved('dead-signal-record',{round:0,kills:0,time:0});
 if(!records||typeof records!=='object')records={round:0,kills:0,time:0};
 for(const k of ['round','kills','time'])records[k]=Number.isFinite(Number(records[k]))?Math.max(0,Number(records[k])):0;
@@ -223,6 +223,7 @@ function onGameEvent(event){
   }else if(event.type==='explosion'){
     const d=Math.hypot(event.x-sim.player.x,event.z-sim.player.z);shake=Math.max(shake,settings.reducedMotion?0:Math.max(0,1.3-d*.07));
   }else if(event.type==='wave'){
+    audio.encounter?.score.wave(event.round,sim.elapsed);
     announce('THE SIGNAL IS GETTING STRONGER',`ROUND ${String(event.round).padStart(2,'0')}`,`${event.count} CONTACTS INBOUND`,3.5);
   }else if(event.type==='roundclear'){
     const reward=event.round===1&&sim.nightVisionUnlocked
@@ -380,6 +381,7 @@ function applySettings(){
     if(audio?.encounter)audio.encounter.gore=settings.gore;
   }
   if(changed('volume'))audio?.setVolume(settings.volume);
+  if(changed('musicVolume'))audio?.setMusicVolume(settings.musicVolume);
   if(engine&&(changed('gore')||changed('reducedMotion')))engine.frameReady=false;
   if(flashlight&&changed('reducedMotion'))syncLamp();
   appliedSettings={...settings};
@@ -427,7 +429,7 @@ function bindSettings(){
       if(ready&&!graphicsLost&&quality!=='low')prepareQuality('low');
     });
   }
-  for(const key of ['brightness','volume','sensitivity']){
+  for(const key of ['brightness','volume','musicVolume','sensitivity']){
     const input=byId(key),display=byId(`${key}-display`);
     input.value=settings[key];
     const updateValue=()=>{
@@ -712,6 +714,7 @@ function frame(now){
         if(audio.encounter && audio.encounter.aiming!==handling.aiming){
           audio.encounter.aiming=handling.aiming;audio.event({type:'aim'});
         }
+        audio.encounter?.score.update(sim.elapsed);
         audio.encounter?.update(dt,sim.player,sim.enemies,sim.phase==='wave');
         let nearest=40;for(const e of sim.enemies)if(!e.dead)nearest=Math.min(nearest,Math.hypot(e.x-sim.player.x,e.z-sim.player.z));
         audio.update(dt,{health:sim.player.health,round:sim.round,threat:clamp(1-nearest/14,0,1),moving:Math.hypot(sim.player.x-previousX,sim.player.z-previousZ)>.0001,sprinting:sim.player.sprinting,stamina:sim.player.stamina,surface:()=>world.footSurface(sim.player.x,sim.player.z)});

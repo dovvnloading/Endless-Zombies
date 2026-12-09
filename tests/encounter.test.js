@@ -16,23 +16,23 @@ test('looking and returning to the starting pixel never fires a shot', () => {
   assert.equal(gesture.finish(1, 101, 101), true);
 });
 
-test('one combat score rises with nearby enemies and falls at wave clear', () => {
-  const gains = [];
-  const audio = Object.assign(Object.create(EncounterAudio.prototype), {
-    loadNearbyBeds() {},
-    ambience: { update() {} }, running: true, age: 2, answered: true, bed: true, audible: false, nextPresence: Infinity,
-    context: { currentTime: 1 }, nextCue: new Map(), play() {},
-    musicGain: { gain: { setTargetAtTime(level) { gains.push(level); } } },
+test('enemy and combat effects never call the soundtrack director', () => {
+  const calls=[];
+  const score=new Proxy({}, {get(_,key){return (...args)=>calls.push([key,...args]);}});
+  const audio=Object.assign(Object.create(EncounterAudio.prototype),{
+    loadNearbyBeds(){},ambience:{update(){}},running:true,age:2,answered:true,bed:true,nextPresence:Infinity,
+    context:{currentTime:1},nextCue:new Map(),play(){},score,
   });
-  const player = { x: 0, z: 0, yaw: 0 };
-  const contact = { x: 0, z: 19, type: 'runner' };
-  audio.update(.1, player, [contact], true);
-  contact.z = 6;
-  audio.update(.1, player, [contact], true);
-  contact.z = 8;
-  audio.update(.1, player, [contact], true);
-  audio.update(.1, player, [contact], false);
-  assert.deepEqual(gains, [.34, 0]);
+  const player={x:0,z:0,yaw:0,health:100};
+  for(const enemies of [[],[{x:0,z:1,type:'runner'}],Array.from({length:20},()=>({x:0,z:2,type:'mutant'}))]){
+    audio.update(.1,player,enemies,true);
+    audio.event({type:'damage',health:5});
+    audio.event({type:'shoot',weaponId:'pistol'});
+    audio.event({type:'hit'});
+  }
+  audio.update(.1,player,[],false);
+  audio.event({type:'roundclear',round:1});
+  assert.deepEqual(calls,[]);
 });
 
 test('pausing mid-exchange resumes the recording and caption at the same offset', () => {
@@ -98,7 +98,7 @@ test('barricade damage voices the remaining plank count, then the breach', () =>
 });
 
 function vocalFixture(keys) {
-  const starts = [], ducks = [];
+  const starts = [];
   const node = { connect: next => next, disconnect() {} };
   const context = {
     currentTime: 1,
@@ -115,12 +115,10 @@ function vocalFixture(keys) {
     context, player: { x: 0, z: 0, yaw: 0 }, running: true, age: 2, answered: true, bed: true,
     active: new Set(), nextCue: new Map(), creatureVoices: new Map(), lastTake: new Map(),
     buffers: new Map(keys.map(key => [key, { key, duration: .52 }])),
-    nextPresence: 0, taunted: new WeakSet(), audible: false, gore: false,
+    nextPresence: 0, taunted: new WeakSet(), gore: false,
     loadNearbyBeds() {}, ambience: { update() {} },
-    musicGain: { gain: { setTargetAtTime() {} } },
-    creatureDuck: { gain: { cancelScheduledValues() {}, setTargetAtTime(level) { ducks.push(level); } } },
   });
-  return { audio, starts, ducks };
+  return { audio, starts };
 }
 
 test('simultaneous enemies share the attack cooldown and each strike varies the take', () => {
@@ -164,8 +162,8 @@ test('nearby infected grunt, taunt once, and give one pain reaction to a burst',
   assert.equal(starts.at(-1).key, 'infected-idle-grunt');
 });
 
-test('a hound warning lowers the combat score and its pounce barks once on launch', () => {
-  const { audio, starts, ducks } = vocalFixture(['hound-tell', 'hound-attack-snarl']);
+test('a hound warning and pounce bark play once without modifying music', () => {
+  const { audio, starts } = vocalFixture(['hound-tell', 'hound-attack-snarl']);
   const hound = { enemyId: 2, creature: 'k9', x: 2, z: 3 };
   audio.event({ ...hound, type: 'creaturetell' });
   audio.context.currentTime += .54;
@@ -173,7 +171,6 @@ test('a hound warning lowers the combat score and its pounce barks once on launc
   audio.context.currentTime += .3;
   audio.event({ ...hound, type: 'attack', pounce: true });
   assert.deepEqual(starts.map(voice => voice.key), ['hound-tell', 'hound-attack-snarl']);
-  assert.deepEqual(ducks, [.55, 1]);
   assert.equal(audio.creatureVoices.size, 1);
 });
 
@@ -189,7 +186,7 @@ test('the run preloads the complete enemy bank from its deployed Ogg paths', asy
     return { ok: true, arrayBuffer: async () => ({ name: file.pathname.split('/').pop(), bytes }) };
   });
   const audio = Object.assign(Object.create(EncounterAudio.prototype), {
-    stop() {}, music: {}, radio: { request() {} }, pending: new Map(), activeDecodes: 0, buffers: new Map(),
+    stop() {}, score: { start() {} }, radio: { request() {} }, pending: new Map(), activeDecodes: 0, buffers: new Map(),
     context: { decodeAudioData({ name, bytes }) { decoded.push([name, bytes]); return Promise.resolve({}); } },
   });
   audio.start(true);
