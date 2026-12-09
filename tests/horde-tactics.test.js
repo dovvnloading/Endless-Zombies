@@ -5,6 +5,7 @@ import { createWavePlan, HordeDirector, WARNING_SECONDS, ALIVE_CAP } from '../sr
 import { HordeTactics, WARDEN_SIGNAL_TIME, WARDEN_ARMOR, SPECIAL_SPACING } from '../src/horde-tactics.js';
 import { getAnatomy, SPECIES } from '../src/infected-anatomy.js';
 import { sampleInfectedPose } from '../src/infected-motion.js';
+import { cellPresent, damageGait, partMissing } from '../src/infected-damage.js';
 import { hordeHud } from '../src/horde-hud.js';
 
 const world={bounds:{minX:-15,maxX:15,minZ:-15,maxZ:15},obstacles:[],stations:[],
@@ -105,6 +106,43 @@ test('damage interrupts signal permanently, without bonus rewards or extra conta
   assert.equal(events.filter(e=>e.type==='wardendown').length,1);
   assert.equal(sim.kills,1);
   sim.start();assert.equal(sim.tactics,null);assert.equal(sim.director,null);
+});
+
+test('Warden needs a surviving forearm for its non-gore signal tell, but one arm remains sufficient',()=>{
+  for(const missing of [['leftForearm'],['rightForearm'],['leftForearm','rightForearm']]){
+    const {sim,events,warden}=signalFixture(),model=getAnatomy(warden);
+    const budget=sim.unspawned,slot=sim.waveSlot;
+    for(const name of missing){
+      const contact={bone:model.parts[name],region:name.startsWith('left')?'leftArm':'rightArm',
+        x:0,y:0,z:.12,nx:0,ny:0,nz:1,side:name.startsWith('left')?-1:1,gear:0};
+      // A real nonlethal part-damage transaction, not a fabricated pose flag.
+      sim._damageEnemy(warden,110,{contact,source:'pistol'});
+      assert.equal(partMissing(model,warden,name),true);
+    }
+    assert.equal(warden.dead,false);
+    assert.ok(warden.health>0);
+    assert.equal(damageGait(model,warden).mode,'walk');
+    advance(sim,.20);
+    if(missing.length===2){
+      assert.equal(damageGait(model,warden).support,0);
+      assert.equal(warden.action,null);
+      assert.equal(sim.director.warden,'active');
+      assert.equal(sim.tactics.specialGap,0,'an unreadable signal must not consume the commitment gate');
+      advance(sim,WARDEN_SIGNAL_TIME+.10);
+      assert.equal(events.filter(e=>e.type==='wardensignal'||e.type==='wardenrally').length,0);
+    }else{
+      assert.equal(warden.action,'signal');
+      const intact=missing[0]==='leftForearm'?'right':'left';
+      advance(sim,.44);
+      const forearm=model.bones[model.parts[intact+'Forearm']];
+      assert.ok(forearm.cells.some(c=>cellPresent(c,warden,false)),'raised forearm must retain non-gore geometry');
+      const raised=sampleInfectedPose(model,warden,0);
+      assert.ok(raised[model.parts[intact+'Arm']].rx<-1.8,'remaining arm retains the visible signal pose');
+      assert.equal(events.filter(e=>e.type==='wardensignal').length,1);
+    }
+    assert.equal(sim.waveSlot,slot);
+    assert.equal(sim.unspawned,budget);
+  }
 });
 
 test('signal cannot bypass a capacity hold, blocked slot or lost sight; no repeated attempt',()=>{

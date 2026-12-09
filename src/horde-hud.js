@@ -15,6 +15,6 @@ export function hordeHud(horde,next) {
 
 export function hordeWarningText(horde,reason) {
   return reason==='capacity'
-    ? `${horde.name}: reinforcements resuming, group ${horde.group} of ${horde.groups}.`
+    ? `${horde.name}: reinforcements resuming, group ${horde.group} of ${horde.groups}. ${horde.pending} ${horde.pending===1?'contact':'contacts'} still to arrive this wave.`
     : `${horde.name}: group ${horde.group} of ${horde.groups} inbound.`;
 }

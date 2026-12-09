@@ -288,6 +288,39 @@ test('mid-squad cap recovery also warns; a long cap hold never causes a batch sp
   assert.equal(sim.enemies.length,1);
 });
 
+test('successive cap recoveries within one squad produce distinct accessible warnings',()=>{
+  const {sim,events}=fixture(24);
+  advance(sim,FIRST_DELAY+.04);
+  assert.equal(sim.waveSlot,1);
+  // Fill the cap with stationary contacts to isolate the scheduler. Releasing
+  // one place at a time causes two genuine holds/resumptions in group one.
+  sim.enemies=Array.from({length:ALIVE_CAP},()=>({type:'shambler',dead:false,x:0,z:8,radius:.32}));
+  const warnings=[];
+  for(let i=0;i<2;i++){
+    advance(sim,2);
+    assert.equal(sim.snapshot().horde.phase,'holding');
+    const slot=sim.waveSlot;
+    sim.enemies.shift();
+    sim.update(.04);
+    const event=events.at(-1);
+    assert.equal(event.type,'hordewarning');
+    assert.equal(event.reason,'capacity');
+    assert.equal(event.horde.group,1);
+    assert.equal(event.horde.pending,sim.unspawned);
+    assert.equal(sim.spawnTimer,WARNING_SECONDS);
+    warnings.push(hordeWarningText(event.horde,event.reason));
+    assert.match(warnings.at(-1),new RegExp(event.horde.pending+' contacts still to arrive this wave'));
+    advance(sim,WARNING_SECONDS+.04);
+    assert.equal(sim.waveSlot,slot+1);
+    assert.equal(sim.enemies.length,ALIVE_CAP);
+  }
+  // main.js deliberately skips unchanged live-region text. Both real events
+  // must have different copy, even though the encounter/group are identical.
+  assert.notEqual(warnings[0],warnings[1]);
+  assert.equal(events.filter(e=>e.type==='hordewarning').length,2);
+  assert.match(hordeWarningText({name:'THE HUNT',group:4,groups:4,pending:1},'capacity'),/1 contact still to arrive this wave/);
+});
+
 test('pressure recovery ignores arriving, vault-held and occluded contacts',()=>{
   const d=new HordeDirector(createWavePlan(7)),p={x:0,z:0},slot=d.plan.groups[0].end;
   const contacts=Array.from({length:4},()=>({x:1,z:2,dead:false}));

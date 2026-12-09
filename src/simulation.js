@@ -752,8 +752,10 @@ export class Simulation {
       }
       // A Warden can accelerate one future group, never create contacts.
       // The exposed tell gives the player time to shoot it or break sight.
+      // At least one forearm must remain for a readable raised-arm tell,
+      // including with gore disabled. A disarmed Warden still fights normally.
       if (enemy.warden && this.director && toPlayer>=reach+.3 && toPlayer<=WARDEN_RANGE &&
-          (!gait || gait.mode==='walk' || gait.mode==='limp') &&
+          (!gait || ((gait.mode==='walk' || gait.mode==='limp') && gait.support>0)) &&
           (!damageModel || !partMissing(damageModel,enemy,'head')) &&
           this.director.canSignal(this.waveSlot,this.spawnTimer,this.enemies.filter(e=>!e.dead).length) &&
           this._lineOpen(enemy,this.player) && this.tactics.tryCommit(enemy,this.enemies)) {
