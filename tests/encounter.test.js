@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { RadioChannel } from '../src/radio.js';
 import { DragLook } from '../src/input-state.js';
 import { EncounterAudio } from '../src/encounter-audio.js';
+import { ScoreState } from '../src/music-director.js';
 
 test('looking and returning to the starting pixel never fires a shot', () => {
   const gesture = new DragLook();
@@ -16,23 +17,28 @@ test('looking and returning to the starting pixel never fires a shot', () => {
   assert.equal(gesture.finish(1, 101, 101), true);
 });
 
-test('one combat score rises with nearby enemies and falls at wave clear', () => {
-  const gains = [];
+test('encounter audio forwards live contacts, player damage and wave clear to the score policy', () => {
+  const score = new ScoreState();
   const audio = Object.assign(Object.create(EncounterAudio.prototype), {
     loadNearbyBeds() {},
-    ambience: { update() {} }, running: true, age: 2, answered: true, bed: true, audible: false, nextPresence: Infinity,
-    context: { currentTime: 1 }, nextCue: new Map(), play() {},
-    musicGain: { gain: { setTargetAtTime(level) { gains.push(level); } } },
+    ambience: { update() {} }, running: true, age: 2, answered: true, bed: true, nextPresence: Infinity,
+    context: { currentTime: 1 }, nextCue: new Map(), play() {}, score,
   });
-  const player = { x: 0, z: 0, yaw: 0 };
+  const player = { x: 0, z: 0, yaw: 0, health: 100 };
   const contact = { x: 0, z: 19, type: 'runner' };
-  audio.update(.1, player, [contact], true);
-  contact.z = 6;
-  audio.update(.1, player, [contact], true);
-  contact.z = 8;
-  audio.update(.1, player, [contact], true);
-  audio.update(.1, player, [contact], false);
-  assert.deepEqual(gains, [.34, 0]);
+  const advance = (seconds, wave=true) => {
+    for(let i=0;i<Math.round(seconds*10);i++)audio.update(.1, player, [contact], wave);
+    return score.stage;
+  };
+  assert.equal(advance(4),0);
+  contact.z = 9;
+  assert.equal(advance(2),1);
+  contact.z = 2;
+  audio.event({type:'damage'});
+  assert.ok(advance(.3)>=2);
+  audio.event({type:'roundclear'});
+  assert.equal(score.stage,0);
+  assert.equal(advance(2,false),0);
 });
 
 test('pausing mid-exchange resumes the recording and caption at the same offset', () => {
@@ -66,7 +72,7 @@ test('pausing mid-exchange resumes the recording and caption at the same offset'
 test('power and first brute queue once, have caption fallback and reset on retry', () => {
   const context = { currentTime: 0 };
   const radio = new RadioChannel(context, {}, { gain: { setTargetAtTime() {} } }, new Map());
-  const audio = Object.assign(Object.create(EncounterAudio.prototype), { radio, running: true, requestBed() {}, play() {} });
+  const audio = Object.assign(Object.create(EncounterAudio.prototype), { radio, running: true, score: new ScoreState(), requestBed() {}, play() {} });
   const brute = { type: 'spawn', enemy: { type: 'brute' } };
   audio.event({ type: 'power' });
   audio.event(brute);
@@ -91,7 +97,7 @@ test('power and first brute queue once, have caption fallback and reset on retry
 test('barricade damage voices the remaining plank count, then the breach', () => {
   const cues = [];
   const audio = Object.assign(Object.create(EncounterAudio.prototype), {
-    running: true, play(key, _level, position) { cues.push([key, position.x]); },
+    running: true, score: new ScoreState(), play(key, _level, position) { cues.push([key, position.x]); },
   });
   for (const integrity of [2, 1, 0]) audio.event({ type: 'barricadehit', integrity, x: 7, z: -9 });
   assert.deepEqual(cues, [['board-knock', 7], ['board-strain', 7], ['breach', 7]]);
@@ -115,9 +121,9 @@ function vocalFixture(keys) {
     context, player: { x: 0, z: 0, yaw: 0 }, running: true, age: 2, answered: true, bed: true,
     active: new Set(), nextCue: new Map(), creatureVoices: new Map(), lastTake: new Map(),
     buffers: new Map(keys.map(key => [key, { key, duration: .52 }])),
-    nextPresence: 0, taunted: new WeakSet(), audible: false, gore: false,
+    nextPresence: 0, taunted: new WeakSet(), gore: false,
     loadNearbyBeds() {}, ambience: { update() {} },
-    musicGain: { gain: { setTargetAtTime() {} } },
+    score: new ScoreState(),
     creatureDuck: { gain: { cancelScheduledValues() {}, setTargetAtTime(level) { ducks.push(level); } } },
   });
   return { audio, starts, ducks };
@@ -189,7 +195,7 @@ test('the run preloads the complete enemy bank from its deployed Ogg paths', asy
     return { ok: true, arrayBuffer: async () => ({ name: file.pathname.split('/').pop(), bytes }) };
   });
   const audio = Object.assign(Object.create(EncounterAudio.prototype), {
-    stop() {}, music: {}, radio: { request() {} }, pending: new Map(), activeDecodes: 0, buffers: new Map(),
+    stop() {}, score: { start() {} }, radio: { request() {} }, pending: new Map(), activeDecodes: 0, buffers: new Map(),
     context: { decodeAudioData({ name, bytes }) { decoded.push([name, bytes]); return Promise.resolve({}); } },
   });
   audio.start(true);
