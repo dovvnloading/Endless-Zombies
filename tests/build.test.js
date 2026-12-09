@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSite, versionUrl } from '../scripts/build.mjs';
@@ -84,4 +85,28 @@ test('versioning replaces stale revisions while preserving other query parameter
   assert.equal(versionUrl('#controls', 'new'), '#controls');
   assert.equal(versionUrl('data:image/png;base64,AAAA', 'new'), 'data:image/png;base64,AAAA');
   assert.equal(versionUrl('https://example.com/model.js', 'new'), 'https://example.com/model.js');
+});
+
+
+test('the complete production release stages the director, HUD and versioned dependencies together', () => {
+  const temporary=fs.mkdtempSync(path.join(os.tmpdir(),'dead-signal-release-'));
+  try {
+    const destination=path.join(temporary,'site');
+    const built=buildSite({sourceRoot:root,destination,revision:'director-release'});
+    assert.ok(built.files>40);
+    const read=name=>fs.readFileSync(path.join(destination,name),'utf8');
+    const html=read('index.html'),main=read('src/main.js'),simulation=read('src/simulation.js');
+    assert.match(html,/id="horde-status"/);
+    assert.match(html,/id="horde-announcer"[^>]*role="status"[^>]*aria-live="polite"/);
+    assert.match(html,/src="\.\/src\/main\.js\?v=[a-f\d]{12}"/);
+    assert.match(main,/from ['"]\.\/horde-hud\.js\?v=[a-f\d]{12}['"]/);
+    assert.match(simulation,/from ['"]\.\/wave-director\.js\?v=[a-f\d]{12}['"]/);
+    assert.match(read('src/wave-director.js'),/export class HordeDirector/);
+    assert.match(read('src/horde-hud.js'),/export function hordeHud/);
+    assert.match(read('styles.css'),/\.visually-hidden\s*\{/);
+    assert.equal(read('src/wave-director.js'),fs.readFileSync(path.join(root,'src/wave-director.js'),'utf8'));
+    assert.ok(fs.statSync(path.join(destination,'assets/ui/relay-seal.png')).size>0);
+  } finally {
+    fs.rmSync(temporary,{recursive:true,force:true});
+  }
 });
