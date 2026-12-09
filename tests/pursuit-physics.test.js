@@ -448,3 +448,32 @@ test('cosmetic fragments settle above the floor, stay on crates and retire on im
   assert.equal(actors.sparks.length,0);
   actors.dispose();
 });
+
+
+test('directed rounds deliver their full budget using production bunker collision and spawn anchors', () => {
+  const {sim}=create(productionMap());
+  // Station approach in the Listening Vault exercises regional filtering as
+  // well as the initial receiving hall. Remove spawned enemies here only to
+  // isolate scheduling and map connectivity from combat and player skill.
+  const start={x:sim.player.x,z:sim.player.z};
+  const vault=sim.world.stations.find(station=>station.id==='playback');
+  for(const [round,position] of [[5,start],[6,start],[7,vault],[24,vault]]){
+    sim.start();
+    Object.assign(sim.player,sim._closestOpen(position.x,position.z,.3));
+    sim.round=round-1;sim._nextWave();sim._updateEnemies=()=>{};
+    const total=sim.unspawned;
+    let spawned=0;
+    for(let step=0;step<4000&&sim.phase==='wave';step++){
+      sim.update(.04);
+      for(const enemy of sim.enemies){
+        assert.ok(sim._walkable(enemy.x,enemy.z,enemy.radius));
+        assert.ok(sim._pathOpen(enemy,sim.player,enemy.radius)||
+          sim._attackApproach(enemy,enemy.radius,1.72)||sim._flowTarget(enemy));
+        spawned++;
+      }
+      sim.enemies=[];
+    }
+    assert.equal(spawned,total,'all slots must find a connected production anchor');
+    assert.equal(sim.phase,'intermission');
+  }
+});

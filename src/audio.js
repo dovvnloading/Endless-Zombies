@@ -643,6 +643,14 @@ export class AudioEngine {
         }
         this._noise({ kind: 'brown', frequency: 700, endFrequency: 95, volume: 0.09, attack: 0.09, duration: 1.5, wet: 1 });
         break;
+      case 'hordewarning':
+        // Low-level carrier pulse: distinct from creature attack tells and
+        // the round-start sting. The HUD gives the same warning with audio off.
+        if (!this._limited('hordewarning', 1)) break;
+        this._noise({ kind:'pink',type:'bandpass',frequency:890,endFrequency:610,volume:.035,duration:.24,attack:.035,wet:.12 });
+        this._tone(196,{end:185,type:'triangle',cutoff:950,volume:.035,duration:.12,attack:.015,wet:.16});
+        this._tone(233,{end:219,type:'triangle',cutoff:950,volume:.032,duration:.16,delay:.18,attack:.015,wet:.16});
+        break;
       case 'roundclear':
         for (const [frequency, delay] of [[146.83, 0], [220, 0.16], [293.66, 0.32]]) {
           this._tone(frequency, { volume: 0.035, attack: 0.025, duration: 1.5, delay, wet: 1.2 });

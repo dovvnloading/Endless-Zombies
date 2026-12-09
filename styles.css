@@ -417,6 +417,21 @@ body[data-mode="paused"] #hud { visibility: hidden; }
   letter-spacing: .045em;
 }
 #wave-status { white-space: nowrap; }
+#horde-status {
+  display: block;
+  max-width: 22ch;
+  color: var(--amber);
+  font: 700 9px/1.25 var(--mono);
+  letter-spacing: .035em;
+  margin-top: 3px;
+  overflow-wrap: anywhere;
+}
+#horde-status[hidden] { display: none; }
+#horde-status[data-phase="lull"], #horde-status[data-phase="cleanup"] { color: var(--paper); }
+#horde-status[data-phase="warning"], #horde-status[data-phase="surge"] { color: var(--amber); }
+@media (max-height: 480px), (max-width: 480px) {
+  #horde-status { font-size: 8px; max-width: 19ch; margin-top: 2px; }
+}
 .hud-location {
   display: flex;
   flex-wrap: wrap;

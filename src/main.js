@@ -31,7 +31,7 @@ let isTouch=matchMedia('(pointer:coarse)').matches,mouseFireHeld=false,aiming=fa
 let flashlightOn=true,menuAudio=false,renderTime=0,stepPhase=0,lookLast=null;
 const keys=new Set(),touch={forward:0,strafe:0};
 const el=Object.fromEntries([
-  'round-value','sector-name','wave-status','health-value','health-bar','stamina-bar','points-value','kill-value',
+  'round-value','sector-name','wave-status','horde-status','health-value','health-bar','stamina-bar','points-value','kill-value',
   'ammo-value','reserve-value','weapon-name','weapon-tier','grenade-value','power-status','interaction','interaction-title',
   'interaction-cost','interact-key','reload-indicator','announcement','hitmarker','score-pop','damage-flash',
   'nv-status','nv-cell','nv-percent','touch-nv','stamina-label',
@@ -223,7 +223,9 @@ function onGameEvent(event){
   }else if(event.type==='explosion'){
     const d=Math.hypot(event.x-sim.player.x,event.z-sim.player.z);shake=Math.max(shake,settings.reducedMotion?0:Math.max(0,1.3-d*.07));
   }else if(event.type==='wave'){
-    announce('THE SIGNAL IS GETTING STRONGER',`ROUND ${String(event.round).padStart(2,'0')}`,`${event.count} CONTACTS INBOUND`,3.5);
+    const title = `ROUND ${String(event.round).padStart(2,'0')}`;
+    announce(event.horde?.name || 'THE SIGNAL IS GETTING STRONGER',title,
+      event.horde ? `${event.count} CONTACTS · ${event.horde.hint}` : `${event.count} CONTACTS INBOUND`,3.5);
   }else if(event.type==='roundclear'){
     const reward=event.round===1&&sim.nightVisionUnlocked
       ? `NIGHT VISION EARNED · ${isTouch?'TAP NV':'PRESS N'} TO EQUIP` : 'REARM. REPAIR. GET READY.';
@@ -276,6 +278,13 @@ function updateHud(){
   if(touchNV.getAttribute('aria-label')!==opticsLabel)touchNV.setAttribute('aria-label',opticsLabel);
   setText(el['round-value'],String(Math.max(1,s.round)).padStart(2,'0'));
   setText(el['wave-status'],s.phase==='intermission'?`${s.round?'NEXT WAVE':'FIRST CONTACT'} IN ${Math.ceil(s.intermission)}s`:`${s.remaining} ${sim.vault.pulse>0?'CONTACTS':'STILL MOVING'}`);
+  const horde=s.horde, next=s.nextEncounter, hordeNode=el['horde-status'];
+  const phaseLabels={lull:'LULL',warning:'INBOUND',surge:'SURGE',holding:'PENDING',blocked:'ROUTE BLOCKED',cleanup:'SWEEP'};
+  const hordeText=horde?`${horde.short} ${horde.group}/${horde.groups} · ${phaseLabels[horde.phase]}`
+    :next?`NEXT · ${next.name}`:'';
+  if(hordeNode.hidden!==!hordeText)hordeNode.hidden=!hordeText;
+  setText(hordeNode,hordeText);
+  setData(hordeNode,'phase',horde?.phase||'preview');
   setText(el['health-value'],Math.ceil(s.health));setStyle(el['health-bar'],'--level',`${clamp(s.health/s.maxHealth*100,0,100)}%`);
   setStyle(el['stamina-bar'],'--level',`${s.stamina}%`);setText(el['stamina-label'],s.stamina<22?'RECOVERING':s.sprinting?'SPRINTING':isTouch?'PUSH TO SPRINT':'SHIFT TO SPRINT');
   setText(el['points-value'],Math.floor(s.points).toLocaleString('en-US'));setText(el['kill-value'],`${s.kills} ELIMINATED`);

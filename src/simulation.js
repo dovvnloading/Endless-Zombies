@@ -1,5 +1,6 @@
 /* ENDLESS / DEAD SIGNAL — original game systems, AGPL-3.0. */
 import { VAULT } from './vault-layout.js';
+import { ALIVE_CAP, FIRST_DELAY, HordeDirector, createWavePlan, encounterForRound } from './wave-director.js';
 import { describeSurface } from './surface-response.js';
 import { SPECIES, getAnatomy } from './infected-anatomy.js';
 import { snapshotDamage, applyPartDamage, partMissing, limbMovementScale, limbAttackScale, damageGait, canUseCreatureSpecial, stanceHeight } from './infected-damage.js';
@@ -340,6 +341,7 @@ export class Simulation {
     this.weapons = WEAPONS.map((w, i) => ({ ...w, owned: i === 0, ammo: w.magSize, reserve: w.reserve, upgraded: false }));
     this.enemies = []; this.projectiles = []; this.pickups = [];
     this.waveSlot = 0; this.walkerCount = 0; this.wardrobeOffset = null;
+    this.director = null;
     this.round = 0; this.kills = 0; this.headshots = 0; this.elapsed = 0;
     this.nightVisionOn = false;
     this.cellSeconds = CELL_SECONDS;
@@ -458,12 +460,20 @@ export class Simulation {
     if (this.phase === 'wave') {
       this.spawnTimer -= dt;
       const aliveCount = this.enemies.reduce((n, e) => n + (!e.dead ? 1 : 0), 0);
-      if (this.unspawned > 0 && aliveCount < 30 && this.spawnTimer <= 0) {
-        if (this._spawnEnemy()) {
+      if (this.unspawned > 0 && this.director?.takeWarning(this.waveSlot, this.spawnTimer)) {
+        const horde = this.director.view(this.waveSlot, this.spawnTimer, aliveCount);
+        this._emit('hordewarning', { round:this.round, horde });
+      }
+      if (this.unspawned > 0 && aliveCount < ALIVE_CAP && this.spawnTimer <= 0) {
+        const enemy = this._spawnEnemy();
+        if (enemy) {
           this.unspawned--;
-          this.spawnTimer = Math.max(0.28, 1.15 - this.round * 0.055);
+          this.spawnTimer = this.director
+            ? this.director.afterSpawn(this.waveSlot, enemy, this.enemies, this.player)
+            : Math.max(0.28, 1.15 - this.round * 0.055);
         } else {
           // Never count a rejected spawn as a defeated enemy. Retry without a tight loop.
+          this.director?.rejectSpawn();
           this.spawnTimer = 0.5;
         }
       }
@@ -480,13 +490,16 @@ export class Simulation {
   _nextWave() {
     this.round++;
     this.waveSlot = 0;
-    this.phase = 'wave'; this.unspawned = Math.min(60, 6 + (this.round - 1) * 3);
-    this.remaining = this.unspawned; this.spawnTimer = 0.6;
-    this._emit('wave', { round: this.round, count: this.remaining });
+    const plan = createWavePlan(this.round);
+    this.director = plan ? new HordeDirector(plan) : null;
+    this.phase = 'wave'; this.unspawned = plan?.total ?? Math.min(60, 6 + (this.round - 1) * 3);
+    this.remaining = this.unspawned; this.spawnTimer = plan ? FIRST_DELAY : 0.6;
+    this._emit('wave', { round: this.round, count: this.remaining, ...(plan ? { horde:plan.encounter } : {}) });
   }
 
   _clearWave() {
     this.phase = 'intermission'; this.intermission = 12;
+    this.director = null;
     const reward = 100 + this.round * 50;
     this.player.points += reward; this.grenades = Math.min(4, this.grenades + 2);
     this._emit('roundclear', { round: this.round, reward });
@@ -494,7 +507,7 @@ export class Simulation {
 
   _spawnEnemy() {
     const spawnRoll = this.random(), roll = this.random();
-    const type = waveSpecies(this.round, this.waveSlot, roll, this.enemies);
+    const type = this.director?.nextType(this.waveSlot, this.enemies) ?? waveSpecies(this.round, this.waveSlot, roll, this.enemies);
     const profile = SPECIES[type], radius = profile.radius;
     // Resolve collision clearance before measuring spawn distance, using the actual enemy radius.
     // Keep distant archive arrivals from diluting the early bunker waves.
@@ -540,6 +553,7 @@ export class Simulation {
         !this._blastClear(this.player, { ...p, y:profile.height*.82 });
     });
     if (concealed.length) points = concealed;
+    if (this.director) points = this.director.spreadCandidates(points, this.player);
     const safe = points[Math.min(points.length - 1, Math.floor(spawnRoll * points.length))];
     const maxHealth = Math.round(profile.health * (1 + Math.min(20, this.round - 1) * 0.12));
     const id = ++this._serial, appearanceSeed = (this.random()*4294967296)^Math.imul(id,0x9e3779b1);
@@ -555,7 +569,10 @@ export class Simulation {
       this.walkerCount++;
     }
     this.waveSlot++;
-    enemy.arrival = !concealed.length && this.phase === 'wave' ? 0.65 : 0;
+    // Close fallback arrivals in directed waves get the same surfacing tell
+    // as visible spawns, even when they are behind the player's camera.
+    enemy.arrival = this.phase === 'wave' && (!concealed.length ||
+      (this.director && distance(safe, this.player) <= 5)) ? 0.65 : 0;
     enemy.y = enemy.arrival ? -enemy.height-.2 : 0;
     this.enemies.push(enemy);
     this._emit('spawn', { enemy, id: enemy.id, x: enemy.x, z: enemy.z });
@@ -1204,6 +1221,9 @@ export class Simulation {
     const weapon = this.weapon, station = this.nearestStation();
     return {
       phase: this.phase, paused: this.paused, round: this.round, remaining: this.remaining, intermission: this.intermission,
+      horde: this.phase === 'wave' && this.director
+        ? this.director.view(this.waveSlot, this.spawnTimer, this.enemies.filter(e => !e.dead).length) : null,
+      nextEncounter: this.phase === 'intermission' ? encounterForRound(this.round + 1) : null,
       health: this.player.health, maxHealth: this.player.maxHealth, stamina: this.player.stamina, points: this.player.points,
       ammo: weapon.ammo, reserve: weapon.reserve, magSize: weapon.magSize, weaponId: weapon.id, weaponName: weapon.name, weaponIndex: this.player.weaponIndex,
       upgraded: weapon.upgraded, reloading: this.reloadTimer > 0, reloadProgress: this.reloadTimer > 0 ? 1 - this.reloadTimer / this.reloadDuration : 0,
