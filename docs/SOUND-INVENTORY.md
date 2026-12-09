@@ -2,7 +2,7 @@
 
 ## Release scope
 
-Kaltvar is an endless survival run in a ruined military research bunker. The first wave needs to communicate an attack around a corner, the loss of the last plank and the position of a nearby enemy while leaving the radio intelligible. Late rounds add faster enemies, heavier machinery and a single death metal score.
+Kaltvar is an endless survival run in a ruined military research bunker. The first wave needs to communicate an attack around a corner, the loss of the last plank and the position of a nearby enemy while leaving the radio intelligible. Late rounds add faster enemies and heavier machinery. The adaptive score reserves the full metal mix for sustained dangerous encounters.
 
 The original Kaltvar pass brought the audio library to 64 files. The new infected and hound voices add 25 edited mono cues under `assets/audio/enemies/`. Web Audio supplies real-time sound layers. The recorded effects are Ogg Vorbis and the score is MP3.
 
@@ -22,7 +22,7 @@ The original Kaltvar pass brought the audio library to 64 files. The new infecte
 | `carrier-bed` and duct reply | The low carrier runs under play. A distant, lowered version of the new infected moan gives the opening a direction before first contact. |
 | `wave`, `clear` | Motor klaxon at the start of a wave. The railway bell and rising synthesized notes mark the intermission. |
 | `contactor`, `signal-loss` | Power restoration throws the contactor. Death stops the room, the score and the radio exchange before the terminal radio cutoff plays. |
-| `bunker-combat.mp3` | Instrumental death metal. The cue rises when one enemy closes inside seven metres or two are within twelve. Distance hysteresis and a slower release avoid music chatter. |
+| `bunker-combat.mp3` | Instrumental death metal, streamed through the adaptive score director. Tension, combat and siege progressively open the same recording's mix; quiet exploration and intermission intentionally use the room beds instead. The cursor freezes once its fade completes. |
 | `radio-opening` | Lt Vale asks how many came through. Keller answers that he locked the door from inside. One two-speaker take, with a timed caption change. |
 | `radio-power`, `radio-brute` | Vale reacts to the transmitter starting. Keller warns of the first brute. Each is queued once per run. Pausing preserves a line's position. |
 
@@ -72,9 +72,30 @@ The existing synth adds ventilation, wind, low detuned drones, occasional pipe r
 | Synthesized reward cues | A dropped supply has a short arrival tone. A supply about to expire warns a player within five metres. Successful purchases and pickups retain their short confirmation. |
 | Start, focus, pause and retry | A player gesture unlocks audio. Entering starts the room and opening exchange. Pause or focus loss gates the game mix. Resume restores the room phase and dialogue position. Retry clears combat cooldowns, footsteps, power and queued lines. |
 
+## Adaptive score policy
+
+| State | Musical treatment |
+| --- | --- |
+| Silence | No continuous music during the opening, quiet movement, distant isolated threats or intermission. Room sound carries suspense. |
+| Tension | A low-level, filtered presentation of the recording signals a sustained nearby threat without masking footsteps. |
+| Combat | Close threats, multiple nearby enemies, or recent damage open the spectrum and raise the mix. |
+| Siege | Sustained crowd pressure, dangerous species and vulnerability permit the full combat mix. |
+| Release | Hysteresis and minimum state holds prevent rapid toggling; wave clear overrides these holds and fades promptly. |
+
+The director ignores dead, arriving and archive-held enemies. Real damage and successful hits contribute decaying pressure only when a local threat exists; shooting alone does not trigger the score. A single cursor advances only while audible or fading, pauses at its exact position and resets on a new run or death. The klaxon gets an opening lead-in unless pressure is urgent. Music uses one streaming media element and a dedicated gain/EQ path before the existing radio, archive and creature-warning ducks.
+
+The bundled MP3 is a flattened stereo master, not isolated instrument stems. These are adaptive mix states, not a claim of stem-based orchestration or beat-synchronous edits. A new recording with verified tempo, downbeat, seamless loop boundaries and separately delivered stems would be required for those capabilities.
+
+### Listening acceptance checklist (new director; not yet captured)
+
+- First wave: wait through opening dialogue, approach a single infected, engage, retreat, then clear the wave. Verify the entrance and release are deliberate and the wave alert remains clear.
+- Later waves: compare one distant infected, a close attacker, a crowd and low-health damage. Verify each state is distinct without loudness jumps or loss of warning growls.
+- Kite back and forth at a threshold, use the Listening Vault, pause/resume, retry, leave for the menu and set music to zero. Verify the cursor does not advance inaudibly and the recording never restarts behind the menu.
+- Capture a fresh representative mix on desktop and a mobile browser. Check radio intelligibility, compressor behavior, playback restrictions and native MP3 loop seams before certifying production audio quality.
+
 ## Mix and verification
 
-The master control covers speech, music, recordings, synthesized effects and the room beds. During recorded dialogue, music falls to 31% of its encounter level and the recorded effects and rooms to 65%. The two channels recover gradually. The three room loops have dedicated voices. Short recorded effects have a 20-voice ceiling, synthesized transients have a 72-voice ceiling, and the radio has a separate channel.
+The master control covers speech, music, recordings, synthesized effects and the room beds. Music volume independently trims the nondiegetic score; the wave alert, clear bell, room sound, speech and weapon feedback remain on their existing buses. During recorded dialogue, music falls to 31% of its encounter level and the recorded effects and rooms to 65%. The two channels recover gradually. The three room loops have dedicated voices. Short recorded effects have a 20-voice ceiling, synthesized transients have a 72-voice ceiling, and the radio has a separate channel.
 
 - **Normal play.** At the default 65% volume, a first-wave capture registered 23 distinct sampled effects during movement, flashlight use, a pistol shot and reload, grenade throw and bounces, a barricade breach, pursuit, attacks and death. The run included pause and resume. The 36.54-second capture peaked at −6.35 dBFS.
 - **Controlled coverage.** A separate 54-second recording used the production mixer to exercise all new runtime cues, all three beds and all four spoken turns. It included the three weapon reports, surface-specific impacts, support equipment, power, runners, brutes, round clear and signal loss. The capture peaked at −6.53 dBFS. Both original attack vocal variants also played naturally in the first-wave capture.

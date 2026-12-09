@@ -15,10 +15,10 @@ function readSaved(key, fallback) {
 function writeSaved(key, value) {
   try { window.localStorage.setItem(key, JSON.stringify(value)); } catch { /* Private browsing may disable persistence. */ }
 }
-const defaults={quality:matchMedia('(pointer:coarse)').matches?'low':'high',brightness:1.1,volume:.65,sensitivity:.8,gore:true,reducedMotion:matchMedia('(prefers-reduced-motion:reduce)').matches,invertY:false};
+const defaults={quality:matchMedia('(pointer:coarse)').matches?'low':'high',brightness:1.1,volume:.65,musicVolume:.8,sensitivity:.8,gore:true,reducedMotion:matchMedia('(prefers-reduced-motion:reduce)').matches,invertY:false};
 const settings={...defaults,...readSaved('dead-signal-settings',{})};
 if(!['low','high','ultra'].includes(settings.quality))settings.quality='high';
-for(const [k,min,max] of [['brightness',.7,1.8],['volume',0,1],['sensitivity',.3,2]])settings[k]=Number.isFinite(Number(settings[k]))?clamp(Number(settings[k]),min,max):defaults[k];
+for(const [k,min,max] of [['brightness',.7,1.8],['volume',0,1],['musicVolume',0,1],['sensitivity',.3,2]])settings[k]=Number.isFinite(Number(settings[k]))?clamp(Number(settings[k]),min,max):defaults[k];
 let records=readSaved('dead-signal-record',{round:0,kills:0,time:0});
 if(!records||typeof records!=='object')records={round:0,kills:0,time:0};
 for(const k of ['round','kills','time'])records[k]=Number.isFinite(Number(records[k]))?Math.max(0,Number(records[k])):0;
@@ -380,6 +380,7 @@ function applySettings(){
     if(audio?.encounter)audio.encounter.gore=settings.gore;
   }
   if(changed('volume'))audio?.setVolume(settings.volume);
+  if(changed('musicVolume'))audio?.setMusicVolume(settings.musicVolume);
   if(engine&&(changed('gore')||changed('reducedMotion')))engine.frameReady=false;
   if(flashlight&&changed('reducedMotion'))syncLamp();
   appliedSettings={...settings};
@@ -427,7 +428,7 @@ function bindSettings(){
       if(ready&&!graphicsLost&&quality!=='low')prepareQuality('low');
     });
   }
-  for(const key of ['brightness','volume','sensitivity']){
+  for(const key of ['brightness','volume','musicVolume','sensitivity']){
     const input=byId(key),display=byId(`${key}-display`);
     input.value=settings[key];
     const updateValue=()=>{

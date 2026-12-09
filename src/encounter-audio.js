@@ -1,6 +1,7 @@
 import { RadioChannel, radioCues } from './radio.js';
 import { BunkerAmbience, productionEffects, playProductionEvent, roomBedTail, roomBeds } from './sound-design.js';
 import { assetUrl } from './asset-url.js';
+import { AdaptiveScore } from './music-director.js';
 const infectedCues = {
   attack: ['infected-attack-bark', 'infected-attack-rasp', 'infected-attack-snarl'],
   damage: ['infected-damage-choke', 'infected-damage-gasp', 'infected-damage-yelp'],
@@ -53,16 +54,11 @@ export class EncounterAudio {
     this.creatureVoices = new Map();
     this.lastTake = new Map();
     this.gore = true;
-    this.music = new Audio(asset('bunker-combat.mp3'));
-    this.music.preload = 'none';
-    this.music.loop = true;
-    this.musicGain = context.createGain();
-    this.musicGain.gain.value = 0;
-    this.musicSource = context.createMediaElementSource(this.music);
     const musicDuck = context.createGain();
     this.playbackDuck = context.createGain();
     this.creatureDuck = context.createGain();
-    this.musicSource.connect(this.musicGain).connect(musicDuck).connect(this.playbackDuck).connect(this.creatureDuck).connect(output);
+    musicDuck.connect(this.playbackDuck).connect(this.creatureDuck).connect(output);
+    this.score = new AdaptiveScore(context, musicDuck, asset('bunker-combat.mp3'));
     const speech = context.createGain();
     speech.gain.value = .80;
     speech.connect(output);
@@ -73,7 +69,7 @@ export class EncounterAudio {
     if (this.disposed) return;
     this.stop();
     this.running = true;
-    this.audible = false;
+    this.score.start();
     this.answered = false;
     this.nextPresence = 0;
     this.taunted = new WeakSet();
@@ -83,7 +79,6 @@ export class EncounterAudio {
     this.player = null;
     this.age = 0;
     this.radio.request('opening');
-    this.music.currentTime = 0;
     if (!paused) this.resume();
     for (const key of runEffects) this.load(key, openingCues.has(key));
   }
@@ -139,7 +134,7 @@ export class EncounterAudio {
   resume() {
     if (this.running) {
       this.paused = false;
-      void this.music.play().catch(() => {});
+      this.score.resume();
       const tail=this.pausedPlayback;
       if(tail){
         this.pausedPlayback=null;
@@ -156,7 +151,7 @@ export class EncounterAudio {
       this.playbackVoice=null;
     }
     this.radio.pause();
-    this.music.pause();
+    this.score.pause();
     const now = this.context.currentTime;
     for (const duck of [this.playbackDuck, this.creatureDuck]) {
       duck.gain.cancelScheduledValues(now);
@@ -176,8 +171,7 @@ export class EncounterAudio {
     this.radio.reset();
     this.nextCue.clear();
     this.lastTake.clear();
-    this.musicGain.gain.cancelScheduledValues(this.context.currentTime);
-    this.musicGain.gain.setValueAtTime(0, this.context.currentTime);
+    this.score.stop();
     for (const [key, request] of this.pending) {
       if (!interfaceEffects.includes(key)) this.cancelLoad(key, request);
     }
@@ -189,6 +183,7 @@ export class EncounterAudio {
   dispose() {
     this.disposed = true;
     this.stop();
+    this.score.dispose();
     for (const [key, request] of this.pending) this.cancelLoad(key, request);
     this.buffers.clear();
   }
@@ -289,23 +284,18 @@ export class EncounterAudio {
       this.answered = !!this.play('infected-idle-moan', .30, { x: -4, z: 6 }, 0, false, .80);
     }
     const canCall = wave && this.context.currentTime >= this.nextPresence;
-    let closest, distance = Infinity, nearby = 0;
+    let closest, distance = Infinity;
     let idle, taunt, idleDistance = vocalMix.idle.range, tauntDistance = vocalMix.taunt.range;
     for (const enemy of enemies) {
       if (enemy.dead || enemy.listening) continue;
       const d = Math.hypot(enemy.x - player.x, enemy.z - player.z);
       if (d < distance) { closest = enemy; distance = d; }
-      if (d < 12) nearby++;
       if (!canCall || d < 3.2 || enemy.arrival > 0 || enemy.action || enemy.attackPose > 0 ||
           enemy.stagger > 0 || this.creatureVoices.has(enemy.id)) continue;
       if (d < idleDistance) { idle = enemy; idleDistance = d; }
       if (d < tauntDistance && !this.taunted.has(enemy)) { taunt = enemy; tauntDistance = d; }
     }
-    const combat = wave && (nearby >= 2 || distance < (this.audible ? 10 : 7));
-    if (combat !== this.audible) {
-      this.audible = combat;
-      this.musicGain.gain.setTargetAtTime(combat ? .34 : 0, this.context.currentTime, combat ? .35 : .85);
-    }
+    this.score.update(dt, player, enemies, wave);
     this.updatePursuit(closest, distance);
     if (taunt && this.vocalize('taunt', taunt)) {
       this.taunted.add(taunt);
@@ -359,6 +349,7 @@ export class EncounterAudio {
   }
   event(event) {
     if (!this.running || this.paused) return;
+    this.score.event(event);
     playProductionEvent(this, event);
     if (event.type === 'creaturetell' || event.type === 'creaturelunge' || (event.type === 'attack' && !event.pounce)) {
       this.vocalize(event.type === 'creaturetell' ? 'tell' : 'attack', {

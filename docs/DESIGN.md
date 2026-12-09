@@ -125,7 +125,7 @@ Web Audio generates and mixes the soundscape. Layered noise, oscillators, filter
 
 The infected and hound vocals use dry mono recordings placed at the creature position. Nearby enemies can taunt once and give quieter idle calls, with species-specific pitch and alternate takes. Lunges and strikes get an immediate vocal. Hit reactions sit just behind the weapon transient. K9 and mutant wind-up warnings briefly lower the score, and the K9 attack snarl starts at launch so a missed pounce remains audible.
 
-The game streams one bundled death metal cue during close encounters. A single nearby enemy or two contacts within twelve metres bring the music up. It fades out when the player escapes or the wave clears. The recorded effects, spatial room beds and radio performances share the master volume with weapon Foley. [The sound inventory](SOUND-INVENTORY.md) documents the cues and mix checks. The gore switch also suppresses the wet kill impact.
+The adaptive score director (`music-director.js`) treats silence, tension, combat and siege as distinct mix states. Weighted local threat, recent fighting and actual damage govern the music; dwell times and hysteresis protect it from proximity chatter. Intermission overrides combat and returns the mix to room ambience. The bundled metal recording keeps one playhead, freezes after a fade and resets on a new run. Its music-only level is adjustable independently of alerts and speech. The recorded effects, spatial room beds and radio performances share the master volume with weapon Foley. [The sound inventory](SOUND-INVENTORY.md) documents the cues and mix checks. The gore switch also suppresses the wet kill impact.
 
 ## Performance and compatibility
 
