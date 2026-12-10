@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Simulation } from '../src/simulation.js';
 import { SPECIES } from '../src/infected-anatomy.js';
-import { selectInterceptors, interceptTarget, attackWithinArc, updateObservedVelocity } from '../src/enemy-ai.js';
+import { selectInterceptors, interceptTarget, attackWithinArc, updateObservedVelocity, pounceContact } from '../src/enemy-ai.js';
 
 function arena() {
   const events=[];
@@ -69,4 +69,16 @@ test('attack arc rejects behind and out-of-range targets',()=>{
   assert.equal(attackWithinArc(enemy,{x:0,z:1},1.25),true);
   assert.equal(attackWithinArc(enemy,{x:0,z:-1},1.25),false);
   assert.equal(attackWithinArc(enemy,{x:0,z:2},1.25),false);
+});
+
+test('pounce only starts in reachable range and cannot bite a player behind the committed heading',()=>{
+  const {sim}=arena();const e=add(sim,'k9',0,-4.55);
+  sim._updateEnemies(.04);
+  assert.notEqual(e.action,'coil','the previous maximum guaranteed a miss against a static target');
+  assert.equal(pounceContact({x:0,z:0},{x:0,z:.35},{x:0,z:-.25},0),null);
+  assert.ok(pounceContact({x:0,z:0},{x:0,z:.35},{x:0,z:.1},0));
+  Object.assign(e,{x:0,z:0,yaw:0,action:'bound',actionTime:.12,boundSpeed:9});
+  Object.assign(sim.player,{x:0,z:-.2});
+  sim._updateEnemies(.04);
+  assert.equal(sim.player.health,100);
 });

@@ -48,3 +48,5 @@ The perception regressions also cover an injured survivor's anatomical gait, plu
 - Advanced K9 pounces start within their actual travel/contact reach and require a tighter facing alignment when perception is enabled. Swept forward contact replaces omnidirectional endpoint bites. Ordinary melee audio gets combat-tell priority rather than a low-priority ambient taunt. No damage or health increases.
 
 All changes are scoped to the draft AI branch. These are code-level fixes; playtesting remains necessary for tuning, especially angular thresholds, audio intelligibility and pacing.
+
+Regression cases cover low-cover sight versus movement, stale and hidden velocity, thin-wall investigation proximity, repeated stimuli, current cone/range, heavy turning, reusable flank routes, round-robin attack arbitration and K9 reach/contact. Hounds only turn to prepare a pounce when its clearance and cooldown allow, avoiding a face-the-player deadlock around obstacles.

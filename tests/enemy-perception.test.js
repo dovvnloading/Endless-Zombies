@@ -208,3 +208,67 @@ test('injured infected retain their anatomical locomotion under personality stee
   assert.equal(e.dead,false);assert.ok(sim._walkable(e.x,e.z,e.radius));
   assert.equal(sim._tacticalRoutes.get(e.id)?.role==='flank',false);
 });
+
+test('visual tracking remains valid above low cover without granting a direct movement path',()=>{
+  const {sim}=arena({obstacles:[{minX:-2,maxX:2,minZ:-3.3,maxZ:-2.7,minY:0,maxY:1.05}]});
+  const e=add(sim,'shambler',.7,-6);
+  advance(sim,.3);
+  assert.equal(e.awareness.state,'track');assert.equal(sim._isTracking(e),true);
+  assert.equal(sim._pathOpen(e,sim.player,e.radius),false);
+  const start={x:e.x,z:e.z};
+  advance(sim,1.2);assert.ok(dist(e,start)>.4);
+  assert.ok(sim._walkable(e.x,e.z,e.radius));
+});
+test('visual prediction uses consecutive local observations, never the hidden player velocity',()=>{
+  const e={id:1,type:'runner',radius:.32,x:0,z:0,yaw:0,aiPersonality:'aggressive'};
+  e.awareness=createAwareness(e);e.awareness.scan=0;
+  let visible=true;
+  const env={player:{x:0,z:5},powered:true,now:0,noises:[],visionClear:()=>visible,hearingClear:()=>false,
+    pathOpen:()=>true,coverNearby:()=>false,cleanup:false};
+  advanceAwareness(e,.04,env);assert.deepEqual(e.awareness.observedVelocity,{x:0,z:0});
+  env.player.z=6;env.now+=.25;advanceAwareness(e,.25,env);
+  assert.ok(e.awareness.observedVelocity.z>3);
+  visible=false;env.player.x=5;env.now+=.25;advanceAwareness(e,.25,env);
+  assert.deepEqual(e.awareness.observedVelocity,{x:0,z:0});
+  visible=true;env.player.x=1;env.now+=.25;advanceAwareness(e,.25,env);
+  assert.deepEqual(e.awareness.observedVelocity,{x:0,z:0});
+});
+test('a remembered point across a thin wall is not treated as reached by proximity alone',()=>{
+  const e={id:1,type:'shambler',radius:.32,x:-.4,z:0,yaw:Math.PI/2,aiPersonality:'relentless'};
+  e.awareness=createAwareness(e);e.awareness.scan=0;
+  const env={player:{x:5,z:0},powered:true,now:0,
+    noises:[{id:1,x:.4,z:0,time:0,radius:25}],visionClear:()=>false,hearingClear:()=>false,
+    pathOpen:()=>true,coverNearby:()=>false,cleanup:false};
+  advanceAwareness(e,.04,env);
+  assert.equal(e.awareness.state,'investigate');assert.equal(e.awareness.searchStep,0);
+  assert.deepEqual(e.awareness.goal,{x:.4,z:0});
+});
+test('repeated sounds at the same position do not restart a local search',()=>{
+  const e={id:1,type:'shambler',radius:.32,x:0,z:0,yaw:0,aiPersonality:'relentless'};
+  e.awareness=createAwareness(e);e.awareness.scan=0;
+  const env={player:{x:15,z:15},powered:true,now:0,noises:[{id:1,x:.5,z:0,time:0,radius:25}],
+    visionClear:()=>false,hearingClear:()=>true,pathOpen:()=>true,coverNearby:()=>false,cleanup:false};
+  advanceAwareness(e,.04,env);const first={...e.awareness.goal};
+  env.now+=.25;env.noises=[{id:2,x:.5,z:0,time:env.now,radius:25}];advanceAwareness(e,.25,env);
+  assert.equal(e.awareness.searchStep,1);assert.deepEqual(e.awareness.goal,first);
+});
+test('live tracking rechecks range and cone between perception samples',()=>{
+  const {sim}=arena();
+  const e=add(sim,'runner',0,-5);
+  advance(sim,.3);assert.ok(sim._isTracking(e));
+  Object.assign(sim.player,{x:0,z:-15});
+  assert.equal(sim._isTracking(e),false);
+  Object.assign(sim.player,{x:0,z:18});
+  assert.equal(sim._isTracking(e),false);
+});
+test('a heavy infected rotates before moving rather than translating backward',()=>{
+  const {sim}=arena();
+  const e=add(sim,'brute',0,-5,{yaw:Math.PI,aiPersonality:'heavy'});
+  e.awareness=createAwareness(e);e.awareness.state='rally';e.awareness.scan=10;
+  const before={x:e.x,z:e.z};
+  advance(sim,.4);
+  assert.equal(dist(e,before),0);
+  assert.ok(Math.abs(e.yaw-Math.PI)>.5);
+  advance(sim,1.3);
+  assert.ok(dist(e,before)>.2);
+});

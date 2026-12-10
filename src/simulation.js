@@ -752,7 +752,8 @@ export class Simulation {
         turned=true;return Math.cos(angle-enemy.yaw)>.86;
       };
       if(!sensoryAI)enemy.yaw=Math.atan2(this.player.x-enemy.x,this.player.z-enemy.z);
-      else if(closeContact||(sees&&enemy.type==='k9'&&toPlayer<=4.65))
+      else if(closeContact||(sees&&enemy.type==='k9'&&!enemy.specialCooldown&&toPlayer>=2.05&&toPlayer<=4.30&&
+        (!damageModel||canUseCreatureSpecial(damageModel,enemy))&&this._pathOpen(enemy,this.player,enemy.radius)))
         facingReady=face(Math.atan2(this.player.x-enemy.x,this.player.z-enemy.z));
       // Waiting crawlers are released by contact, a fresh stimulus or timeout.
       if(sensoryAI&&sense?.state==='ambush'&&!closeContact){

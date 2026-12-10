@@ -131,3 +131,25 @@ test('a thirty-enemy mixed horde preserves route budgets, collision and finite s
   assert.ok(total>0,'stress scenario must exercise tactical planning');
   assert.equal(sim.enemies.length,30);
 });
+
+test('stationary flank destinations are reused across planning cycles',()=>{
+  const {sim}=arena();
+  for(let i=0;i<6;i++)enemy(sim,'shambler',-3+i*.85,-6);
+  let searches=0;const plan=sim._planTacticalRoute.bind(sim);
+  sim._planTacticalRoute=(...args)=>{searches++;return plan(...args);};
+  sim._updateEnemies(.04);
+  const entries=[...sim._tacticalRoutes.entries()];
+  assert.equal(entries.length,2);
+  const before=searches;
+  for(let i=0;i<12;i++)sim._updateEnemies(.04);
+  assert.equal(searches,before);
+  for(const [id,route] of entries)assert.equal(sim._tacticalRoutes.get(id),route);
+});
+test('attack-slot arbitration gives later ready enemies a turn',()=>{
+  const {sim,events}=arena();
+  for(let i=0;i<6;i++){const a=i*Math.PI/3;enemy(sim,'runner',Math.cos(a),Math.sin(a));}
+  sim.player.health=sim.player.maxHealth=100000;
+  for(let i=0;i<45;i++)sim._updateEnemies(.04);
+  const first=events.filter(e=>e.type==='meleetell').slice(0,6).map(e=>e.enemyId);
+  assert.equal(new Set(first).size,6);
+});
