@@ -1,5 +1,4 @@
 import { partBit } from './infected-damage.js';
-import { WARDEN_ARMOR } from './horde-tactics.js';
 // One set of bone-local solids drives both the character mesh and bullet intersections.
 // Forward is +Z. All measurements are in metres.
 export const SPECIES = Object.freeze({
@@ -39,16 +38,16 @@ function randomSource(seed) {
 export function getAnatomy(enemy) {
   const type = SPECIES[enemy.type] ? enemy.type : 'shambler';
   const previous = models.get(enemy);
-  if (previous?.type === type) return previous;
+  if (previous?.type === type && previous.variant === enemy.variant) return previous;
   const seed = enemy.appearanceSeed ?? Math.imul(enemy.id || 1, 0x9e3779b1);
   const rand = randomSource(seed), pick = n => Math.floor(rand()*n);
   const role = enemy.occupation ?? pick(occupations.length), rot = enemy.decay ?? pick(4);
   const injury = INJURIES[pick(INJURIES.length)], second = INJURIES[(INJURIES.indexOf(injury)+2+pick(5)) % INJURIES.length];
   const model = {
-    type, warden:type==='brute'&&!!enemy.warden, role: occupations[role], rot, injury, second, side: rand() > .5 ? 1 : -1,
+    type, variant:enemy.variant, role: occupations[role], rot, injury, second, side: rand() > .5 ? 1 : -1,
     scale: (type === 'brute' ? 1.19 : type === 'mutant' ? 1.13 : type === 'runner' ? .96 : 1) * (.98 + rand()*.04),
     build: .91 + rand()*.19, cant: (rand()-.5)*.18, phase: rand()*Math.PI*2, gaitStyle:(seed>>>17)&3,
-    bones: [], cells: [], eyes: [], parts: {}, scars: {}, uniform: uniforms[role], skin: skins[rot],
+    bones: [], cells: [], eyes: [], parts: {}, scars: {}, uniform: enemy.variant==='stalker'?[0x303737,0x202725,0x49534f]:uniforms[role], skin: skins[rot],
   };
   const art = sculptor(model, rand);
   if (type === 'k9') buildHound(art);
@@ -57,6 +56,17 @@ export function getAnatomy(enemy) {
     if(type!=='mutant') dress(art);
     trauma(art);
     if (type === 'mutant') buildMutation(art);
+    // Permanent cloth identification follows the same articulated geometry,
+    // collision and gore-independent material path as every other body cell.
+    if(enemy.variant==='stalker'){
+      art.course('head',0,.194,-.008,.284,.043,.256,0xc1bda7);
+      for(const side of ['left','right'])art.course(side+'Forearm',0,-.10,0,.155,.072,.163,0xc1bda7);
+    }else if(enemy.variant==='warden'){
+      art.box('torso',0,.31,.17,.30,.11,.035,0xa39a74);
+      art.box('torso',0,.31,.196,.035,.085,.015,0x332c27);
+      art.course('rightForearm',0,-.13,0,.248,.105,.253,0xbcb28f);
+      art.box('neck',0,.02,-.085,.19,.18,.04,0x514b3b);
+    }
   }
   addDamageCaps(art);
   for(let i=0;i<model.bones.length;i++){
@@ -288,10 +298,8 @@ function dress(a) {
   if(m.type==='brute') {
     course('torso',0,.164,.042,.46,.35,.286,0x4b5652);
     for(const s of [-1,1]) {
-      // Warden signal detachment uses the same armor solids and damage
-      // masks. Brass/ochre insignia are visible independently of gore.
-      box('torso',s*.11,.16,.20,.182,.27,.04,m.warden?WARDEN_ARMOR:0x66726b,{rz:s*.09,gear:2,finish:.47});
-      course(s<0?'leftArm':'rightArm',0,-.042,0,.232,.16,.231,m.warden?WARDEN_ARMOR:0x515e57);
+      box('torso',s*.11,.16,.20,.182,.27,.04,0x66726b,{rz:s*.09,gear:2,finish:.47});
+      course(s<0?'leftArm':'rightArm',0,-.042,0,.232,.16,.231,0x515e57);
     }
   }
 }

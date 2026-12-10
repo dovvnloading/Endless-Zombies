@@ -47,3 +47,21 @@ test('pump floor details stay on solid side aisles and remain flush with the flo
     assert.ok(z-sz/2 > -63 && z+sz/2 < -40);
   }
 });
+
+test('expanded details populate all four authored work areas', () => {
+  const has = (boxes,x,y,z,r=.35) => boxes.some(([bx,by,bz]) =>
+    Math.abs(bx-x)<r && Math.abs(by-y)<r && Math.abs(bz-z)<r);
+  const freight = collect(buildFreightDetails);
+  assert.ok(has(freight,6.52,1.53,4.02));
+  assert.ok(has(freight,14.4,1.16,-9.275));
+  const transmitter = collect(buildTransmitterDetails);
+  assert.ok(has(transmitter,-7.08,1.205,-28.65));
+  assert.ok(has(transmitter,-10.56,2.25,-38.72));
+  const pump = collect(buildPumpDetails);
+  assert.ok(has(pump,-12.42,1.14,-48.46));
+  assert.ok(has(pump,4.52,.78,-61.96));
+  const archive = collect(buildArchiveDetails);
+  assert.ok(has(archive,-13.48,1.335,-78.02));
+  assert.ok(has(archive,10.52,1.335,-91.02));
+  assert.ok(has(archive,16.085,.65,-96.8));
+});

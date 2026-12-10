@@ -1,5 +1,4 @@
 import { getAnatomy } from './infected-anatomy.js';
-import { WARDEN_SIGNAL_TIME } from './horde-tactics.js';
 import { cellPresent, partMissing, damageGait, infectedSurfaceMaterial } from './infected-damage.js';
 import { sampleImpactReaction } from './impact-physics.js';
 
@@ -98,22 +97,40 @@ export function sampleInfectedPose(model, enemy, time = 0, withImpact = true) {
         jaw.rx+=.15;head.ry+=Math.sin(t*.71+phase)*.12;
       }
     }
-    if(model.warden && enemy.action==='signal') {
-      // Shared collision/render pose: the raised arms and exposed torso
-      // are the Warden's readable tell; no separate decorative hitbox.
-      const charge=clamp(1-enemy.actionTime/WARDEN_SIGNAL_TIME,0,1);
-      const raise=Math.min(1,charge*4);
-      p('rightArm').rx=-.70-raise*1.62;p('leftArm').rx=-.80-raise*1.62;
-      p('rightArm').rz=-.18-raise*.40;p('leftArm').rz=.18+raise*.40;
-      p('rightForearm').rx=-.30-raise*.62;p('leftForearm').rx=-.30-raise*.62;
-      chest.rx-=raise*.12;head.rx-=raise*.24;jaw.rx+=raise*.42;
-    }
     if(mutant){
       const hammer=p('rightArm');
       hammer.rx=-.15+step*.12*moving-tell*2.42-swing*1.62;
       hammer.rz=-.24-.47*tell; p('rightForearm').rx=-.28-.78*tell+.13*swing;
       p('leftArm').rx=-.90-.31*tell-.45*swing;
       chest.rx-=tell*.21; head.ry+=tell*.21;
+    }
+  }
+  if(type==='mutant'&&enemy.awareness?.callPose>0&&!enemy.action){
+    const call=Math.sin(Math.PI*clamp(enemy.awareness.callPose/.65,0,1));
+    jaw.rx+=.48*call;head.rx-=.27*call;chest.rx-=.10*call;
+  }
+  if (enemy.awareness?.state === 'ambush' && !enemy.action && type==='crawler') {
+    // Settle into a tense, quiet low pose without changing the body radius.
+    head.rx+=.13;jaw.rx*=.5;chest.rx+=.07;
+  }
+  if(enemy.action==='signal'&&type==='mutant'){
+    const lift=clamp(1-enemy.actionTime/.85,0,1);
+    p('rightArm').rx=-.35-2.15*lift;p('rightArm').rz=-.25-.40*lift;
+    p('rightForearm').rx=-.3-.45*lift;head.rx-=.20*lift;jaw.rx+=.55*lift;
+  }else if(enemy.action==='stalkhold'&&type==='runner'){
+    chest.rx+=.25;root.y-=.06;head.rx-=.16;head.ry+=.18*Math.sin(t*3);
+    p('leftArm').rx+=.25;p('rightArm').rx+=.25;
+  }
+  if (enemy.action === 'swipe') {
+    const tell = clamp(1-enemy.actionTime/(enemy.actionDuration || .35),0,1);
+    // Pull back before release. Both the renderer and analytic hit volumes
+    // sample these same joints, so the windup is physical, not cosmetic.
+    if (type === 'k9') { root.y -= .09*tell; chest.rx += .18*tell; jaw.rx += .30*tell; }
+    else if (type === 'crawler') { chest.rx -= .16*tell; head.rx -= .16*tell; jaw.rx += .26*tell; }
+    else {
+      chest.ry -= .38*tell; chest.rx -= .12*tell;
+      p('rightArm').rx += .70*tell; p('rightForearm').rx -= .62*tell;
+      jaw.rx += .22*tell;
     }
   }
   if(enemy.lostParts){

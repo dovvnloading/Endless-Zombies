@@ -4,7 +4,6 @@ import * as THREE from '../vendor/three.module.js';
 import { ActorSystem } from '../src/actors.js';
 import { Simulation } from '../src/simulation.js';
 import { getAnatomy, SPECIES } from '../src/infected-anatomy.js';
-import { WARDEN_ARMOR } from '../src/horde-tactics.js';
 import { intersectInfected, MAX_WOUNDS, recordGunWound } from '../src/infected-motion.js';
 
 function arena() {
@@ -238,40 +237,4 @@ test('mutant wind-up allows escape or an aimed interruption before damage',()=>{
     for(let i=0;i<22;i++) sim._updateEnemies(.04);
     assert.equal(sim.player.health,response==='stay'?71:100);
   }
-});
-
-
-test('a real shot into the raised Warden mesh interrupts the signal with gore disabled',()=>{
-  const {sim,events}=arena(),actors=new ActorSystem(new THREE.Scene(),{simulation:sim,gore:false});
-  try{
-    sim.start();sim.round=9;sim._nextWave();
-    const warden=sim._spawnEnemy();
-    assert.equal(warden.warden,true);
-    Object.assign(warden,{x:0,z:0,y:0,yaw:0,arrival:0,speed:0,stagger:0});
-    sim.waveSlot=sim.director.plan.groups[0].end;
-    sim.unspawned=sim.director.plan.total-sim.waveSlot;
-    sim.spawnTimer=4;
-    sim._updateEnemies(.04);
-    assert.equal(warden.action,'signal');
-    for(let i=0;i<9;i++)sim._updateEnemies(.04);
-    actors.update(.02,{enemies:[warden]});
-    const actor=actors.actors.get(warden.id);actor.group.updateMatrixWorld(true);
-    const part=actor.model.bones[actor.model.parts.torso];
-    const plate=part.cells.find(c=>c.color===WARDEN_ARMOR&&!c.gore);
-    assert.ok(plate);
-    const target=new THREE.Vector3(plate.x,plate.y,plate.z).applyMatrix4(actor.bones.torso.matrixWorld).applyMatrix4(actor.group.matrixWorld);
-    const origin=new THREE.Vector3(sim.player.x,sim.player.y,sim.player.z);
-    const direction=target.clone().sub(origin).normalize(),raycaster=new THREE.Raycaster(origin,direction);
-    const meshHit=raycaster.intersectObject(actor.mesh,false)[0];
-    const bullet=intersectInfected(warden,origin,direction,10,new Map());
-    assert.ok(meshHit&&bullet);
-    assert.ok(Math.abs(meshHit.distance-bullet.distance)<.065);
-    const health=warden.health,timer=sim.spawnTimer;
-    assert.ok(fire(sim,origin,direction));
-    assert.ok(warden.health<health);
-    assert.equal(sim.director.warden,'jammed');
-    assert.equal(sim.spawnTimer,timer);
-    assert.equal(events.find(e=>e.type==='wardenjam').reason,'hit');
-    assert.equal(actor.uniforms.showGore.value,0);
-  }finally{actors.dispose();}
 });
