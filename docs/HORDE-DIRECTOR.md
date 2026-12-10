@@ -50,3 +50,6 @@ Round 5 has 18 contacts in groups of 4 / 5 / 5 / 4. After contact 4, the next gr
 
 ## Out of scope
 Additional boss archetypes, blackout lighting, map geometry, new model rigs, difficulty modes, additional music stems and mid-run persistence. Validate pacing before broadening the feature.
+
+### Integrated verification
+`node scripts/ai-lab.mjs --compare authored --round 5,10,15,30 --seeds 77,91 --seconds 45` compares the authored scheduler against the former main scheduler using the same camera-aligned bots and starting equipment. New checks enforce a single non-frozen special commitment and normal wave/route/memory bounds. Prior manual release checklist remains pending; headless tests do not establish actual device readability or audio quality.

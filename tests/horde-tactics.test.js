@@ -124,3 +124,17 @@ test('directed HUD reports correct Warden status without promising a spawn durin
   const view=sim._director.view(sim.waveSlot,1,ALIVE_CAP);
   assert.match(hordeHud(view,null).secondary,/HOLD$/);
 });
+
+test('a selected special receives first execution opportunity ahead of ordinary melee',()=>{
+  const {sim,w}=fixture();
+  sim._director.horde.warden='jammed';w.dead=true;
+  const walker=sim._spawnEnemy(),hound=sim._spawnEnemy();
+  assert.ok(walker&&hound);
+  Object.assign(walker,SPECIES.shambler,{type:'shambler',x:0,z:.9,y:0,yaw:Math.PI,arrival:0,attackTimer:0,stagger:0});
+  Object.assign(hound,SPECIES.k9,{type:'k9',x:0,z:-3,y:0,yaw:0,arrival:0,attackTimer:0,specialCooldown:0,stagger:0});
+  hound.awareness=createAwareness(hound);Object.assign(hound.awareness,{state:'track',scan:10});
+  sim._attackCursorId=null;sim._attackStartGap=0;
+  sim._updateEnemies(.04);
+  assert.equal(hound.action,'coil');assert.equal(sim._specials.lastSpecial.id,hound.id);
+  assert.notEqual(walker.action,'swipe');
+});

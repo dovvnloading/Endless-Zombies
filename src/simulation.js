@@ -751,8 +751,13 @@ export class Simulation {
     // repeatedly consume every available attack slot in a dense horde.
     const count=this.enemies.length;
     const first=tacticalAI&&this._attackCursorId!=null?(this.enemies.findIndex(e=>e.id===this._attackCursorId)+1)%Math.max(1,count):0;
-    for(let i=0;i<count;i++){
-      const enemy=this.enemies[(first+i)%count];
+    // A selected special gets the first opportunity to commit; the rest
+    // retain rotating melee priority. Otherwise an earlier swipe can
+    // repeatedly consume the attack-start gap before the selected creature.
+    const chosen=selection?.winner;
+    for(let i=chosen?-1:0;i<count;i++){
+      const enemy=i===-1?chosen:this.enemies[(first+i)%count];
+      if(i>=0&&enemy===chosen)continue;
       enemy.hitFlash = Math.max(0, enemy.hitFlash - dt);
       if (enemy.dead) {
         enemy.deathAge+=dt;
