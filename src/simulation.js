@@ -494,8 +494,8 @@ export class Simulation {
       this.spawnTimer -= dt;
       const aliveCount = this.enemies.reduce((n, e) => n + (!e.dead ? 1 : 0), 0);
       const director=this._director;
-      if(director)director.tick(dt,encounterPressure(this.player,this.enemies,this.regenDelay,
-        e=>this.vault.pulse>0&&e.z<VAULT.join));
+      if(director)director.tick(dt,()=>encounterPressure(this.player,this.enemies,this.regenDelay,
+        e=>this.vault.pulse>0&&e.z<VAULT.join,e=>!this._lineOpen(e,this.player,.05)));
       if (this.unspawned > 0 && aliveCount < 30 && this.spawnTimer <= 0 && (!director||director.ready(dt))) {
         const enemy=this._spawnEnemy();
         if (enemy) {

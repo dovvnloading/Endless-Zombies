@@ -112,3 +112,23 @@ test('a directed wave prefers a safe connected alternate anchor over a close reg
   assert.ok(Math.hypot(enemy.x-sim.player.x,enemy.z-sim.player.z)>5);
   assert.ok(enemy.z<-65);
 });
+
+test('calm encounter cadence remains close to baseline at both early and very late rounds',()=>{
+  for(let round=11;round<=45;round++){
+    const d=new WaveDirector(round,36,77);
+    const baseline=Math.max(.28,1.15-round*.055);
+    const mean=(d.interval*(d.profile.size-1)+d.relief)/d.profile.size;
+    assert.ok(mean>=baseline*.75&&mean<=baseline*1.4,round+' mean '+mean);
+    assert.ok(d.interval>=.20&&d.relief>=.75);
+    assert.ok(d.relief>d.interval);
+  }
+});
+test('pressure samples are bounded and cover reduces pressure without making it zero',()=>{
+  const p={x:0,z:0},e={x:1,z:0,type:'runner'};
+  const open=encounterPressure(p,[e],0),blocked=encounterPressure(p,[e],0,()=>false,()=>true);
+  assert.ok(blocked>0&&blocked<open);
+  const d=new WaveDirector(11,36,0);let queries=0;
+  for(let i=0;i<25;i++)d.tick(.04,()=>{queries++;return 5;});
+  assert.ok(queries>=4&&queries<=5,queries);
+  assert.ok(d.pressure>0);
+});

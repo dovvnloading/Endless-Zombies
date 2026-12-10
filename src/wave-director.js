@@ -15,13 +15,13 @@ const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 
 // This metric uses nearby active threats and existing recent-damage timing.
 // It never creates more enemies, changes their stats, or targets low ammo.
-export function encounterPressure(player,enemies,regenDelay,frozen=()=>false){
+export function encounterPressure(player,enemies,regenDelay,frozen=()=>false,occluded=()=>false){
   let total=0;
   for(const e of enemies){
     if(e.dead||frozen(e))continue;
     const d=distance(e,player);
     if(d>=12)continue;
-    total+=(threatWeight[e.type]||1)*(1-d/12)*(e.arrival>0?.30:1);
+    total+=(threatWeight[e.type]||1)*(1-d/12)*(e.arrival>0?.30:1)*(occluded(e)?.40:1);
   }
   return total+(regenDelay>3?1:0);
 }
@@ -35,6 +35,14 @@ export class WaveDirector{
     this.round=round;this.budget=budget;
     this.profile=profiles[(round-DIRECTOR_ROUND+(mix32(seed) % profiles.length))%profiles.length];
     this.seed=mix32(seed^Math.imul(round,0x9e3779b1));
+    // Preserve late-round tempo: a surge can be faster than the original
+    // interval, but recovery compensates rather than adding extra enemies.
+    // Calm-wave mean release interval stays near the fixed scheduler.
+    const baseline=Math.max(.28,1.15-round*.055);
+    this.interval=Math.max(.20,Math.min(this.profile.interval,baseline*.68));
+    const cycle=baseline*this.profile.size*1.10;
+    this.relief=Math.max(.75,Math.min(this.profile.relief,cycle-this.interval*(this.profile.size-1)));
+    this.rawPressure=0;this.pressureSampleTime=0;
     this.accepted=0;this.rejected=0;this.consecutiveFailures=0;
     this.phase='build';this.pressure=0;this.highPressure=false;
     this.reliefExtension=0;this.clock=0;this.recent=[];
@@ -42,7 +50,12 @@ export class WaveDirector{
   }
   tick(dt,rawPressure){
     this.clock+=dt;
-    this.pressure+=(rawPressure-this.pressure)*(1-Math.exp(-dt*2.5));
+    this.pressureSampleTime=Math.max(0,this.pressureSampleTime-dt);
+    if(!this.pressureSampleTime){
+      this.rawPressure=typeof rawPressure==='function'?rawPressure():rawPressure;
+      this.pressureSampleTime=.24;
+    }
+    this.pressure+=(this.rawPressure-this.pressure)*(1-Math.exp(-dt*2.5));
     if(this.pressure>=5.5)this.highPressure=true;
     else if(this.pressure<=3.5)this.highPressure=false;
   }
@@ -72,13 +85,13 @@ export class WaveDirector{
     this.accepted++;this.consecutiveFailures=0;this.inGroup++;
     this.recent.push({x:position.x,z:position.z});
     if(this.recent.length>3)this.recent.shift();
-    if(this.accepted>=this.budget){this.phase='cleanup';return this.profile.interval;}
+    if(this.accepted>=this.budget){this.phase='cleanup';return this.interval;}
     if(this.inGroup>=this.profile.size){
       this.phase='relief';this.group++;this.inGroup=0;this.reliefExtension=0;
-      return this.profile.relief;
+      return this.relief;
     }
     this.phase='surge';
-    return this.profile.interval;
+    return this.interval;
   }
   // Rank already-validated candidates, never invent an anchor or override
   // concealment/clearance. Favor plausible nearby routes and diversify recent
@@ -103,6 +116,6 @@ export class WaveDirector{
   snapshot(){
     return {id:this.profile.id,label:this.profile.label,phase:this.phase,group:this.group+1,
       accepted:this.accepted,rejected:this.rejected,pressure:this.pressure,highPressure:this.highPressure,
-      reliefExtension:this.reliefExtension,clock:this.clock};
+      reliefExtension:this.reliefExtension,clock:this.clock,interval:this.interval,relief:this.relief};
   }
 }
