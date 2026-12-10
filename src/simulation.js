@@ -1,5 +1,10 @@
 /* ENDLESS / DEAD SIGNAL — original game systems, AGPL-3.0. */
 import { VAULT } from './vault-layout.js';
+import { INTELLIGENCE_ROUND, MAX_CUTOFFS, SIGNAL_TELL, eliteForSlot, cutoffForecast, routeLength, commitmentValid, anticipateSwipe, concealGoal, signalRecipients, receiveSignal } from './advanced-infected.js';
+import { DIRECTOR_ROUND, WaveDirector, encounterPressure } from './wave-director.js';
+import { PERCEPTION_ROUND, NOISE_LIMIT, NOISE_LIFE, NOISE_RADIUS, personalityProfile, canSeePlayer, advanceAwareness, turnToward, movementPace } from './enemy-perception.js';
+import { TACTICAL_ROUND, MAX_TACTICAL_ROUTES, planGridRoute, flankGoal, routeWaypoint, sidestepTarget } from './tactical-navigation.js';
+import { ADVANCED_AI_ROUND, MELEE_WINDUP, MELEE_RECOVERY, updateObservedVelocity, selectInterceptors, interceptTarget, houndFlankSign, attackWithinArc, pounceContact } from './enemy-ai.js';
 import { describeSurface } from './surface-response.js';
 import { SPECIES, getAnatomy } from './infected-anatomy.js';
 import { snapshotDamage, applyPartDamage, partMissing, limbMovementScale, limbAttackScale, damageGait, canUseCreatureSpecial, stanceHeight } from './infected-damage.js';
@@ -205,8 +210,9 @@ function baseFloor(box){
 }
 
 export class Simulation {
-  constructor({ random = Math.random, onEvent = () => {}, world = DEFAULT_WORLD } = {}) {
+  constructor({ random = Math.random, onEvent = () => {}, world = DEFAULT_WORLD, directorEnabled = true, directorSeed = null, intelligenceEnabled = true } = {}) {
     this.random = random;
+    this.directorEnabled = directorEnabled; this.directorSeed = directorSeed;this.intelligenceEnabled=intelligenceEnabled;
     this.onEvent = onEvent;
     this._serial = 0;
     this.setWorld(world);
@@ -228,6 +234,12 @@ export class Simulation {
     this.generators = this.world.stations.filter(s => s.type === 'generator' || s.type === 'power');
     this._indexCollision();
     this._buildNavigation();
+    this._tacticalRoutes?.clear(); this._roleTimer = 0;this._attackCursorId=null;
+    this._noises?.splice(0); this._senseTime=0; this._noiseSerial=0; this._callGap=0;this._footstepDistance=0;
+    for(const e of this.enemies||[]){
+      delete e.awareness;delete e.aiRecoveryTarget;e.aiRecoveryTime=0;e.aiReplanDelay=0;
+      if(e.action==='signal'||e.action==='stalkhold'){e.action=null;e.actionTime=0;e.signalPoint=null;}
+    }
     this._resetBarricades();
     if (this.player && this.phase === 'menu') this._placePlayer();
     return this;
@@ -339,7 +351,11 @@ export class Simulation {
     this._placePlayer();
     this.weapons = WEAPONS.map((w, i) => ({ ...w, owned: i === 0, ammo: w.magSize, reserve: w.reserve, upgraded: false }));
     this.enemies = []; this.projectiles = []; this.pickups = [];
+    this._director=null;this._runDirectorSeed=this.directorSeed;
     this.waveSlot = 0; this.walkerCount = 0; this.wardrobeOffset = null;
+    this._playerVelocity = {x:0,z:0}; this._interceptors = new Set(); this._roleTimer = 0;
+    this._tacticalRoutes = new Map(); this._attackStartGap = 0;this._attackCursorId=null;
+    this._noises=[];this._senseTime=0;this._noiseSerial=0;this._footstepDistance=0;this._callGap=0;
     this.round = 0; this.kills = 0; this.headshots = 0; this.elapsed = 0;
     this.nightVisionOn = false;
     this.cellSeconds = CELL_SECONDS;
@@ -400,7 +416,22 @@ export class Simulation {
 
   pause(value = true) { this.paused = Boolean(value); return this.paused; }
 
-  _emit(type, detail = {}) { this.onEvent({ ...detail, type }); }
+  _emit(type, detail = {}) {
+    if(this.round>=PERCEPTION_ROUND&&this.phase==='wave'){
+      if(type==='shoot')this._recordNoise(detail.origin||this.player,detail.weapon||'pistol');
+      else if(type==='explosion')this._recordNoise(detail,'explosion');
+      else if(type==='melee')this._recordNoise(this.player,'melee');
+      else if(type==='repair')this._recordNoise(detail,'repair');
+      else if(type==='infectedcall')this._recordNoise(detail,'call',detail.enemyId);
+    }
+    this.onEvent({ ...detail, type });
+  }
+
+  _recordNoise(source,kind,emitter=null){
+    if(!Number.isFinite(source?.x)||!Number.isFinite(source?.z)||!NOISE_RADIUS[kind])return;
+    this._noises.push({x:source.x,z:source.z,radius:NOISE_RADIUS[kind],kind,emitter,id:++this._noiseSerial,time:this._senseTime});
+    if(this._noises.length>NOISE_LIMIT)this._noises.shift();
+  }
   _notice(message, quiet=false) { this.lastNotice = message; this.noticeTimer = 3; this._emit('notice', { message, quiet }); return { ok: false, message }; }
 
   update(delta, input = {}) {
@@ -433,9 +464,17 @@ export class Simulation {
     this.player.moving = magnitude > 0.01;
     this.player.sprinting = !!input.sprint && forward > 0 && magnitude > 0 && this.player.stamina > 1 && !input.aim && !this.reloadTimer;
     const speed = this.player.sprinting ? 6.3 : input.aim ? 2.4 : 3.9;
+    const oldPlayerX = this.player.x, oldPlayerZ = this.player.z;
     if (magnitude) {
       const scale = speed * dt / Math.max(1, magnitude), yaw = this.player.yaw;
       this._move(this.player, (-Math.sin(yaw) * forward + Math.cos(yaw) * strafe) * scale, (-Math.cos(yaw) * forward - Math.sin(yaw) * strafe) * scale, 0.3);
+    }
+    this._playerVelocity = updateObservedVelocity(this._playerVelocity, this.player.x-oldPlayerX, this.player.z-oldPlayerZ, dt);
+    if(this.round>=PERCEPTION_ROUND&&this.phase==='wave'){
+      this._footstepDistance+=Math.hypot(this.player.x-oldPlayerX,this.player.z-oldPlayerZ);
+      if(this._footstepDistance>=(this.player.sprinting?1.6:1.2)){
+        this._footstepDistance=0;this._recordNoise(this.player,this.player.sprinting?'sprint':input.aim?'aim':'walk');
+      }
     }
     this.player.stamina = clamp(this.player.stamina + (this.player.sprinting ? -24 : 18) * dt, 0, 100);
     if (!this.regenDelay) this.player.health = Math.min(this.player.maxHealth, this.player.health + 9 * dt);
@@ -458,13 +497,17 @@ export class Simulation {
     if (this.phase === 'wave') {
       this.spawnTimer -= dt;
       const aliveCount = this.enemies.reduce((n, e) => n + (!e.dead ? 1 : 0), 0);
-      if (this.unspawned > 0 && aliveCount < 30 && this.spawnTimer <= 0) {
-        if (this._spawnEnemy()) {
+      const director=this._director;
+      if(director)director.tick(dt,()=>encounterPressure(this.player,this.enemies,this.regenDelay,
+        e=>this.vault.pulse>0&&e.z<VAULT.join,e=>!this._lineOpen(e,this.player,.05)));
+      if (this.unspawned > 0 && aliveCount < 30 && this.spawnTimer <= 0 && (!director||director.ready(dt))) {
+        const enemy=this._spawnEnemy();
+        if (enemy) {
           this.unspawned--;
-          this.spawnTimer = Math.max(0.28, 1.15 - this.round * 0.055);
+          this.spawnTimer = director?director.accept(enemy):Math.max(0.28, 1.15 - this.round * 0.055);
         } else {
           // Never count a rejected spawn as a defeated enemy. Retry without a tight loop.
-          this.spawnTimer = 0.5;
+          this.spawnTimer = director?director.reject():0.5;
         }
       }
     }
@@ -473,16 +516,24 @@ export class Simulation {
     this._updateGrenades(dt);
     if (this.phase === 'gameover') return;
     this._updatePickups(dt);
-    this.remaining = this.unspawned + this.enemies.filter(e => !e.dead).length;
+    this._syncRemaining();
     if (this.phase === 'wave' && this.remaining === 0) this._clearWave();
+  }
+
+  _syncRemaining() {
+    this.remaining=this.unspawned+this.enemies.filter(e=>!e.dead).length;
   }
 
   _nextWave() {
     this.round++;
     this.waveSlot = 0;
+    this._interceptors.clear(); this._roleTimer = 0;
+    this._tacticalRoutes.clear(); this._attackStartGap = 0;this._attackCursorId=null;
+    this._noises.length=0;this._footstepDistance=0;this._callGap=0;
     this.phase = 'wave'; this.unspawned = Math.min(60, 6 + (this.round - 1) * 3);
     this.remaining = this.unspawned; this.spawnTimer = 0.6;
-    this._emit('wave', { round: this.round, count: this.remaining });
+    this._director=this.directorEnabled&&this.round>=DIRECTOR_ROUND?new WaveDirector(this.round,this.unspawned,this._runDirectorSeed??0):null;
+    this._emit('wave', { round: this.round, count: this.remaining, ...(this._director?{encounter:this._director.profile.label}: {}) });
   }
 
   _clearWave() {
@@ -494,7 +545,8 @@ export class Simulation {
 
   _spawnEnemy() {
     const spawnRoll = this.random(), roll = this.random();
-    const type = waveSpecies(this.round, this.waveSlot, roll, this.enemies);
+    const elite=this.intelligenceEnabled&&this._director?eliteForSlot(this.round,this.waveSlot,this.enemies,this._director.consecutiveFailures):null;
+    const type = elite?.type||(this._director?this._director.nextType(this.enemies,this.waveSlot):waveSpecies(this.round, this.waveSlot, roll, this.enemies));
     const profile = SPECIES[type], radius = profile.radius;
     // Resolve collision clearance before measuring spawn distance, using the actual enemy radius.
     // Keep distant archive arrivals from diluting the early bunker waves.
@@ -530,6 +582,13 @@ export class Simulation {
     let points = candidates(nearby.length ? nearby : this.world.spawnPoints);
     if (!points.length && nearby.length && nearby.length < this.world.spawnPoints.length)
       points = candidates(this.world.spawnPoints);
+    // Late directed encounters prefer a legal non-close arrival elsewhere
+    // over a cramped regional fallback. If none exists, retain the warned
+    // fallback instead of losing the wave slot.
+    if(this._director&&points.length&&!points.some(p=>distance(p,this.player)>5)&&nearby.length<this.world.spawnPoints.length){
+      const alternate=candidates(this.world.spawnPoints).filter(p=>distance(p,this.player)>5);
+      if(alternate.length)points=alternate;
+    }
     if (!points.length) return null;
     // The concealment cone is horizontal; looking up or down must not turn
     // a forward arrival into an instantaneous offscreen spawn.
@@ -540,14 +599,20 @@ export class Simulation {
         !this._blastClear(this.player, { ...p, y:profile.height*.82 });
     });
     if (concealed.length) points = concealed;
-    const safe = points[Math.min(points.length - 1, Math.floor(spawnRoll * points.length))];
+    const safe = this._director?this._director.selectSpawn(points,this.player,spawnRoll,p=>{
+      if(this._pathOpen(p,this.player,radius))return distance(p,this.player);
+      const nav=this._navigation[radius>.32?1:0],value=nav.flow[this._cell(p.x,p.z)];
+      return value>=0?Math.max(distance(p,this.player),value*this._cellSize):distance(p,this.player)*1.5;
+    }):points[Math.min(points.length - 1, Math.floor(spawnRoll * points.length))];
     const maxHealth = Math.round(profile.health * (1 + Math.min(20, this.round - 1) * 0.12));
     const id = ++this._serial, appearanceSeed = (this.random()*4294967296)^Math.imul(id,0x9e3779b1);
+    this._runDirectorSeed??=appearanceSeed>>>0;
     const enemy = { id, type, x:safe.x, z:safe.z, y:0, yaw:Math.atan2(this.player.x-safe.x,this.player.z-safe.z),
       health:maxHealth, maxHealth, speed:profile.speed*(1+Math.min(15,this.round-1)*.035), radius, height:profile.height,
       appearanceSeed, phase:this.random()*Math.PI*2, poseTime:this.elapsed, stride:0, motion:0,
       attackTimer:.6+this.random()*.4, attackPose:0, action:null, actionTime:0, specialCooldown:0,
       hitFlash:0, impactTime:0, stagger:0, dead:false, deathTime:0, deathAge:0, wounds:[], woundVersion:0 };
+    if(elite){enemy.variant=elite.variant;enemy.aiPersonality=elite.variant==='stalker'?'stalker':'caller';enemy.eliteCooldown=0;}
     if (type==='shambler') {
       this.wardrobeOffset ??= appearanceSeed>>>0;
       enemy.occupation=(this.wardrobeOffset+this.walkerCount*5)%6;
@@ -555,7 +620,9 @@ export class Simulation {
       this.walkerCount++;
     }
     this.waveSlot++;
-    enemy.arrival = !concealed.length && this.phase === 'wave' ? 0.65 : 0;
+    // Even a concealed fallback spawn gets an arrival delay if it is close.
+    enemy.arrival = this.phase === 'wave' && (!concealed.length ||
+      (this.round >= TACTICAL_ROUND && distance(safe,this.player)<5)) ? 0.65 : 0;
     enemy.y = enemy.arrival ? -enemy.height-.2 : 0;
     this.enemies.push(enemy);
     this._emit('spawn', { enemy, id: enemy.id, x: enemy.x, z: enemy.z });
@@ -633,7 +700,27 @@ export class Simulation {
     this._impactTransfers=[];
     this._flowTimer = Math.max(0, this._flowTimer - dt);
     if (this.enemies.some(enemy => !enemy.dead)) this._ensureFlow();
-    for (const enemy of this.enemies) {
+    const advancedAI = this.round >= ADVANCED_AI_ROUND;
+    const tacticalAI = this.round >= TACTICAL_ROUND;
+    const sensoryAI = this.round >= PERCEPTION_ROUND;
+    const intelligent=this.intelligenceEnabled&&this.round>=INTELLIGENCE_ROUND;
+    if(sensoryAI)this._updatePerception(dt);
+    this._attackStartGap = Math.max(0,this._attackStartGap-dt);
+    if (advancedAI) {
+      this._roleTimer -= dt;
+      if (this._roleTimer <= 0) {
+        this._roleTimer = .4;
+        this._interceptors = selectInterceptors(this.enemies, this.player,
+          e => !(this.vault.pulse > 0 && e.z < VAULT.join)&&(!sensoryAI||this._isTracking(e)));
+        if(tacticalAI)this._refreshTacticalRoutes();
+      }
+    }
+    // Start after the last successful attacker, so low array indices cannot
+    // repeatedly consume every available attack slot in a dense horde.
+    const count=this.enemies.length;
+    const first=tacticalAI&&this._attackCursorId!=null?(this.enemies.findIndex(e=>e.id===this._attackCursorId)+1)%Math.max(1,count):0;
+    for(let i=0;i<count;i++){
+      const enemy=this.enemies[(first+i)%count];
       enemy.hitFlash = Math.max(0, enemy.hitFlash - dt);
       if (enemy.dead) {
         enemy.deathAge+=dt;
@@ -649,7 +736,12 @@ export class Simulation {
       // Hold the stride weight as well as its clock so a raised leg stays raised.
       enemy.listening = this.vault.pulse > 0 && enemy.z < VAULT.join;
       if (enemy.listening) continue;
+      if(intelligent)enemy.eliteCooldown=Math.max(0,(enemy.eliteCooldown||0)-dt);
       enemy.poseTime = (enemy.poseTime || 0)+dt;
+      if(tacticalAI){
+        enemy.aiRecoveryTime=Math.max(0,(enemy.aiRecoveryTime||0)-dt);
+        enemy.aiReplanDelay=Math.max(0,(enemy.aiReplanDelay||0)-dt);
+      }
       enemy.impactTime = Math.max(0,(enemy.impactTime || 0)-dt);
       enemy.specialCooldown = Math.max(0,(enemy.specialCooldown || 0)-dt);
       enemy.motion = (enemy.motion || 0)*Math.exp(-dt*9);
@@ -673,38 +765,92 @@ export class Simulation {
       const crawl=gait?.mode==='crawl'&&enemy.type!=='crawler';
       const reach=crawl?Math.min(profile.reach,1.08):profile.reach;
       if (enemy.action) {
+        if(sensoryAI&&enemy.awareness)enemy.awareness.pace=0;
+        if(tacticalAI)enemy.aiStall=0;
         this._advanceCreatureAttack(enemy, dt);
         if (this.phase === 'gameover') break;
         continue;
       }
       // A hit stagger interrupts new ordinary actions, not an already
       // committed creature attack (which has its own targeted interrupts).
-      if (enemy.stagger > 0) continue;
-      enemy.yaw = Math.atan2(this.player.x - enemy.x, this.player.z - enemy.z);
-      const barrier = enemy.type!=='k9' && this.barricades.find(b => b.integrity > 0 && distance(enemy, b) < 2.1 &&
-        distance(this.player, b) > 2.8 && this._lineOpen(enemy, b, 0.05));
+      if (enemy.stagger > 0) { if(tacticalAI)enemy.aiStall=0;if(sensoryAI&&enemy.awareness)enemy.awareness.pace=0;continue; }
+      const sense=enemy.awareness;
+      const sees=!sensoryAI||this._isTracking(enemy);
+      const rally=sensoryAI&&sense?.state==='rally';
+      const closeContact=toPlayer<reach&&this._lineOpen(enemy,this.player,.05);
+      let turned=false,facingReady=true;
+      const face=angle=>{
+        enemy.yaw=turnToward(enemy.yaw||0,angle,personalityProfile(enemy).turn*dt);
+        turned=true;return Math.cos(angle-enemy.yaw)>.86;
+      };
+      if(!sensoryAI)enemy.yaw=Math.atan2(this.player.x-enemy.x,this.player.z-enemy.z);
+      else if(closeContact||(sees&&enemy.type==='k9'&&!enemy.specialCooldown&&toPlayer>=2.05&&toPlayer<=4.30&&
+        (!damageModel||canUseCreatureSpecial(damageModel,enemy))&&this._pathOpen(enemy,this.player,enemy.radius)))
+        facingReady=face(Math.atan2(this.player.x-enemy.x,this.player.z-enemy.z));
+      // Waiting crawlers are released by contact, a fresh stimulus or timeout.
+      if(sensoryAI&&sense?.state==='ambush'&&!closeContact){
+        if(sense.lastKnown)face(Math.atan2(sense.lastKnown.x-enemy.x,sense.lastKnown.z-enemy.z));
+        sense.pace=0;enemy.aiStall=0;continue;
+      }
+      const barrier = enemy.type!=='k9' && (!sensoryAI||sees||rally||sense?.state==='investigate') && this.barricades.find(b => b.integrity > 0 && distance(enemy, b) < 2.1 &&
+        (sensoryAI&&!sees&&!rally?!sense.lastKnown||distance(sense.lastKnown,b)>2.8:distance(this.player, b)>2.8) && this._lineOpen(enemy, b, 0.05));
       if (barrier) {
-        enemy.yaw = Math.atan2(barrier.x - enemy.x, barrier.z - enemy.z);
+        if(tacticalAI)enemy.aiStall=0;
+        const barrierYaw=Math.atan2(barrier.x-enemy.x,barrier.z-enemy.z);
+        if(sensoryAI){sense.pace=0;if(!face(barrierYaw))continue;}else enemy.yaw=barrierYaw;
         if (enemy.attackTimer <= 0) {
           this._breakBarricade(barrier,'enemy',enemy);
           enemy.attackTimer = enemy.type === 'brute' ? 0.65 : 1.2; enemy.attackPose = 0.38;
         }
         continue;
       }
-      if (enemy.type==='k9' && (!damageModel||canUseCreatureSpecial(damageModel,enemy)) && !enemy.specialCooldown && !enemy.stagger && toPlayer>=2.05 && toPlayer<=4.65 &&
-          this._pathOpen(enemy,this.player,enemy.radius)) {
+      if(intelligent&&sees&&!closeContact&&!enemy.lostParts&&enemy.variant==='warden'&&!enemy.eliteCooldown&&
+        !this.enemies.some(e=>!e.dead&&e.action==='signal')&&this._signalRecipients(enemy).length){
+        enemy.action='signal';enemy.actionTime=SIGNAL_TELL;enemy.actionDuration=SIGNAL_TELL;
+        enemy.signalPoint={x:this.player.x,z:this.player.z};enemy.eliteCooldown=10;
+        sense.pace=0;this._emit('elitetell',{enemyId:enemy.id,creature:enemy.type,variant:enemy.variant,x:enemy.x,z:enemy.z});continue;
+      }
+      if(intelligent&&sees&&!closeContact&&enemy.type==='runner'&&!enemy.lameSide&&!enemy.lostParts&&enemy.attackTimer<=0){
+        const forecast=anticipateSwipe(enemy,reach,MELEE_WINDUP.runner,(a,b,r)=>this._pathOpen(a,b,r));
+        if(forecast){
+          const heading=Math.atan2(forecast.x-enemy.x,forecast.z-enemy.z);
+          if(!turned)face(heading);
+          if(Math.cos(heading-enemy.yaw)>.96&&this._canStartTacticalAttack()){
+            this._attackStartGap=.18;this._attackCursorId=enemy.id;enemy.action='swipe';
+            enemy.actionTime=enemy.actionDuration=MELEE_WINDUP.runner;sense.pace=0;
+            this._emit('meleetell',{enemyId:enemy.id,creature:enemy.type,anticipated:true,x:enemy.x,z:enemy.z});continue;
+          }
+        }
+      }
+      const pounceReady=(!sensoryAI||Math.cos(Math.atan2(this.player.x-enemy.x,this.player.z-enemy.z)-enemy.yaw)>.985);
+      if (enemy.type==='k9' && sees && facingReady && pounceReady && (!damageModel||canUseCreatureSpecial(damageModel,enemy)) && !enemy.specialCooldown && !enemy.stagger && toPlayer>=2.05 && toPlayer<=(advancedAI?4.30:4.65) &&
+          this._pathOpen(enemy,this.player,enemy.radius) &&
+          (!advancedAI || !this.enemies.some(other => other !== enemy && !other.dead &&
+            other.type === 'k9' && (other.action === 'coil' || other.action === 'bound') &&
+            (!sensoryAI||!(this.vault.pulse>0&&other.z<VAULT.join)))) &&
+          (!tacticalAI || this._canStartTacticalAttack())) {
+        if(tacticalAI){this._attackStartGap=.18;this._attackCursorId=enemy.id;}
         enemy.action='coil'; enemy.actionTime=POUNCE_TELL;
         enemy.boundSpeed=Math.min(9,(toPlayer-.54)/POUNCE_TIME);
         this._emit('creaturetell',{enemyId:enemy.id,creature:'k9',x:enemy.x,z:enemy.z});
         continue;
       }
-      if (toPlayer < reach && this._lineOpen(enemy, this.player, 0.05)) {
-        if (enemy.attackTimer <= 0) {
+      if (closeContact) {
+        if(sensoryAI&&sense){sense.pace=0;sense.state='track';sense.lastKnown={x:this.player.x,z:this.player.z};sense.goal={...sense.lastKnown};sense.blind=0;sense.everDetected=true;}
+        if(tacticalAI)enemy.aiStall=0;
+        if (facingReady && enemy.attackTimer <= 0 && (!tacticalAI || this._canStartTacticalAttack())) {
+          if(tacticalAI){this._attackStartGap=.18;this._attackCursorId=enemy.id;}
           if(enemy.type==='mutant' && (!damageModel||canUseCreatureSpecial(damageModel,enemy))) {
             if(!enemy.stagger) {
               enemy.action='heave';enemy.actionTime=HEAVE_TELL;
               this._emit('creaturetell',{enemyId:enemy.id,creature:'mutant',x:enemy.x,z:enemy.z});
             }
+            continue;
+          }
+          if (advancedAI) {
+            enemy.action = 'swipe'; enemy.actionTime = MELEE_WINDUP[enemy.type] ?? MELEE_WINDUP.shambler;
+            enemy.actionDuration = enemy.actionTime;
+            this._emit('meleetell', {enemyId:enemy.id, creature:enemy.type, x:enemy.x, z:enemy.z});
             continue;
           }
           enemy.attackTimer = profile.interval; enemy.attackPose = .38;
@@ -714,19 +860,64 @@ export class Simulation {
         }
         continue;
       }
-      const direct = this._pathOpen(enemy, this.player, enemy.radius);
-      let target = direct ? this.player :
-        this._attackApproach(enemy, enemy.radius, reach) || this._flowTarget(enemy);
-      if (!target) continue;
+      const informed=!sensoryAI||sees||rally;
+      const direct=informed&&this._pathOpen(enemy,this.player,enemy.radius);
+      let target=informed?(direct?this.player:this._attackApproach(enemy,enemy.radius,reach)||this._flowTarget(enemy)):
+        this._investigationTarget(enemy);
+      if (advancedAI && sees && enemy.type === 'runner' && this._interceptors.has(enemy.id) && !enemy.lameSide && !crawl &&
+          (!tacticalAI || (!enemy.aiReplanDelay&&!enemy.lostParts))) {
+        target = interceptTarget(enemy, this.player, sensoryAI?sense.observedVelocity:this._playerVelocity, (a,b,r) => this._pathOpen(a,b,r)) || target;
+      }
       // The hound circles across open ground before lining up its committed jump.
-      if (direct && enemy.type==='k9' && toPlayer>4.6 && toPlayer<10.5) {
-        const arc=(enemy.id%2?1:-1)*Math.min(2.1,toPlayer*.30)/toPlayer;
+      if (direct && sees && enemy.type==='k9' && toPlayer>4.6 && toPlayer<10.5) {
+        const side=advancedAI?houndFlankSign(this.enemies,enemy):(enemy.id%2?1:-1);
+        const arc=side*Math.min(2.1,toPlayer*.30)/toPlayer;
         const flank={x:this.player.x+(this.player.z-enemy.z)*arc,z:this.player.z-(this.player.x-enemy.x)*arc};
         if(this._pathOpen(enemy,flank,enemy.radius)) target=flank;
       }
+      if(tacticalAI){
+        const route=this._tacticalRoutes.get(enemy.id);
+        if(intelligent&&route&&['cutoff','conceal'].includes(route.role)){
+          if(!commitmentValid(route,enemy,this._senseTime,sees)){this._tacticalRoutes.delete(enemy.id);}
+          else if(route.role==='conceal'&&sees&&!this._lineOpen(enemy,route.goal,.05)){this._tacticalRoutes.delete(enemy.id);}
+          else if(distance(enemy,route.goal)<.4){
+            if(route.role==='conceal'){
+              this._tacticalRoutes.delete(enemy.id);enemy.action='stalkhold';enemy.actionTime=enemy.actionDuration=.75;
+              enemy.eliteCooldown=7;sense.pace=0;enemy.aiStall=0;continue;
+            }
+            const known=sees?this.player:route.origin;
+            if(!turned)face(Math.atan2(known.x-enemy.x,known.z-enemy.z));
+            sense.pace=0;enemy.aiStall=0;continue;
+          }else{
+            const waypoint=routeWaypoint(route,enemy,(a,b,r)=>this._pathOpen(a,b,r));
+            if(waypoint)target=waypoint;else this._tacticalRoutes.delete(enemy.id);
+          }
+        }else if(route&&route.role!=='investigate'&&sees&&distance(route.player,this.player)<2&&!enemy.aiReplanDelay&&!enemy.lostParts&&!enemy.lameSide){
+          const waypoint=routeWaypoint(route,enemy,(a,b,r)=>this._pathOpen(a,b,r));
+          if(waypoint)target=waypoint;else this._tacticalRoutes.delete(enemy.id);
+        }
+        if((!sensoryAI||informed||sense?.state==='investigate'||sense?.state==='search')&&enemy.aiRecoveryTime>0&&enemy.aiRecoveryTarget&&distance(enemy,enemy.aiRecoveryTarget)>.16&&
+          this._pathOpen(enemy,enemy.aiRecoveryTarget,enemy.radius))target=enemy.aiRecoveryTarget;
+      }
+      if(!target){
+        if(tacticalAI)enemy.aiStall=0;
+        if(sensoryAI&&sense){sense.pace=0;if(!turned)face(enemy.yaw+((enemy.id%2)?1:-1)*dt*1.6);}
+        continue;
+      }
       let dx = target.x - enemy.x, dz = target.z - enemy.z;
       const length = Math.hypot(dx, dz);
-      if (length > 0.01) { dx /= length; dz /= length; enemy.yaw = Math.atan2(dx, dz); } else { dx = 0; dz = 0; }
+      let pace=1,moveX=0,moveZ=0;
+      if (length > 0.01) {
+        dx /= length; dz /= length;
+        const heading=Math.atan2(dx,dz);
+        if(sensoryAI){
+          if(!turned)face(heading);
+          const alignment=Math.cos(heading-enemy.yaw);
+          // Turn before translating; never slide backward at pursuit speed.
+          pace=movementPace(enemy,dt,alignment>.94)*(alignment>.94?alignment:0);
+          moveX=Math.sin(enemy.yaw);moveZ=Math.cos(enemy.yaw);
+        }else {enemy.yaw=heading;moveX=dx;moveZ=dz;}
+      } else {dx=0;dz=0;if(sensoryAI)movementPace(enemy,dt,false);}
       let separationX = 0, separationZ = 0;
       for (const other of this.enemies) {
         if (other === enemy || other.dead) continue;
@@ -740,33 +931,258 @@ export class Simulation {
         }
       }
       const pull = enemy.type==='crawler'||crawl ? .82+.44*Math.sin(enemy.stride*2+enemy.phase) : 1;
-      const step = Math.min(length, enemy.speed * (enemy.lameSide && !crawl ? .64 : 1) * (damageModel?limbMovementScale(damageModel,enemy):1) * pull * dt);
+      const step = Math.min(length, enemy.speed * (enemy.lameSide && !crawl ? .64 : 1) * (damageModel?limbMovementScale(damageModel,enemy):1) * pull * pace * dt);
       // Keep crowd steering bounded so it cannot overpower pursuit.
       const separationLength = Math.hypot(separationX, separationZ);
       const scale = separationLength > enemy.speed * 0.55 ? enemy.speed * 0.55 / separationLength : 1;
       const oldX=enemy.x, oldZ=enemy.z;
-      this._move(enemy, dx * step + separationX * scale * dt, dz * step + separationZ * scale * dt, enemy.radius);
+      // If a slight turn offset would collide with cover, follow the exact
+      // legal steering vector only once nearly aligned, otherwise turn in place.
+      if(sensoryAI&&step>0&&!this._pathOpen(enemy,{x:enemy.x+moveX*step,z:enemy.z+moveZ*step},enemy.radius)){
+        if(Math.cos(Math.atan2(dx,dz)-enemy.yaw)>.99){moveX=dx;moveZ=dz;}else {moveX=0;moveZ=0;}
+      }
+      this._move(enemy, moveX * step + separationX * scale * dt, moveZ * step + separationZ * scale * dt, enemy.radius);
       const travelled=Math.hypot(enemy.x-oldX,enemy.z-oldZ);
+      if(tacticalAI){
+        const progress=(enemy.x-oldX)*dx+(enemy.z-oldZ)*dz;
+        enemy.aiStall=step>.002&&Math.hypot(moveX,moveZ)>.5&&progress<step*.2&&!enemy.aiRecoveryTime?(enemy.aiStall||0)+dt:0;
+        if(enemy.aiStall>=.60){
+          this._tacticalRoutes.delete(enemy.id);enemy.aiStall=0;enemy.aiReplanDelay=1.2;
+          enemy.aiRecoveryTarget=sidestepTarget(enemy,target,(a,b,r)=>this._pathOpen(a,b,r),p=>
+            this.enemies.some(other=>other!==enemy&&!other.dead&&distance(p,other)<enemy.radius+other.radius+.08));
+          enemy.aiRecoveryTime=enemy.aiRecoveryTarget ? .65 : 0;
+        }
+      }
       enemy.stride=(enemy.stride||0)+travelled*(enemy.type==='crawler'||crawl?5.5:enemy.type==='k9'?5.9:4.2);
       enemy.motion=Math.min(1,enemy.motion+travelled*6);
     }
-    for(const transfer of this._impactTransfers)this._transferBodyImpact(transfer);
+    if(this.phase!=='gameover')for(const transfer of this._impactTransfers)this._transferBodyImpact(transfer);
     this._impactTransfers=null;
     this.enemies = this.enemies.filter(e => !e.dead || e.deathAge < 3.2);
+  }
+
+  _visionClear(enemy,player){
+    const eye={x:enemy.x,y:Math.max(.35,stanceHeight(enemy)*.85),z:enemy.z};
+    return this._blastClear(eye,{x:player.x,y:1.2,z:player.z});
+  }
+
+  _isTracking(enemy){
+    // A low obstacle can block movement while leaving a valid sight ray.
+    // Recheck range and cone as well as sight before using live coordinates.
+    return enemy.awareness?.state==='track'&&canSeePlayer(enemy,this.player,this.power,(a,b)=>this._visionClear(a,b));
+  }
+
+  _updatePerception(dt){
+    this._senseTime+=dt;this._callGap=Math.max(0,this._callGap-dt);
+    while(this._noises.length&&this._senseTime-this._noises[0].time>NOISE_LIFE)this._noises.shift();
+    const cleanup=this.unspawned===0&&this.enemies.filter(e=>!e.dead).length<=2;
+    const intelligent=this.intelligenceEnabled&&this.round>=INTELLIGENCE_ROUND;
+    for(const e of this.enemies){
+      if(e.dead||e.arrival>0)continue;
+      if(this.vault.pulse>0&&e.z<VAULT.join){if(intelligent)e.aiWasFrozen=true;continue;}
+      if(intelligent&&e.aiWasFrozen){
+        e.aiWasFrozen=false;this._tacticalRoutes.delete(e.id);
+        // A signal already begun before the Vault pulse describes an old
+        // encounter, not a fresh observation. Do not deliver it on thaw.
+        if(e.action==='signal'){e.action='recover';e.actionTime=.35;e.signalPoint=null;e.eliteCooldown=8;}
+        if(e.awareness){e.awareness.lastSeen=null;e.awareness.observedVelocity={x:0,z:0};e.awareness.observations=[];e.awareness.scan=0;}
+      }
+      const oldState=e.awareness?.state;
+      const acquired=advanceAwareness(e,dt,{player:this.player,powered:this.power,now:this._senseTime,noises:this._noises,
+        visionClear:(a,b)=>this._visionClear(a,b),hearingClear:(a,b)=>this._lineOpen(a,b,.04),
+        pathOpen:(a,b,r)=>this._pathOpen(a,b,r),cleanup,intelligence:intelligent,
+        coverNearby:a=>[[1,0],[-1,0],[0,1],[0,-1]].some(([x,z])=>!this._pathOpen(a,{x:a.x+x*.9,z:a.z+z*.9},a.radius))});
+      if(oldState&&oldState!==e.awareness.state){e.aiRecoveryTarget=null;e.aiRecoveryTime=0;e.aiStall=0;}
+      // A mutant's call is a real sound source, not a broadcast of the
+      // player's position. Hearing another call never triggers a call chain.
+      if(acquired&&!e.action&&!e.stagger&&!e.lostParts&&e.type==='mutant'&&e.variant!=='warden'&&e.aiPersonality==='caller'&&!e.awareness.callCooldown&&!this._callGap){
+        e.awareness.callCooldown=9;e.awareness.callPose=.65;this._callGap=2.5;
+        this._emit('infectedcall',{enemyId:e.id,creature:e.type,x:e.x,z:e.z});
+      }
+    }
+  }
+
+  _signalRecipients(enemy){
+    return signalRecipients(enemy,this.enemies,(a,b)=>!(this.vault.pulse>0&&a.z<VAULT.join)&&
+      (this._lineOpen(a,b,.05)||distance(a,b)<5),this.unspawned===0&&this.enemies.filter(e=>!e.dead).length<=2);
+  }
+
+  aiSnapshot(){
+    return {round:this.round,intelligence:this.intelligenceEnabled&&this.round>=INTELLIGENCE_ROUND,
+      routes:[...this._tacticalRoutes].map(([id,r])=>({id,role:r.role,goal:{...r.goal},expires:r.expires??null})),
+      enemies:this.enemies.filter(e=>!e.dead).map(e=>({id:e.id,type:e.type,variant:e.variant??null,state:e.awareness?.state??null,
+        observations:e.awareness?.observations?.length||0,action:e.action??null}))};
+  }
+
+  _investigationTarget(enemy){
+    const s=enemy.awareness,goal=s?.goal;
+    if(!goal||s.state==='ambush'||s.state==='listen')return null;
+    if(this._pathOpen(enemy,goal,enemy.radius))return goal;
+    const route=this._tacticalRoutes.get(enemy.id);
+    if(route?.role==='investigate'&&distance(route.stimulus,goal)<.3&&!enemy.aiReplanDelay){
+      const target=routeWaypoint(route,enemy,(a,b,r)=>this._pathOpen(a,b,r));
+      if(target)return target;
+      this._tacticalRoutes.delete(enemy.id);
+    }
+    return null;
+  }
+
+  _canStartTacticalAttack(){
+    if(this._attackStartGap>0)return false;
+    // Limit new simultaneous tells, not damage. Existing commitments are never
+    // cancelled just to make room. Vault-frozen or distant threats do not
+    // reserve the general attack-start budget in another room.
+    let committed=0;
+    for(const e of this.enemies){
+      if(e.dead||e.arrival>0||(this.vault.pulse>0&&e.z<VAULT.join)||distance(e,this.player)>8)continue;
+      if(e.action==='swipe'||e.action==='heave'||e.action==='coil'||e.action==='bound')committed++;
+    }
+    return committed<2;
+  }
+
+  _planTacticalRoute(enemy,goal){
+    const nav=this._navigation[enemy.radius>.32?1:0];
+    return planGridRoute({from:enemy,goal,radius:enemy.radius,grid:nav.grid,links:nav.links,
+      width:this._gridWidth,height:this._gridHeight,cell:(x,z)=>this._cell(x,z),center:i=>this._cellCenter(i),
+      steps:NAV_STEPS,pathOpen:(a,b,r)=>this._pathOpen(a,b,r)});
+  }
+
+  _refreshTacticalRoutes(){
+    const prior=this._tacticalRoutes;this._tacticalRoutes=new Map();
+    const player={x:this.player.x,z:this.player.z},reserved=[];
+    const sensoryAI=this.round>=PERCEPTION_ROUND;
+    let attempted=0;
+    const intelligent=this.intelligenceEnabled&&this.round>=INTELLIGENCE_ROUND;
+    let cutoffs=0;
+    if(intelligent){
+      const legal=(a,b,r)=>this._pathOpen(a,b,r);
+      const live=this.enemies.filter(e=>!e.dead&&!e.arrival&&!e.action&&!e.stagger&&!e.lameSide&&!e.lostParts&&!e.aiReplanDelay&&
+        !(this.vault.pulse>0&&e.z<VAULT.join));
+      for(const e of live){
+        const route=prior.get(e.id);
+        if(!route||!['cutoff','conceal'].includes(route.role)||!commitmentValid(route,e,this._senseTime,this._isTracking(e))||
+          reserved.some(p=>distance(p,route.goal)<1.35)||this._tacticalRoutes.size>=MAX_CUTOFFS||
+          (distance(e,route.goal)>=.4&&!routeWaypoint(route,e,legal)))continue;
+        this._tacticalRoutes.set(e.id,route);reserved.push(route.goal);if(route.role==='cutoff')cutoffs++;
+      }
+      const runners=live.filter(e=>e.type==='runner'&&this._isTracking(e)&&!this._tacticalRoutes.has(e.id))
+        .sort((a,b)=>Number(b.variant==='stalker')-Number(a.variant==='stalker')||distance(a,player)-distance(b,player)||a.id-b.id).slice(0,6);
+      for(const e of runners){
+        if(this._tacticalRoutes.size>=MAX_CUTOFFS||attempted>=2)break;
+        const trait=personalityProfile(e);
+        const forecast=cutoffForecast(e,SPECIES.runner.reach,trait.turn,legal,reserved,trait.pace);
+        if(forecast){
+          attempted++;const points=this._planTacticalRoute(e,forecast.goal);
+          if(points&&routeLength(e,points)<=e.speed*forecast.pace*Math.max(0,forecast.horizon+.25-forecast.rotation*.7)+SPECIES.runner.reach*.45){
+            const r={role:'cutoff',...forecast,points,cursor:0,player:{...forecast.origin},expires:this._senseTime+Math.min(2.8,forecast.horizon+1),sampleClock:e.awareness.lastSeenClock};
+            this._tacticalRoutes.set(e.id,r);reserved.push(r.goal);cutoffs++;continue;
+          }
+        }
+        if(e.variant==='stalker'&&!e.eliteCooldown&&this._tacticalRoutes.size<MAX_CUTOFFS){
+          const goal=concealGoal(e,e.awareness.lastSeen,legal,(a,b)=>!this._lineOpen(a,b,.05),reserved);
+          if(goal){this._tacticalRoutes.set(e.id,{role:'conceal',goal,origin:{...e.awareness.lastSeen},points:[goal],cursor:0,expires:this._senseTime+2.4});reserved.push(goal);e.eliteCooldown=6;}
+        }
+      }
+    }
+    if(sensoryAI){
+      // Share the same four-search budget with tactical flanking. Preserve
+      // successful investigation routes and rotate failed requests fairly.
+      const investigators=this.enemies.filter(e=>!e.dead&&!e.arrival&&!e.action&&!e.stagger&&!e.aiReplanDelay&&
+        !(this.vault.pulse>0&&e.z<VAULT.join)&&e.awareness?.goal&&
+        !this._tacticalRoutes.has(e.id)&&['track','investigate','search'].includes(e.awareness.state)&&
+        !this._pathOpen(e,e.awareness.goal,e.radius)&&
+        !this._isTracking(e))
+        .sort((a,b)=>a.id-b.id);
+      // First preserve active valid investigations; a new low-ID request must
+      // not evict a moving investigator and waste its already-computed route.
+      for(const e of investigators){
+        e.awareness.planAge+=.4;
+        const old=prior.get(e.id),goal=e.awareness.goal;
+        if(this._tacticalRoutes.size<2&&old?.role==='investigate'&&distance(old.stimulus,goal)<.3&&
+          routeWaypoint(old,e,(a,b,r)=>this._pathOpen(a,b,r))){this._tacticalRoutes.set(e.id,old);e.awareness.planAge=0;}
+      }
+      investigators.sort((a,b)=>b.awareness.planAge-a.awareness.planAge||a.id-b.id);
+      for(const e of investigators){
+        const goal=e.awareness.goal;
+        if(this._tacticalRoutes.size>=2)break;
+        if(this._tacticalRoutes.has(e.id)||e.awareness.planWait>0||attempted>=2)continue;
+        attempted++;e.awareness.planWait=1.2;e.awareness.planAge=0;
+        let destination=goal;
+        if(!this._walkable(goal.x,goal.z,e.radius)){
+          destination=null;
+          for(let i=0;i<8;i++){const a=i*Math.PI/4,p={x:goal.x+Math.cos(a),z:goal.z+Math.sin(a)};
+            if(this._walkable(p.x,p.z,e.radius)&&this._lineOpen(p,goal,.05)){destination=p;break;}}
+        }
+        if(!destination)continue;
+        const points=this._planTacticalRoute(e,destination);
+        if(points)this._tacticalRoutes.set(e.id,{role:'investigate',stimulus:{...goal},goal:destination,points,cursor:0,player});
+      }
+    }
+    const eligible=e=>!e.dead&&!e.arrival&&!e.action&&!e.stagger&&!e.lameSide&&!e.lostParts&&!e.aiReplanDelay&&
+      !(this.vault.pulse>0&&e.z<VAULT.join)&&distance(e,player)>2.8&&distance(e,player)<12&&
+      (!sensoryAI||(this._isTracking(e)&&!this._tacticalRoutes.has(e.id)));
+    const candidates=this.enemies.filter(eligible).sort((a,b)=>a.id-b.id);
+    const keep=(enemy,role,forecast)=>{
+      const old=prior.get(enemy.id);
+      if(!old||old.role!==role||distance(old.player,player)>=1.2||
+        (role==='intercept'&&(!forecast||distance(old.goal,forecast)>1.2))||
+        reserved.some(p=>distance(p,old.goal)<1.35)||this._tacticalRoutes.size>=MAX_TACTICAL_ROUTES||
+        !routeWaypoint(old,enemy,(a,b,r)=>this._pathOpen(a,b,r)))return false;
+      reserved.push(old.goal);this._tacticalRoutes.set(enemy.id,old);return true;
+    };
+    const assign=(enemy,goal,role)=>{
+      if(!goal||attempted>=MAX_TACTICAL_ROUTES||this._tacticalRoutes.size>=MAX_TACTICAL_ROUTES||reserved.some(p=>distance(p,goal)<1.35))return false;
+      attempted++;
+      const points=this._planTacticalRoute(enemy,goal);
+      if(!points)return false;
+      reserved.push(goal);this._tacticalRoutes.set(enemy.id,{role,goal,points,cursor:0,player});return true;
+    };
+    for(const enemy of candidates){
+      if(!this._interceptors.has(enemy.id)||this._tacticalRoutes.has(enemy.id))continue;
+      if(intelligent&&cutoffs>=MAX_CUTOFFS)continue;
+      const forecast=interceptTarget(enemy,player,sensoryAI?enemy.awareness.observedVelocity:this._playerVelocity,(a,b,r)=>this._pathOpen(a,b,r),false);
+      if(!keep(enemy,'intercept',forecast))assign(enemy,forecast,'intercept');
+    }
+    // Leave most of the horde on relentless ordinary pursuit. Only a small
+    // detachment spreads around cover, and every detour has a cost bound.
+    if(candidates.length<3)return;
+    let flankers=0;
+    const flankOrder=sensoryAI?[...candidates].sort((a,b)=>
+      Number(['stalker','ambusher'].includes(b.aiPersonality))-Number(['stalker','ambusher'].includes(a.aiPersonality))||a.id-b.id):candidates;
+    for(const enemy of flankOrder){
+      if(attempted>=MAX_TACTICAL_ROUTES||flankers>=2)break;
+      if(this._interceptors.has(enemy.id)||!['runner','crawler','shambler'].includes(enemy.type))continue;
+      if(keep(enemy,'flank')){flankers++;continue;}
+      const goal=flankGoal(enemy,player,flankers%2?-1:1,reserved,p=>
+        this._walkable(p.x,p.z,enemy.radius)&&this._lineOpen(player,p,.05));
+      if(assign(enemy,goal,'flank'))flankers++;
+    }
   }
 
   _advanceCreatureAttack(enemy, dt) {
     const action=enemy.action, stepTime=Math.min(dt,enemy.actionTime);
     enemy.actionTime=Math.max(0,enemy.actionTime-dt);
-    if(action==='coil' && !enemy.actionTime) {
+    if(action==='signal'){
+      if(!enemy.actionTime){
+        const report=enemy.signalPoint;enemy.signalPoint=null;enemy.action='recover';enemy.actionTime=.35;
+        let delivered=0;for(const e of this._signalRecipients(enemy))if(receiveSignal(e,report)){this._tacticalRoutes.delete(e.id);delivered++;}
+        this._emit('elitecall',{enemyId:enemy.id,creature:enemy.type,variant:enemy.variant,x:enemy.x,z:enemy.z,delivered});
+      }
+    }else if(action==='stalkhold'){
+      if(!enemy.actionTime||distance(enemy,this.player)<1.25&&this._lineOpen(enemy,this.player,.05)){
+        enemy.action=null;enemy.actionTime=0;this._emit('elitecall',{enemyId:enemy.id,creature:enemy.type,variant:enemy.variant,x:enemy.x,z:enemy.z,delivered:0});
+      }
+    }else if(action==='coil' && !enemy.actionTime) {
       enemy.action='bound'; enemy.actionTime=POUNCE_TIME;
       this._emit('creaturelunge', { enemyId: enemy.id, creature: 'k9', x: enemy.x, z: enemy.z });
     } else if(action==='bound') {
       const step=enemy.boundSpeed*stepTime, dx=Math.sin(enemy.yaw), dz=Math.cos(enemy.yaw);
       const next={x:enemy.x+dx*step,z:enemy.z+dz*step};
+      const from={x:enemy.x,z:enemy.z};
       const clear=this._pathOpen(enemy,next,enemy.radius);
       if(clear) this._move(enemy,dx*step,dz*step,enemy.radius);
-      const touch=distance(enemy,this.player)<.94 && this._lineOpen(enemy,this.player,.06);
+      const contact=this.round>=ADVANCED_AI_ROUND?pounceContact(from,enemy,this.player,enemy.yaw):enemy;
+      const touch=contact&&distance(contact,this.player)<.94&&this._lineOpen(contact,this.player,.06);
       if(touch || !clear || !enemy.actionTime) {
         enemy.action='recover';enemy.actionTime=.64;enemy.specialCooldown=3.6;
         if(touch) {
@@ -781,6 +1197,16 @@ export class Simulation {
       this._emit('attack',{id:enemy.id,creature:'mutant',x:enemy.x,z:enemy.z});
       if(d<SPECIES.mutant.reach+.10 && (d<.05 || (x*Math.sin(enemy.yaw)+z*Math.cos(enemy.yaw))/d>.57) && this._lineOpen(enemy,this.player,.06))
         this._hurt(enemy.weakArm===1?21:SPECIES.mutant.damage,enemy);
+    } else if(action==='swipe' && !enemy.actionTime) {
+      const profile = SPECIES[enemy.type] || SPECIES.shambler;
+      const damageModel = enemy.lostParts ? getAnatomy(enemy) : null;
+      const crawl = damageModel && damageGait(damageModel,enemy).mode==='crawl' && enemy.type!=='crawler';
+      const reach = crawl ? Math.min(profile.reach,1.08) : profile.reach;
+      enemy.action='recover'; enemy.actionTime=MELEE_RECOVERY;
+      enemy.attackTimer=profile.interval; enemy.attackPose=.38;
+      this._emit('attack', {id:enemy.id,creature:enemy.type,x:enemy.x,z:enemy.z});
+      if (attackWithinArc(enemy,this.player,reach) && this._lineOpen(enemy,this.player,.05))
+        this._hurt(Math.ceil(profile.damage*(damageModel?limbAttackScale(damageModel,enemy):1)*(crawl?.78:1)),enemy);
     } else if(action==='recover' && !enemy.actionTime) enemy.action=null;
   }
 
@@ -791,6 +1217,8 @@ export class Simulation {
     this._emit('damage', { amount, health: this.player.health, x: source?.x ?? this.player.x, z: source?.z ?? this.player.z });
     if (this.player.health <= 0) {
       this.phase = 'gameover'; this.reloadTimer = 0;
+      // The fatal tick exits before ordinary end-of-step accounting.
+      this._syncRemaining();
       this._emit('gameover', { round: this.round, kills: this.kills, headshots: this.headshots, elapsed: this.elapsed, points: this.player.points });
     }
     return true;
@@ -875,6 +1303,16 @@ export class Simulation {
     enemy.health = Math.max(0, enemy.health - amount); enemy.hitFlash = 0.14;
     enemy.stagger = Math.max(enemy.stagger, source === 'shotgun' || source === 'melee' ? 0.2 : 0.06);
     const previous=snapshotDamage(enemy);
+    if(amount>0&&enemy.variant){
+      const route=this._tacticalRoutes.get(enemy.id);if(route&&['cutoff','conceal'].includes(route.role))this._tacticalRoutes.delete(enemy.id);
+      if(enemy.action==='signal'||enemy.action==='stalkhold'){
+        enemy.action='recover';enemy.actionTime=.38;enemy.signalPoint=null;enemy.eliteCooldown=8;
+        this._emit('eliteinterrupt',{enemyId:enemy.id,creature:enemy.type,variant:enemy.variant,x:enemy.x,z:enemy.z});
+      }
+    }
+    if (enemy.action === 'swipe' && (source === 'shotgun' || source === 'melee' || headshot)) {
+      enemy.action = 'recover'; enemy.actionTime = .38; enemy.attackTimer = .65;
+    }
     if(contact) {
       recordGunWound(enemy,contact,amount,source);
       const stopBound=enemy.action==='coil' && (contact.region.endsWith('Leg') || contact.region.endsWith('Arm'));
@@ -895,6 +1333,7 @@ export class Simulation {
     this._emit('hit', { id: enemy.id, enemyId: enemy.id, enemy, amount, headshot, contact, position: hitPosition, x: hitPosition.x, y: hitPosition.y, z: hitPosition.z, direction, source, exposure, impactForce:physics?.force||0 });
     if (enemy.health > 0) { this.player.points += 10; return; }
     enemy.dead = true; enemy.deathTime = this.elapsed; enemy.deathAge = 0;
+    this._syncRemaining();
     enemy.headshot = headshot; enemy.deathDirection = direction || { x: 0, y: 0, z: -1 };
     if(physics)enemy.deathFall=chooseDeathFall(enemy,(a,b,r)=>this._pathOpen(a,b,r));
     this.kills++; if (headshot) this.headshots++;
@@ -1083,7 +1522,7 @@ export class Simulation {
     const target = { x: this.player.x, y: this.player.y * 0.65, z: this.player.z };
     const d = Math.hypot(grenade.x - target.x, grenade.y - target.y, grenade.z - target.z);
     if (d < 3.6 && this._blastClear(grenade, target)) this._hurt(Math.ceil(48 * (1 - d / 3.6)), grenade);
-    this._blastBarricades(grenade);
+    if(this.phase!=='gameover')this._blastBarricades(grenade);
   }
 
   _updatePickups(dt) {
@@ -1204,6 +1643,7 @@ export class Simulation {
     const weapon = this.weapon, station = this.nearestStation();
     return {
       phase: this.phase, paused: this.paused, round: this.round, remaining: this.remaining, intermission: this.intermission,
+      director: this.phase==='wave'?this._director?.snapshot()??null:null,
       health: this.player.health, maxHealth: this.player.maxHealth, stamina: this.player.stamina, points: this.player.points,
       ammo: weapon.ammo, reserve: weapon.reserve, magSize: weapon.magSize, weaponId: weapon.id, weaponName: weapon.name, weaponIndex: this.player.weaponIndex,
       upgraded: weapon.upgraded, reloading: this.reloadTimer > 0, reloadProgress: this.reloadTimer > 0 ? 1 - this.reloadTimer / this.reloadDuration : 0,

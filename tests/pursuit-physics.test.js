@@ -448,3 +448,83 @@ test('cosmetic fragments settle above the floor, stay on crates and retire on im
   assert.equal(actors.sparks.length,0);
   actors.dispose();
 });
+
+
+test('round-nine sensory hordes make legal progress in all four authored bunker sectors', () => {
+  let seed=0x5eed1234;
+  const rng=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+  const {sim}=create(productionMap(),rng);
+  for(const [name,x,z] of [['Receiving Hall',0,12],['North Wing',0,-36],['Waterworks',0,-54],['Listening Vault',0,-80]]){
+    sim.reset();
+    const start=sim._closestOpen(x,z,.47);
+    assert.ok(start&&Math.hypot(start.x-x,start.z-z)<5,name+' fixture clearance');
+    Object.assign(sim.player,start,{health:100000,maxHealth:100000});
+    sim.round=8;sim._nextWave();
+    const budget=sim.unspawned;
+    for(let tick=0;tick<125;tick++){
+      if(tick%25===0)sim._recordNoise(sim.player,'pistol');
+      sim.update(.04);
+      const living=sim.enemies.filter(e=>!e.dead);
+      assert.equal(sim.waveSlot+sim.unspawned,budget,name+' spawn accounting');
+      assert.equal(sim.remaining,sim.unspawned+living.length,name+' remaining count');
+      assert.ok(sim._tacticalRoutes.size<=4,name+' tactical cap');
+      for(const e of living){
+        assert.ok(sim._walkable(e.x,e.z,e.radius),name+' enemy clearance');
+        assert.ok(Number.isFinite(e.x+e.z+e.yaw+e.motion),name+' finite movement');
+      }
+    }
+    assert.ok(sim.waveSlot>=3,name+' must produce a real wave');
+    assert.ok(sim.enemies.some(e=>e.awareness&&e.stride>0),name+' must exercise active sensory pursuit');
+  }
+});
+
+
+test('round-eleven director preserves actual bunker wave accounting in all sectors', () => {
+  const {sim}=create(productionMap(),()=>.47);
+  for(const [name,x,z] of [['Receiving Hall',0,12],['North Wing',0,-36],['Waterworks',0,-54],['Listening Vault',0,-80]]){
+    sim.reset();
+    const start=sim._closestOpen(x,z,.47);assert.ok(start&&Math.hypot(start.x-x,start.z-z)<5,name);
+    Object.assign(sim.player,start,{health:100000,maxHealth:100000});
+    sim.round=10;sim._nextWave();
+    assert.ok(sim._director,name+' director enabled');
+    const budget=sim.unspawned;
+    for(let tick=0;tick<225;tick++){
+      if(tick%25===0)sim._recordNoise(sim.player,'pistol');
+      sim.update(.04);
+      const living=sim.enemies.filter(e=>!e.dead);
+      assert.equal(sim.waveSlot+sim.unspawned,budget,name+' wave budget');
+      assert.equal(sim._director.accepted,sim.waveSlot,name+' accepted');
+      assert.equal(sim.remaining,sim.unspawned+living.length,name+' remaining');
+      assert.ok(living.length<=30&&sim._tacticalRoutes.size<=4,name+' bounds');
+      for(const e of living)assert.ok(sim._walkable(e.x,e.z,e.radius),name+' clearance');
+    }
+    assert.ok(sim.waveSlot>=5,name+' spawn progress');
+    assert.ok(sim._director.group>=1,name+' group delivery');
+    assert.ok(sim.enemies.some(e=>e.awareness&&e.stride>0),name+' movement');
+  }
+});
+
+
+test('round-fifteen elite director preserves authored sector collision and resource bounds',()=>{
+  for(const [name,x,z] of [['Receiving Hall',0,12],['North Wing',0,-36],['Waterworks',0,-54],['Listening Vault',0,-80]]){
+    const {sim}=create(productionMap(),()=>.47);
+    const start=sim._closestOpen(x,z,.47);assert.ok(start&&Math.hypot(start.x-x,start.z-z)<5,name);
+    Object.assign(sim.player,start,{health:100000,maxHealth:100000});
+    sim.round=14;sim._nextWave();const budget=sim.unspawned;
+    let sawElite=false;
+    for(let tick=0;tick<300;tick++){
+      if(tick%25===0)sim._recordNoise(sim.player,'pistol');
+      sim.update(.04);
+      const living=sim.enemies.filter(e=>!e.dead),ai=sim.aiSnapshot();
+      sawElite ||= living.some(e=>e.variant);
+      assert.equal(sim.waveSlot+sim.unspawned,budget,name+' wave budget');
+      assert.equal(sim.remaining,sim.unspawned+living.length,name+' remaining');
+      assert.ok(living.length<=30&&ai.routes.length<=4,name+' bounds');
+      assert.ok(ai.routes.filter(r=>r.role==='cutoff'||r.role==='conceal').length<=2);
+      assert.ok(ai.enemies.every(e=>e.observations<=24));
+      for(const e of living)assert.ok(sim._walkable(e.x,e.z,e.radius),name+' clearance');
+      for(const v of ['stalker','warden'])assert.ok(living.filter(e=>e.variant===v).length<=1);
+    }
+    assert.ok(sawElite,name+' elite introduced');assert.ok(sim.waveSlot>=5,name+' spawn progress');
+  }
+});

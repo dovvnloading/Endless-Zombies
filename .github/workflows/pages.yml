@@ -29,6 +29,20 @@ jobs:
         run: npm run check
       - name: Test gameplay simulation
         run: npm test
+      - name: Run paired advanced AI lab
+        run: node scripts/ai-lab.mjs --compare intelligence --round 13,15,35 --seeds 77,91 --seconds 25 > ai-lab.json
+      - name: Extended high-round and long-duration AI lab
+        run: node scripts/ai-lab.mjs --compare intelligence --round 60,100 --seeds 123 --seconds 90 > ai-lab-extended.json
+      - name: Verify staged production build
+        run: npm run build
+      - name: Upload AI validation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-lab-${{ github.sha }}
+          path: |
+            ai-lab.json
+            ai-lab-extended.json
 
   build:
     name: Prepare Pages artifact

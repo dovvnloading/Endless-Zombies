@@ -105,6 +105,34 @@ export function sampleInfectedPose(model, enemy, time = 0, withImpact = true) {
       chest.rx-=tell*.21; head.ry+=tell*.21;
     }
   }
+  if(type==='mutant'&&enemy.awareness?.callPose>0&&!enemy.action){
+    const call=Math.sin(Math.PI*clamp(enemy.awareness.callPose/.65,0,1));
+    jaw.rx+=.48*call;head.rx-=.27*call;chest.rx-=.10*call;
+  }
+  if (enemy.awareness?.state === 'ambush' && !enemy.action && type==='crawler') {
+    // Settle into a tense, quiet low pose without changing the body radius.
+    head.rx+=.13;jaw.rx*=.5;chest.rx+=.07;
+  }
+  if(enemy.action==='signal'&&type==='mutant'){
+    const lift=clamp(1-enemy.actionTime/.85,0,1);
+    p('rightArm').rx=-.35-2.15*lift;p('rightArm').rz=-.25-.40*lift;
+    p('rightForearm').rx=-.3-.45*lift;head.rx-=.20*lift;jaw.rx+=.55*lift;
+  }else if(enemy.action==='stalkhold'&&type==='runner'){
+    chest.rx+=.25;root.y-=.06;head.rx-=.16;head.ry+=.18*Math.sin(t*3);
+    p('leftArm').rx+=.25;p('rightArm').rx+=.25;
+  }
+  if (enemy.action === 'swipe') {
+    const tell = clamp(1-enemy.actionTime/(enemy.actionDuration || .35),0,1);
+    // Pull back before release. Both the renderer and analytic hit volumes
+    // sample these same joints, so the windup is physical, not cosmetic.
+    if (type === 'k9') { root.y -= .09*tell; chest.rx += .18*tell; jaw.rx += .30*tell; }
+    else if (type === 'crawler') { chest.rx -= .16*tell; head.rx -= .16*tell; jaw.rx += .26*tell; }
+    else {
+      chest.ry -= .38*tell; chest.rx -= .12*tell;
+      p('rightArm').rx += .70*tell; p('rightForearm').rx -= .62*tell;
+      jaw.rx += .22*tell;
+    }
+  }
   if(enemy.lostParts){
     const gait=damageGait(model,enemy);
     if(type==='k9'&&gait.mode==='low'){
