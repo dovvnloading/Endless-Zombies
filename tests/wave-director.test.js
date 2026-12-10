@@ -6,7 +6,7 @@ import { WaveDirector, DIRECTOR_ROUND, DIRECTOR_CAPS, MAX_RELIEF_EXTENSION, enco
 const seeded=seed=>()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
 function setup(overrides={},options={}){
   const events=[];
-  const sim=new Simulation({random:seeded(77),directorSeed:0,onEvent:e=>events.push(e),world:{
+  const sim=new Simulation({random:seeded(77),directorSeed:0,authoredEncounters:false,onEvent:e=>events.push(e),world:{
     bounds:{minX:-20,maxX:20,minZ:-20,maxZ:20},obstacles:[],stations:[],playerStart:{x:0,z:0},
     spawnPoints:[{x:-12,z:0},{x:12,z:0},{x:0,z:-12},{x:0,z:12}],...overrides},...options});
   sim.start();sim.round=DIRECTOR_ROUND-1;sim._nextWave();return {sim,events};

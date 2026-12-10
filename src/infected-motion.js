@@ -113,7 +113,13 @@ export function sampleInfectedPose(model, enemy, time = 0, withImpact = true) {
     // Settle into a tense, quiet low pose without changing the body radius.
     head.rx+=.13;jaw.rx*=.5;chest.rx+=.07;
   }
-  if(enemy.action==='signal'&&type==='mutant'){
+  if(enemy.action==='reinforce'&&model.warden){
+    const raise=Math.min(1,clamp(1-enemy.actionTime/(enemy.actionDuration||1.35),0,1)*4);
+    p('rightArm').rx=-.70-raise*1.62;p('leftArm').rx=-.80-raise*1.62;
+    p('rightArm').rz=-.18-raise*.40;p('leftArm').rz=.18+raise*.40;
+    p('rightForearm').rx=-.30-raise*.62;p('leftForearm').rx=-.30-raise*.62;
+    chest.rx-=raise*.12;head.rx-=raise*.24;jaw.rx+=raise*.42;
+  }else if(enemy.action==='signal'&&type==='mutant'){
     const lift=clamp(1-enemy.actionTime/.85,0,1);
     p('rightArm').rx=-.35-2.15*lift;p('rightArm').rz=-.25-.40*lift;
     p('rightForearm').rx=-.3-.45*lift;head.rx-=.20*lift;jaw.rx+=.55*lift;
