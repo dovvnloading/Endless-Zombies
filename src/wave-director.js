@@ -143,14 +143,14 @@ export class AuthoredWaveDirector extends WaveDirector{
   ready(){return true;}
   advance(slot,timer,dt,alive){
     const schedule=this.horde.advanceSchedule(slot,timer,dt,alive);
-    this.phase=this.horde.view(slot,schedule.timer,alive).phase;
+    const view=this.horde.view(slot,schedule.timer,alive);this.phase=view.phase;this.group=view.group-1;
     return schedule;
   }
   accept(position,enemies,player,canThreaten){
     this.accepted++;this.consecutiveFailures=0;
     this.recent.push({x:position.x,z:position.z});if(this.recent.length>3)this.recent.shift();
     const timer=this.horde.afterSpawn(this.accepted,position,enemies,player,canThreaten);
-    this.phase=this.horde.view(this.accepted,timer,enemies.filter(e=>!e.dead).length).phase;
+    const view=this.horde.view(this.accepted,timer,enemies.filter(e=>!e.dead).length);this.phase=view.phase;this.group=view.group-1;
     return timer;
   }
   view(slot,timer,alive){return this.horde.view(slot,timer,alive);}

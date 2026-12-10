@@ -1,3 +1,5 @@
+> **Integration note (PR #78 + #82):** This document describes the original authored encounter design. The integrated implementation retains the main branch's sensory and tactical navigation modules (enemy-perception, tactical-navigation and advanced-infected), rather than the separate global-velocity lane planner or InfectedPerception class described historically below. The production scheduler uses AuthoredWaveDirector, with WaveDirector retained as an explicit comparison mode. Milestone brute Wardens use the `reinforce` action; ordinary mutant Wardens use the local sighting-report `signal` action on other rounds. Refer to ENEMY-AI-V2.md and the integrated regression suite for current behavior and limitations.
+
 # DEAD SIGNAL — Horde Director
 ## Feature brief
 Turn the endless survival loop into authored encounters with cadence, readable threats and brief recovery opportunities, without adding asset dependencies, changing enemy health/damage or replacing the existing renderer and AI. Numerical tuning is an initial design choice, not measured player balance.
