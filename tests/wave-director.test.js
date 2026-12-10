@@ -103,3 +103,12 @@ test('old rounds and explicit baseline mode preserve the original scheduler',()=
   assert.equal(sim.waveSlot,1);assert.ok(sim.spawnTimer>0&&sim.spawnTimer<=.55);
   sim.reset();sim.start();sim.round=9;sim._nextWave();assert.equal(sim._director,null);
 });
+
+test('a directed wave prefers a safe connected alternate anchor over a close regional fallback',()=>{
+  const {sim}=setup({bounds:{minX:-18,maxX:18,minZ:-90,maxZ:18},playerStart:{x:0,z:-60},
+    spawnPoints:[{x:0,z:-58},{x:0,z:-72,vault:true}]});
+  sim.spawnTimer=0;sim.update(.04);
+  const enemy=sim.enemies.find(e=>!e.dead);assert.ok(enemy);
+  assert.ok(Math.hypot(enemy.x-sim.player.x,enemy.z-sim.player.z)>5);
+  assert.ok(enemy.z<-65);
+});

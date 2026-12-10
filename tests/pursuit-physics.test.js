@@ -477,3 +477,29 @@ test('round-nine sensory hordes make legal progress in all four authored bunker 
     assert.ok(sim.enemies.some(e=>e.awareness&&e.stride>0),name+' must exercise active sensory pursuit');
   }
 });
+
+
+test('round-eleven director preserves actual bunker wave accounting in all sectors', () => {
+  const {sim}=create(productionMap(),()=>.47);
+  for(const [name,x,z] of [['Receiving Hall',0,12],['North Wing',0,-36],['Waterworks',0,-54],['Listening Vault',0,-80]]){
+    sim.reset();
+    const start=sim._closestOpen(x,z,.47);assert.ok(start&&Math.hypot(start.x-x,start.z-z)<5,name);
+    Object.assign(sim.player,start,{health:100000,maxHealth:100000});
+    sim.round=10;sim._nextWave();
+    assert.ok(sim._director,name+' director enabled');
+    const budget=sim.unspawned;
+    for(let tick=0;tick<225;tick++){
+      if(tick%25===0)sim._recordNoise(sim.player,'pistol');
+      sim.update(.04);
+      const living=sim.enemies.filter(e=>!e.dead);
+      assert.equal(sim.waveSlot+sim.unspawned,budget,name+' wave budget');
+      assert.equal(sim._director.accepted,sim.waveSlot,name+' accepted');
+      assert.equal(sim.remaining,sim.unspawned+living.length,name+' remaining');
+      assert.ok(living.length<=30&&sim._tacticalRoutes.size<=4,name+' bounds');
+      for(const e of living)assert.ok(sim._walkable(e.x,e.z,e.radius),name+' clearance');
+    }
+    assert.ok(sim.waveSlot>=5,name+' spawn progress');
+    assert.ok(sim._director.group>=1,name+' group delivery');
+    assert.ok(sim.enemies.some(e=>e.awareness&&e.stride>0),name+' movement');
+  }
+});

@@ -18,20 +18,23 @@ export function labArena(){
   ],stations:[],playerStart:{x:-5,z:11,yaw:0},
     spawnPoints:[{x:-15,z:-15},{x:15,z:-15},{x:-15,z:15},{x:15,z:15},{x:-5,z:-15},{x:5,z:15},{x:15,z:6},{x:-15,z:6}]};
 }
-const loop=[{x:-5,z:11},{x:-5,z:-12},{x:5,z:-12},{x:5,z:11}];
+const loop=[{x:-4,z:11},{x:-4,z:-13},{x:4,z:-13},{x:4,z:11}];
 const doorway=[{x:-12.5,z:-6},{x:-12.5,z:-13},{x:-12.5,z:-6}];
-export function runScenario({scenario='camper',seed=77,round=11,seconds=30,directorEnabled=true,world=labArena()}={}){
+export function runScenario({scenario='camper',seed=77,round=11,seconds=30,directorEnabled=true,loadout='standard',world=labArena()}={}){
   if(!SCENARIOS.includes(scenario))throw Error('unknown scenario: '+scenario);
+  if(!['standard','upgraded'].includes(loadout))throw Error('unknown loadout: '+loadout);
   if(!Number.isFinite(seconds)||seconds<=0||seconds>300)throw Error('invalid duration');
   const counts={spawn:0,kill:0,damage:0,attack:0,shoot:0,hit:0,meleetell:0,creaturetell:0,roundclear:0};
   const species={},phases={},approaches=new Set(),stalls=new Set();
   let damage=0,firstContact=null,deathTime=null,clearTime=null,previousPhase=null,sim;
+  const spawnGaps=[];let lastSpawn=null;
   let attemptedMotion=0,blockedMotion=0,routeSearches=0,spawnAttempts=0;
   sim=new Simulation({world,random:seededRandom(seed),directorSeed:seed,directorEnabled,
     onEvent:e=>{
       if(e.type in counts)counts[e.type]++;
       if(e.type==='spawn'){
         species[e.enemy.type]=(species[e.enemy.type]||0)+1;
+        if(lastSpawn!=null)spawnGaps.push(sim.elapsed-lastSpawn);lastSpawn=sim.elapsed;
         const a=Math.atan2(e.z-sim.player.z,e.x-sim.player.x);
         approaches.add(Math.floor((a+Math.PI)/(Math.PI/2))%4);
       }
@@ -44,8 +47,10 @@ export function runScenario({scenario='camper',seed=77,round=11,seconds=30,direc
   // Same finite test loadout for every condition; no invulnerability, free
   // refills, forced kills, or damage changes during a run.
   sim.weapons[1].owned=true;sim.player.weaponIndex=1;
-  const weapon=sim.weapon;weapon.upgraded=true;weapon.damage*=1.85;
-  weapon.magSize+=16;weapon.ammo=weapon.magSize;weapon.reserve=weapon.maxReserve;
+  const weapon=sim.weapon;
+  if(loadout==='upgraded'){weapon.upgraded=true;weapon.damage*=1.85;weapon.magSize+=16;}
+  weapon.ammo=weapon.magSize;weapon.reserve=weapon.maxReserve;
+  if(scenario==='runner'||scenario==='ghost')Object.assign(sim.player,loop[0]);
   if(scenario==='cornered')Object.assign(sim.player,{x:-16,z:16});
   if(scenario==='doorway')Object.assign(sim.player,{x:-12.5,z:-6});
   sim._nextWave();
@@ -63,7 +68,7 @@ export function runScenario({scenario='camper',seed=77,round=11,seconds=30,direc
   sim._planTacticalRoute=(...args)=>{routeSearches++;return oldPlan(...args);};
   sim._spawnEnemy=(...args)=>{spawnAttempts++;return oldSpawn(...args);};
   let routeIndex=0,maxAlive=0,nearSum=0,nearPeak=0,samples=0,minDistance=Infinity,phaseChanges=0;
-  let invalidPositions=0,accountingErrors=0,steps=0;
+  let invalidPositions=0,accountingErrors=0,steps=0,waypointVisits=0,travelled=0,playerMoveSteps=0,playerBlockedSteps=0;
   const start={x:sim.player.x,z:sim.player.z};
   const dt=.04;
   for(let t=0;t<seconds-1e-8&&sim.phase==='wave';t+=dt){
@@ -74,7 +79,7 @@ export function runScenario({scenario='camper',seed=77,round=11,seconds=30,direc
     let goal=null,sprint=false;
     if(scenario==='runner'||scenario==='ghost'||scenario==='doorway'){
       const route=scenario==='doorway'?doorway:loop;
-      if(distance(sim.player,route[routeIndex])<.65)routeIndex=(routeIndex+1)%route.length;
+      if(distance(sim.player,route[routeIndex])<.65){routeIndex=(routeIndex+1)%route.length;waypointVisits++;}
       goal=route[routeIndex];sprint=scenario==='runner';
     }else if(scenario==='cornered'&&d<3.2){goal={x:-5,z:11};sprint=true;}
     else if(scenario==='aggressor'&&closest&&d>2.5){goal=closest;}
@@ -96,7 +101,10 @@ export function runScenario({scenario='camper',seed=77,round=11,seconds=30,direc
       sim.melee();yaw=sim.player.yaw;
     }
     if(sim.weapon.ammo===0&&!sim.reloadTimer)sim.reload();
+    const previous={x:sim.player.x,z:sim.player.z};
     sim.update(Math.min(dt,seconds-t),{yaw,forward,strafe,sprint:sprint&&sim.player.stamina>15,aim:scenario==='ghost'});
+    const moved=distance(sim.player,previous);travelled+=moved;
+    if(forward||strafe){playerMoveSteps++;if(moved<.005)playerBlockedSteps++;}
     steps++;
     const active=sim.enemies.filter(e=>!e.dead),near=active.filter(e=>e.arrival<=0&&distance(e,sim.player)<6).length;
     const nearest=active.filter(e=>e.arrival<=0).reduce((n,e)=>Math.min(n,distance(e,sim.player)),Infinity);
@@ -112,7 +120,7 @@ export function runScenario({scenario='camper',seed=77,round=11,seconds=30,direc
       if(e.aiStall>0)stalls.add(e.id);
     }
   }
-  return {scenario,seed,round,director:directorEnabled,encounter:sim._director?.profile.id??'fixed',
+  return {scenario,seed,round,loadout,director:directorEnabled,encounter:sim._director?.profile.id??'fixed',
     outcome:sim.phase==='gameover'?'death':sim.phase==='intermission'?'clear':'timeout',
     duration:round2(sim.elapsed),deathTime:deathTime==null?null:round2(deathTime),clearTime:clearTime==null?null:round2(clearTime),
     budget,spawned:counts.spawn,remaining:sim.remaining,unspawned:sim.unspawned,rejected:spawnAttempts-counts.spawn,
@@ -121,5 +129,8 @@ export function runScenario({scenario='camper',seed=77,round=11,seconds=30,direc
     minDistance:Number.isFinite(minDistance)?round2(minDistance):null,meanNearby:round2(nearSum/Math.max(1,samples)),
     peakNearby:nearPeak,maxAlive,approachSectors:approaches.size,blockedMotionPercent:round2(100*blockedMotion/Math.max(1,attemptedMotion)),
     distinctStalled:stalls.size,routeSearches,phaseChanges,phases:Object.fromEntries(Object.entries(phases).map(([k,v])=>[k,round2(v)])),
-    species,invalidPositions,accountingErrors,steps,displacement:round2(distance(start,sim.player))};
+    species,invalidPositions,accountingErrors,steps,displacement:round2(distance(start,sim.player)),
+    travelled:round2(travelled),waypointVisits,playerBlockedPercent:round2(100*playerBlockedSteps/Math.max(1,playerMoveSteps)),
+    meanSpawnGap:spawnGaps.length?round2(spawnGaps.reduce((a,b)=>a+b,0)/spawnGaps.length):null,
+    maxSpawnGap:spawnGaps.length?round2(Math.max(...spawnGaps)):null};
 }

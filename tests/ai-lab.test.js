@@ -19,3 +19,10 @@ test('lab results are deterministic for a repeated seed and no combat is fabrica
   assert.equal(a.shots,0);assert.equal(a.kills,0);
   assert.ok(a.displacement>0);
 });
+
+test('runner fixture really traverses the authored loop rather than holding against a wall',()=>{
+  const r=runScenario({scenario:'runner',seed:77,seconds:12,directorEnabled:false,loadout:'upgraded'});
+  assert.ok(r.travelled>30);
+  assert.ok(r.waypointVisits>=3);
+  assert.ok(r.playerBlockedPercent<5);
+});

@@ -573,6 +573,13 @@ export class Simulation {
     let points = candidates(nearby.length ? nearby : this.world.spawnPoints);
     if (!points.length && nearby.length && nearby.length < this.world.spawnPoints.length)
       points = candidates(this.world.spawnPoints);
+    // Late directed encounters prefer a legal non-close arrival elsewhere
+    // over a cramped regional fallback. If none exists, retain the warned
+    // fallback instead of losing the wave slot.
+    if(this._director&&points.length&&!points.some(p=>distance(p,this.player)>5)&&nearby.length<this.world.spawnPoints.length){
+      const alternate=candidates(this.world.spawnPoints).filter(p=>distance(p,this.player)>5);
+      if(alternate.length)points=alternate;
+    }
     if (!points.length) return null;
     // The concealment cone is horizontal; looking up or down must not turn
     // a forward arrival into an instantaneous offscreen spawn.
