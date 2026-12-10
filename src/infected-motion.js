@@ -105,6 +105,10 @@ export function sampleInfectedPose(model, enemy, time = 0, withImpact = true) {
       chest.rx-=tell*.21; head.ry+=tell*.21;
     }
   }
+  if(type==='mutant'&&enemy.awareness?.callPose>0&&!enemy.action){
+    const call=Math.sin(Math.PI*clamp(enemy.awareness.callPose/.65,0,1));
+    jaw.rx+=.48*call;head.rx-=.27*call;chest.rx-=.10*call;
+  }
   if (enemy.awareness?.state === 'ambush' && !enemy.action && type==='crawler') {
     // Settle into a tense, quiet low pose without changing the body radius.
     head.rx+=.13;jaw.rx*=.5;chest.rx+=.07;

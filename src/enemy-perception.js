@@ -34,7 +34,8 @@ export function personalityFor(enemy){
 export function personalityProfile(enemy){return traits[enemy.aiPersonality]||traits[personalityFor(enemy)];}
 export function createAwareness(enemy){
   return {state:'listen',lastKnown:null,goal:null,blind:0,everDetected:false,scan:(enemy.id%5)*.025,
-    lastNoise:0,searchStep:0,ambushLeft:0,ambushCooldown:0,surge:0,callCooldown:0,planWait:0,pace:0,clock:0};
+    lastNoise:0,searchStep:0,ambushLeft:0,ambushCooldown:0,surge:0,callCooldown:0,callPose:0,
+    planWait:0,pace:0,clock:0,rallyTime:0};
 }
 export function canSeePlayer(enemy,player,powered,clear){
   const [range,cone]=eyes[enemy.type]||eyes.shambler;
@@ -81,6 +82,8 @@ export function advanceAwareness(enemy,dt,{player,powered,now,noises,visionClear
   enemy.aiPersonality ||= personalityFor(enemy);
   const s=enemy.awareness ||= createAwareness(enemy),trait=personalityProfile(enemy);
   s.clock+=dt;s.blind+=dt;s.scan-=dt;
+  s.rallyTime=s.state==='rally'?s.rallyTime+dt:0;
+  s.callPose=Math.max(0,s.callPose-dt);
   s.ambushCooldown=Math.max(0,s.ambushCooldown-dt);
   s.surge=Math.max(0,s.surge-dt);s.callCooldown=Math.max(0,s.callCooldown-dt);
   s.planWait=Math.max(0,s.planWait-dt);
@@ -94,16 +97,25 @@ export function advanceAwareness(enemy,dt,{player,powered,now,noises,visionClear
   const sees=canSeePlayer(enemy,player,powered,visionClear);
   const heard=bestHeardNoise(enemy,noises,now,hearingClear);
   if(sees){
-    s.state='track';s.lastKnown=point(player);s.goal=point(player);s.blind=0;s.everDetected=true;s.searchStep=0;
+    s.state='track';s.lastKnown=point(player);s.goal=point(player);s.blind=0;s.everDetected=true;s.searchStep=0;s.rallyTime=0;
     if(wasAmbushing){s.surge=.8;s.ambushLeft=0;}
     return !wasTracking;
   }
   const timeout=cleanup?2.5:s.everDetected?trait.memory:1.25;
-  if(s.blind>=timeout){s.state='rally';s.goal=null;s.ambushLeft=0;return false;}
+  // Fresh sound can start another bounded investigation after a period of
+  // fallback pursuit. During cleanup, fallback persists until visual contact.
+  if(s.state==='rally'){
+    if(!cleanup&&heard&&(!s.everDetected||s.rallyTime>=2.5)){
+      s.state='investigate';s.blind=0;s.rallyTime=0;
+    }else return false;
+  }else if(s.blind>=timeout&&!(heard&&!s.everDetected&&!cleanup)){
+    s.state='rally';s.goal=null;s.ambushLeft=0;s.rallyTime=0;return false;
+  }
   if(wasTracking){s.state='investigate';s.goal=s.lastKnown&&point(s.lastKnown);}
   // While hidden, sounds point to their actual source (a grenade can distract).
-  // They do not reset time since visual contact and cannot hold the wave forever.
+  // Repeated stimuli do not indefinitely renew the current search budget.
   if(heard){
+    if(!s.everDetected&&!cleanup)s.blind=0;
     s.lastKnown=point(heard);s.goal=point(heard);s.everDetected=true;s.searchStep=0;
     if(!wasAmbushing||dist(enemy,heard)<3){s.state='investigate';s.ambushLeft=0;}
   }
