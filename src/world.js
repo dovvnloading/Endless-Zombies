@@ -10,6 +10,7 @@ import { buildAftermath } from './bunker-aftermath.js';
 import { buildWeathering } from './environment-weathering.js';
 import { buildFreightMacro, buildTransmitterMacro, buildPumpMacro } from './environment-macro.js';
 import { buildFreightLandmarks, buildTransmitterLandmarks, buildPumpLandmarks } from './environment-landmarks.js';
+import { buildFreightDressing, buildTransmitterDressing, buildPumpDressing } from './environment-dressing.js';
 import { buildReceivingHall, lightReceivingHall, receivingMaterials } from './receiving-hall.js';
 
 // Original procedural environment. No asset downloads or runtime dependencies.
@@ -144,6 +145,7 @@ export class BunkerWorld {
     buildFreightDetails(this);
     buildFreightMacro(this);
     buildFreightLandmarks(this);
+    buildFreightDressing(this);
     const decalReceivers = [];
     this._flushBatches(decalReceivers);
     buildNorthWing(this);
@@ -154,6 +156,8 @@ export class BunkerWorld {
     buildPumpMacro(this);
     buildTransmitterLandmarks(this);
     buildPumpLandmarks(this);
+    buildTransmitterDressing(this);
+    buildPumpDressing(this);
     this._flushBatches(decalReceivers);
     for(const sector of ['freight','transmitter','pump']) buildWeathering(this,sector,decalReceivers);
     this._lighting();

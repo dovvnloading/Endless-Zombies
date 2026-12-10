@@ -7,6 +7,7 @@ import { buildArchiveDetails } from './environment-details.js';
 import { buildWeathering } from './environment-weathering.js';
 import { buildArchiveMacro } from './environment-macro.js';
 import { buildArchiveLandmarks } from './environment-landmarks.js';
+import { buildArchiveDressing } from './environment-dressing.js';
 
 const tau=Math.PI*2;
 // One lamp holds the receiver horn, two mark the lathes and one the rear
@@ -339,6 +340,7 @@ export function assembleVault(w){
   buildArchiveDetails(w);
   buildArchiveMacro(w);
   buildArchiveLandmarks(w);
+  buildArchiveDressing(w);
   const receivers=[];
   w._flushBatches(receivers);
   buildWeathering(w,'archive',receivers);

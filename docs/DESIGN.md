@@ -12,6 +12,8 @@ The upper architecture carries sector-specific machinery: hollow extraction trun
 
 A further site-scale landmark pass dresses the exposed roof with broken concrete and reinforcement, extends two original exterior silhouettes into braced exhaust stacks, and adds shuttered observation panels, below-floor pump intakes and explicitly sealed isolation doors on solid walls. These fixtures register primary projectile surfaces while preserving all movement routes and original portals; their warning signs are not interactable stations.
 
+A dense secondary dressing layer distributes period electrical disconnects, inspection hatches, louvers, meter banks, supply cabinets, terminal strips and acoustic jacks across the existing wall and partition faces. Workshop trays, oil tins and kits sit on authored furniture, shallow service covers sit on paved aisles, and rail fasteners, column plates, reservoir railing fittings and archive shelf reinforcement give the larger structures smaller-scale construction detail. The layer uses the original materials and instancing without new motion, lighting, assets or layout RNG.
+
 The visual brief is detailed voxel construction with cinematic materials and lighting. Voxel geometry gives the world, enemies, weapons, and fragments a consistent identity. This release does not promise photorealism or the production scale of a commercial AAA game. It provides a complete playable survival loop and an extensible foundation for further authored content.
 
 No proprietary game maps, characters, sound recordings, branding, or engine code are included.
