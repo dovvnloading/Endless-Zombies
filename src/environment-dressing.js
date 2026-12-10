@@ -44,8 +44,13 @@ function disconnect(w,b,index){
   for(let i=0;i<3;i++){
     const u=-.18+i*.18;
     b(u,.055,.141,.13,.17,.028,a.seal,.84);
-    b(u,.055,.159,.075,.095,.012,a.dial,.70+(i%2)*.13);
-    b(u,.055,.166,.027,.065,.008,a.oxide,.83);
+    if((index+i*3)%7===0){
+      b(u,.055,.159,.075,.095,.012,a.oxide,.72);
+      for(const s of [-1,1])b(u+s*.018,.03,.168,.013,.027,.012,a.brass,.80);
+    }else{
+      b(u,.055,.159,.075,.095,.012,a.dial,.70+(i%2)*.13);
+      b(u,.055,.166,.027,.065,.008,a.oxide,.83);
+    }
   }
   b(.12,-.21,.154,.21,.24,.045,a.iron,.82);
   b(.12,-.18,.191,.052,.21,.070,a.brass,.88);
@@ -80,8 +85,13 @@ function louvre(w,b,index){
   rim(b,a,1.18,.68,.115);
   for(let i=0;i<7;i++){
     const y=-.225+i*.075;
-    b(0,y,.130,1.00,.044,.095,a.iron,.66+((i+index)%4)*.07);
-    b(0,y+.018,.183,1.00,.012,.017,a.worn,.70+(i%3)*.07);
+    // A few slats were torn away or broken short. The dark backing remains.
+    if(index%3===1&&i===2)continue;
+    const broken=index%3===2&&i===3,width=broken?.66:1.00;
+    const u=broken?-.17:0;
+    b(u,y,.130,width,.044,.095,a.iron,.66+((i+index)%4)*.07);
+    b(u,y+.018,.183,width,.012,.017,a.worn,.70+(i%3)*.07);
+    if(broken)b(.35,y-.018,.132,.13,.038,.077,a.oxide,.76);
   }
   corners(b,a,1.15,.65,.158);
   for(const u of [-.28,.28])b(u,.355,.045,.13,.085,.055,a.oxide,.83);
@@ -94,12 +104,19 @@ function meterBank(w,b,index){
   corners(b,a,.96,.60,.147);
   for(const [i,u] of [-.30,0,.30].entries()){
     b(u,.105,.145,.235,.245,.043,a.oxide,.82);
-    b(u,.105,.172,.19,.20,.018,a.dial,.79+(i%2)*.11);
-    for(let j=0;j<5;j++)
-      b(u-.067+j*.033,.166-(j%2)*.007,.184,.009,.024,.006,a.seal,.88);
-    // Stepped needle silhouette in a different parked reading per meter.
-    for(let j=0;j<4;j++)
-      b(u+(i-1)*j*.011,.05+j*.028,.185,.013,.033,.008,a.seal,.85);
+    if((index+i*2)%9===0){
+      b(u,.105,.172,.19,.20,.018,a.seal,.88);
+      b(u,.085,.185,.055,.036,.012,a.brass,.76);
+      b(u,.13,.185,.018,.072,.012,a.worn,.78);
+    }else{
+      b(u,.105,.172,.19,.20,.018,a.dial,.79+(i%2)*.11);
+      for(let j=0;j<5;j++)
+        b(u-.067+j*.033,.166-(j%2)*.007,.184,.009,.024,.006,a.seal,.88);
+      // Vary each dead gauge's reading instead of repeating identical faces.
+      const lean=((index*7+i*3)%5-2)*.009;
+      for(let j=0;j<4;j++)
+        b(u+lean*j,.05+j*.028,.185,.013,.033,.008,a.seal,.85);
+    }
     b(u,-.11,.153,.145,.080,.046,a.iron,.82);
     b(u,-.115,.183,.075,.048,.020,a.brass,.85);
   }
@@ -114,8 +131,9 @@ function supplyCabinet(w,b,index){
   corners(b,a,.70,.91,.164);
   // Enamel inset, faded cross-like inventory motif, latch and hinge plates.
   b(0,.12,.143,.48,.40,.025,a.dial,.80);
+  // Non-overlapping arms avoid coplanar double surfaces at the center.
   b(0,.12,.161,.26,.056,.010,w.mat.red,.85);
-  b(0,.12,.161,.056,.26,.010,w.mat.red,.85);
+  for(const s of [-1,1])b(0,.12+s*.079,.161,.056,.102,.010,w.mat.red,.85);
   nameplate(b,a,0,-.20,.147,.36,index);
   for(const v of [-.28,.28])b(-.32,v,.153,.15,.11,.052,a.iron,.80);
   b(.29,-.07,.177,.09,.20,.073,a.brass,.82);
@@ -173,16 +191,16 @@ export const DRESSING_WALLS=Object.freeze({
     [-6.22,1.92,-33.30,'x',-1,'meterBank'],
     [8.44,1.76,-24.05,'x',-1,'disconnect'],[8.44,1.45,-28.55,'x',-1,'hatch'],
     [8.44,1.63,-33.10,'x',-1,'disconnect'],[8.44,1.84,-38.30,'x',-1,'terminalStrip'],
-    [-4.25,3.92,-39.974,'z',1,'louvre'],[4.75,3.92,-39.974,'z',1,'meterBank']
+    [-4.25,3.92,-39.974,'z',1,'louvre'],[5.65,4.64,-39.974,'z',1,'meterBank']
   ],
   pump:[
-    [-13.992,2.25,-45.55,'x',1,'terminalStrip'],[-13.992,2.07,-50.65,'x',1,'disconnect'],
+    [-13.992,4.54,-43.65,'x',1,'terminalStrip'],[-13.992,2.07,-50.65,'x',1,'disconnect'],
     [-13.992,1.98,-55.1,'x',1,'meterBank'],[-13.992,2.0,-59.65,'x',1,'hatch'],
     [-13.992,3.12,-60.75,'x',1,'louvre'],
     [8.492,2.13,-44.9,'x',-1,'meterBank'],[8.492,1.18,-51.25,'x',-1,'hatch'],
     [8.492,1.18,-55.9,'x',-1,'disconnect'],[8.492,1.25,-59.3,'x',-1,'meterBank'],
     [8.492,3.04,-59.7,'x',-1,'terminalStrip'],
-    [-2.0,1.58,-40.452,'z',-1,'hatch'],[.20,2.10,-40.452,'z',-1,'disconnect'],
+    [-.95,2.15,-40.452,'z',-1,'hatch'],[.20,2.10,-40.452,'z',-1,'disconnect'],
     [-6.85,1.95,-62.80,'z',1,'terminalStrip'],[7.45,1.70,-62.80,'z',1,'hatch']
   ],
   archive:[
@@ -195,16 +213,18 @@ export const DRESSING_WALLS=Object.freeze({
     [-8.22,1.78,-93.04,'x',-1,'acousticJack'],[-8.22,1.78,-88.92,'x',-1,'acousticJack'],
     [7.58,1.78,-95.10,'x',-1,'acousticJack'],[7.58,1.78,-90.98,'x',-1,'acousticJack'],
     [8.22,1.78,-93.04,'x',1,'acousticJack'],[8.22,1.78,-88.92,'x',1,'acousticJack'],
-    [-17.507,1.98,-67.40,'x',1,'disconnect'],[-17.507,2.1,-76.95,'x',1,'meterBank'],
-    [-17.507,1.90,-83.25,'x',1,'terminalStrip'],[-17.507,1.96,-94.10,'x',1,'hatch'],
-    [17.507,1.93,-67.40,'x',-1,'terminalStrip'],[17.507,1.90,-76.65,'x',-1,'meterBank'],
+    [-17.507,1.98,-67.40,'x',1,'disconnect'],[-17.507,2.1,-75.05,'x',1,'meterBank'],
+    [-17.507,1.90,-81.95,'x',1,'terminalStrip'],[-17.507,1.96,-94.10,'x',1,'hatch'],
+    [17.507,1.93,-67.40,'x',-1,'terminalStrip'],[17.507,1.90,-75.45,'x',-1,'meterBank'],
     [17.507,1.95,-85.0,'x',-1,'disconnect'],[17.507,1.96,-92.15,'x',-1,'acousticJack']
   ]
 });
 
+export function buildMountedFixture(w,[x,y,z,axis,normal,type],index){
+  wallTypes[type](w,face(w,axis,x,y,z,normal),index);
+}
 function walls(w,sector){
-  DRESSING_WALLS[sector].forEach(([x,y,z,axis,normal,type],i)=>
-    wallTypes[type](w,face(w,axis,x,y,z,normal),i));
+  DRESSING_WALLS[sector].forEach((anchor,i)=>buildMountedFixture(w,anchor,i));
 }
 
 // Small industrial crates, oil tins and workshop trays sit on the original

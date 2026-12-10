@@ -98,8 +98,8 @@ export function weatheringPixels(){
   return {pixels,width:WIDTH,height:HEIGHT};
 }
 
-// Only actual paved slab tops receive floor transfers. The thicknesses come
-// from each sector's pavement builder, not from the underlying collision slab.
+// Receivers are supplied by the world's actual pavement material batch.
+// Thickness and height checks additionally guard against unrelated slabs.
 const floorThickness={freight:.10,transmitter:.042,pump:.035,archive:.028};
 const bounds={freight:[-22,22],transmitter:[-40,-22],pump:[-63,-40],archive:[-104,-63]};
 export function weatheringGeometry(sector,receivers){
@@ -121,7 +121,7 @@ export function weatheringGeometry(sector,receivers){
     const c=Math.cos(heading),s=Math.sin(heading);
     for(let i=0;i<count;i++){
       const side=i%2?.15:-.15,advance=i*.56;
-      floor(TREAD,x+side*c+advance*s,z+side*s-advance*c,.28,.46,heading+.08*(i%2?1:-1),!!(i%2));
+      floor(TREAD,x+side*c+advance*s,z+side*s-advance*c,.28,.46,-heading+.08*(i%2?1:-1),!!(i%2));
     }
   };
   if(sector==='freight'){
@@ -180,6 +180,7 @@ export function weatheringGeometry(sector,receivers){
         wall(DAMP,x,face,z,1.05,3.8,1.5,lo,hi,.37,5.035);
         wall(LIME,x,face,z,1.58,3.95,.62,lo,hi,.37,5.035);
         if(i%2===0)wall(RUST,x,face,z+.6,3.25,1.7,2.75,lo,hi,.37,5.035);
+        if(i===1||i===3)wall(LIME,x,face,z-.65,.65,2.3,.43,lo,hi,.37,5.035);
       }
     }
   }else if(sector==='archive'){

@@ -8,6 +8,7 @@ import { buildWeathering } from './environment-weathering.js';
 import { buildArchiveMacro } from './environment-macro.js';
 import { buildArchiveLandmarks } from './environment-landmarks.js';
 import { buildArchiveDressing } from './environment-dressing.js';
+import { buildEnvironmentLayer } from './environment-quality.js';
 
 const tau=Math.PI*2;
 // One lamp holds the receiver horn, two mark the lathes and one the rear
@@ -337,12 +338,9 @@ export function assembleVault(w){
   vault.name='Hörarchiv IV';bunker.add(vault);w.root=vault;
   w.vault=vaultMaterials();
   buildListeningVault(w);
-  buildArchiveDetails(w);
-  buildArchiveMacro(w);
-  buildArchiveLandmarks(w);
-  buildArchiveDressing(w);
+  buildEnvironmentLayer(w,buildArchiveDetails,buildArchiveMacro,buildArchiveLandmarks,buildArchiveDressing);
   const receivers=[];
-  w._flushBatches(receivers);
+  w._flushBatches(null,receivers);
   buildWeathering(w,'archive',receivers);
   w._mergeStaticMeshes();
   w.vaultParticles=new VaultParticles(vault,w.vault.impression);

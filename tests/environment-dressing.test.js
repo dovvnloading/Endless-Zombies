@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildFreightDressing,buildTransmitterDressing,buildPumpDressing,buildArchiveDressing,
-  DRESSING_WALLS,DRESSING_TOPS,DRESSING_FLOORS} from '../src/environment-dressing.js';
+  DRESSING_WALLS,DRESSING_TOPS,DRESSING_FLOORS,buildMountedFixture} from '../src/environment-dressing.js';
 import {WELLS} from '../src/waterworks.js';
 
 const cases=[
@@ -103,4 +103,50 @@ test('all worktop dressing is contained on known existing support footprints',()
     assert.ok(supports[sector].some(([px,py,pz,width,depth])=>Math.abs(y-py)<1e-6
       &&Math.abs(x-px)+hx<=width/2&&Math.abs(z-pz)+hz<=depth/2),sector+' '+[x,y,z,type]);
   }
+});
+
+function fixtureCells(anchor,index){
+  const receiving=Object.fromEntries(materials.map(k=>[k,k])),cells=[];
+  buildMountedFixture({receiving,mat:{porcelain:'porcelain',red:'red'},
+    _box(...args){cells.push(args);},_coverBox(...args){cells.push(args);}},anchor,index);
+  return cells;
+}
+function overlaps(a,b){
+  return [0,1,2].every(i=>Math.abs(a[i]-b[i])<(a[i+3]+b[i+3])/2-1e-7);
+}
+test('every mounted fixture part, including levers and cables, respects the wall relief depth',()=>{
+  for(const [sector] of cases)DRESSING_WALLS[sector].forEach((anchor,index)=>{
+    const [x,,z,axis,normal]=anchor;
+    for(const cell of fixtureCells(anchor,index)){
+      const [bx,,bz,sx,,sz]=cell,depth=axis==='x'?(bx-x)*normal:(bz-z)*normal;
+      const half=axis==='x'?sx/2:sz/2;
+      assert.ok(depth-half>=-1e-7&&depth+half<=.25+1e-7,sector+' '+anchor);
+    }
+  });
+});
+test('mounted dressing does not intersect original doorway signs, chamber gate, chart or archive pilasters',()=>{
+  // Actual protected footprints from waterworks.js, environment-landmarks.js,
+  // and the original Listening Vault truss loop, with a small clearance.
+  const protectedBySector={
+    transmitter:[[6.12,3.74,-39.92,2.98,.62,.30]],
+    pump:[[-13.85,1.76,-43.65,.35,3.00,3.19],
+      [-13.85,3.475,-43.65,.35,.39,2.67],
+      [-3.33,2.20,-40.60,2.09,2.22,.25]],
+    archive:[]
+  };
+  for(const side of [-1,1])for(let i=0;i<7;i++)
+    protectedBySector.archive.push([side*17.34,3.55,-65.2-i*6.05,.43,7.1,.50]);
+  for(const [sector,protectedCells] of Object.entries(protectedBySector))
+    DRESSING_WALLS[sector].forEach((anchor,index)=>{
+      for(const cell of fixtureCells(anchor,index))
+        assert.ok(!protectedCells.some(other=>overlaps(cell,other)),sector+' '+anchor);
+    });
+});
+test('broken and intact fixtures retain distinct repeatable geometry',()=>{
+  const anchor=[0,2,0,'z',1,'louvre'];
+  const intact=fixtureCells(anchor,0),damaged=fixtureCells(anchor,1);
+  assert.ok(damaged.length<intact.length);
+  assert.deepEqual(damaged,fixtureCells(anchor,1));
+  const gauge=[0,2,0,'z',1,'meterBank'];
+  assert.notDeepEqual(fixtureCells(gauge,0),fixtureCells(gauge,1));
 });

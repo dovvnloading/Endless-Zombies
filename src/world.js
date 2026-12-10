@@ -8,6 +8,7 @@ import { buildServiceBays } from './service-bays.js';
 import { buildFreightDetails, buildTransmitterDetails, buildPumpDetails } from './environment-details.js';
 import { buildAftermath } from './bunker-aftermath.js';
 import { buildWeathering } from './environment-weathering.js';
+import { isMicroDetail, buildEnvironmentLayer, detailBatchOrder } from './environment-quality.js';
 import { buildFreightMacro, buildTransmitterMacro, buildPumpMacro } from './environment-macro.js';
 import { buildFreightLandmarks, buildTransmitterLandmarks, buildPumpLandmarks } from './environment-landmarks.js';
 import { buildFreightDressing, buildTransmitterDressing, buildPumpDressing } from './environment-dressing.js';
@@ -142,24 +143,15 @@ export class BunkerWorld {
     buildReceivingHall(this);
     buildServiceBays(this);
     this._debris();
-    buildFreightDetails(this);
-    buildFreightMacro(this);
-    buildFreightLandmarks(this);
-    buildFreightDressing(this);
-    const decalReceivers = [];
-    this._flushBatches(decalReceivers);
+    buildEnvironmentLayer(this,buildFreightDetails,buildFreightMacro,buildFreightLandmarks,buildFreightDressing);
+    const decalReceivers = [], pavementReceivers = [];
+    this._flushBatches(decalReceivers,pavementReceivers);
     buildNorthWing(this);
     buildWaterworks(this);
-    buildTransmitterDetails(this);
-    buildPumpDetails(this);
-    buildTransmitterMacro(this);
-    buildPumpMacro(this);
-    buildTransmitterLandmarks(this);
-    buildPumpLandmarks(this);
-    buildTransmitterDressing(this);
-    buildPumpDressing(this);
-    this._flushBatches(decalReceivers);
-    for(const sector of ['freight','transmitter','pump']) buildWeathering(this,sector,decalReceivers);
+    buildEnvironmentLayer(this,buildTransmitterDetails,buildPumpDetails,buildTransmitterMacro,buildPumpMacro,
+      buildTransmitterLandmarks,buildPumpLandmarks,buildTransmitterDressing,buildPumpDressing);
+    this._flushBatches(decalReceivers,pavementReceivers);
+    for(const sector of ['freight','transmitter','pump']) buildWeathering(this,sector,pavementReceivers);
     this._lighting();
     this._atmosphere();
     this.decalReceivers = decalReceivers;
@@ -322,13 +314,14 @@ export class BunkerWorld {
     };
   }
 
-  _box(x, y, z, sx, sy, sz, material = this.mat.concrete, tint = 1, rotation = 0, buriedFace = null) {
+  _box(x, y, z, sx, sy, sz, material = this.mat.concrete, tint = 1, rotation = 0, buriedFace = null, essential = false) {
     if (!this.batches.has(material)) this.batches.set(material, []);
-    this.batches.get(material).push({ x, y, z, sx, sy, sz, tint, rotation, buriedFace });
+    const microDetail = Boolean(this.environmentDetailPass && !essential && isMicroDetail(sx,sy,sz));
+    this.batches.get(material).push({ x, y, z, sx, sy, sz, tint, rotation, buriedFace, microDetail });
   }
 
   _coverBox(x, y, z, sx, sy, sz, material, tint = 1, rotation = 0) {
-    this._box(x, y, z, sx, sy, sz, material, tint, rotation);
+    this._box(x, y, z, sx, sy, sz, material, tint, rotation, null, true);
     const m = this.mat;
     const a = this.receiving || {};
     const soundMaterial = material === m.wood || material === a.timber ? 'wood' : material === m.sandbag || material === a.cloth ? 'canvas'
@@ -367,19 +360,27 @@ export class BunkerWorld {
     return pipe;
   }
 
-  _flushBatches(decalReceivers) {
+  _flushBatches(decalReceivers = null, pavementReceivers = null) {
     this.instances ||= [];
     this.buriedFaceBatches ||= [];
+    this.detailBatches ||= [];
     for (const [material, cells] of this.batches) {
-      if (material.isMeshStandardMaterial && material !== this.mat.blood && material !== this.mat.goreBone)
-        for (const cell of cells) if (!cell.rotation && cell.y-cell.sy/2 < 5) decalReceivers.push(cell);
+      // Only the actual paving finish can receive floor weathering. Avoid
+      // matching a thin metal cover or decorative surface by thickness alone.
+      if (pavementReceivers && material === this.receiving?.pavement)
+        for (const cell of cells) if (!cell.rotation) pavementReceivers.push(cell);
+      // Sub-pixel fasteners and paint strokes would generate many redundant
+      // decal triangles and could disappear at the low preset.
+      if (decalReceivers && material.isMeshStandardMaterial && material !== this.mat.blood && material !== this.mat.goreBone)
+        for (const cell of cells) if (!cell.microDetail && !cell.rotation && cell.y-cell.sy/2 < 5) decalReceivers.push(cell);
       const sectors = new Map();
       for (const cell of cells) {
         const sector = this.locationLabel(cell.z) + '/' + (cell.buriedFace ?? '');
         if (!sectors.has(sector)) sectors.set(sector, []);
         sectors.get(sector).push(cell);
       }
-      for (const batch of sectors.values()) {
+      for (const sectorCells of sectors.values()) {
+        const {cells:batch,essential}=detailBatchOrder(sectorCells);
         const geometry = BOX.clone();
         const buriedFace = batch[0].buriedFace;
         if (buriedFace != null) {
@@ -407,6 +408,7 @@ export class BunkerWorld {
         });
         mesh.castShadow = true; mesh.receiveShadow = true;
         mesh.computeBoundingSphere();
+        if(essential<batch.length)this.detailBatches.push({mesh,essential,full:batch.length});
         this.root.add(mesh); this.instances.push(mesh);
       }
     }
@@ -1139,10 +1141,20 @@ export class BunkerWorld {
     finally { this.setShaderVariants(wasLow); }
   }
 
+  _setDetailQuality(low) {
+    for(const {mesh,essential,full} of this.detailBatches || []){
+      mesh.count=low?essential:full;
+      // These batches retain the full-quality bounds and GPU buffers.
+      // The empty, detail-only batches don't need a draw at all.
+      mesh.visible=mesh.count>0;
+    }
+  }
+
   setQuality(quality = 'high') {
     this.quality = quality;
     this.vaultParticles?.quality(quality);
     const low = quality === 'low', medium = quality === 'medium';
+    this._setDetailQuality(low);
     for (const { geometry, hiddenIndexCount } of this.buriedFaceBatches) {
       geometry.setDrawRange(0, geometry.index.count - (low ? hiddenIndexCount : 0));
     }
