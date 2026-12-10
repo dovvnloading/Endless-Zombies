@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { runScenario, SCENARIOS } from '../scripts/ai-lab-core.mjs';
+test('lab runs six genuine movement/combat fixtures against both schedulers with fixed seeds',()=>{
+  for(const scenario of SCENARIOS)for(const directorEnabled of [false,true]){
+    const r=runScenario({scenario,seed:77,seconds:4,directorEnabled});
+    assert.ok(r.spawned>0,scenario);
+    assert.equal(r.accountingErrors,0,scenario);
+    assert.equal(r.invalidPositions,0,scenario);
+    assert.ok(r.maxAlive<=30);
+    assert.equal(r.spawned+r.unspawned,r.budget);
+    assert.ok(Number.isFinite(r.blockedMotionPercent+r.meanNearby+r.routeSearches));
+  }
+});
+test('lab results are deterministic for a repeated seed and no combat is fabricated by the ghost',()=>{
+  const options={scenario:'ghost',seed:91,seconds:6,directorEnabled:true};
+  const a=runScenario(options),b=runScenario(options);
+  assert.deepEqual(a,b);
+  assert.equal(a.shots,0);assert.equal(a.kills,0);
+  assert.ok(a.displacement>0);
+});
