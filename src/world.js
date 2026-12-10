@@ -7,6 +7,7 @@ import { assembleVault } from './listening-vault.js';
 import { buildServiceBays } from './service-bays.js';
 import { buildFreightDetails, buildTransmitterDetails, buildPumpDetails } from './environment-details.js';
 import { buildAftermath } from './bunker-aftermath.js';
+import { buildWeathering } from './environment-weathering.js';
 import { buildReceivingHall, lightReceivingHall, receivingMaterials } from './receiving-hall.js';
 
 // Original procedural environment. No asset downloads or runtime dependencies.
@@ -146,6 +147,7 @@ export class BunkerWorld {
     buildTransmitterDetails(this);
     buildPumpDetails(this);
     this._flushBatches(decalReceivers);
+    for(const sector of ['freight','transmitter','pump']) buildWeathering(this,sector,decalReceivers);
     this._lighting();
     this._atmosphere();
     this.decalReceivers = decalReceivers;

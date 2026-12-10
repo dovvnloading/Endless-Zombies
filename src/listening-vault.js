@@ -4,6 +4,7 @@ import { clockwork, disc, rim, sheet, strut } from './receiving-hall.js';
 import { VAULT, vaultStations } from './vault-layout.js';
 import { VaultParticles } from './vault-particles.js';
 import { buildArchiveDetails } from './environment-details.js';
+import { buildWeathering } from './environment-weathering.js';
 
 const tau=Math.PI*2;
 // One lamp holds the receiver horn, two mark the lathes and one the rear
@@ -334,7 +335,10 @@ export function assembleVault(w){
   w.vault=vaultMaterials();
   buildListeningVault(w);
   buildArchiveDetails(w);
-  w._flushBatches([]);w._mergeStaticMeshes();
+  const receivers=[];
+  w._flushBatches(receivers);
+  buildWeathering(w,'archive',receivers);
+  w._mergeStaticMeshes();
   w.vaultParticles=new VaultParticles(vault,w.vault.impression);
   w.vaultGroup=vault; w.root=bunker;
 }

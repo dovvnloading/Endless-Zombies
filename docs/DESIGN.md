@@ -6,6 +6,8 @@
 
 The setting is a ruined 1940s military research bunker after a failed transmission experiment. Cold exterior light cuts through damage in the structure. Warm practical lights define equipment and interactable stations. Smoke, suspended particles, wet surfaces, and deep shadows create atmosphere, while enemy silhouettes and station lights keep the game playable.
 
+Static non-gory weathering is generated from eight procedural transfer masks shared by four sector meshes. Oil, damp, rust, mineral deposits, abrasion, dust and boot tracks are clipped to the original pavement or wall finish, including the open pump wells. These marks use no collision volumes, layout random draws, per-frame updates or downloaded art and remain visible with gore disabled.
+
 The visual brief is detailed voxel construction with cinematic materials and lighting. Voxel geometry gives the world, enemies, weapons, and fragments a consistent identity. This release does not promise photorealism or the production scale of a commercial AAA game. It provides a complete playable survival loop and an extensible foundation for further authored content.
 
 No proprietary game maps, characters, sound recordings, branding, or engine code are included.
