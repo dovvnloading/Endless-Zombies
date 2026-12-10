@@ -105,6 +105,18 @@ export function sampleInfectedPose(model, enemy, time = 0, withImpact = true) {
       chest.rx-=tell*.21; head.ry+=tell*.21;
     }
   }
+  if (enemy.action === 'swipe') {
+    const tell = clamp(1-enemy.actionTime/(enemy.actionDuration || .35),0,1);
+    // Pull back before release. Both the renderer and analytic hit volumes
+    // sample these same joints, so the windup is physical, not cosmetic.
+    if (type === 'k9') { root.y -= .09*tell; chest.rx += .18*tell; jaw.rx += .30*tell; }
+    else if (type === 'crawler') { chest.rx -= .16*tell; head.rx -= .16*tell; jaw.rx += .26*tell; }
+    else {
+      chest.ry -= .38*tell; chest.rx -= .12*tell;
+      p('rightArm').rx += .70*tell; p('rightForearm').rx -= .62*tell;
+      jaw.rx += .22*tell;
+    }
+  }
   if(enemy.lostParts){
     const gait=damageGait(model,enemy);
     if(type==='k9'&&gait.mode==='low'){

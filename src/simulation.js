@@ -1,5 +1,6 @@
 /* ENDLESS / DEAD SIGNAL — original game systems, AGPL-3.0. */
 import { VAULT } from './vault-layout.js';
+import { ADVANCED_AI_ROUND, MELEE_WINDUP, MELEE_RECOVERY, updateObservedVelocity, selectInterceptors, interceptTarget, houndFlankSign, attackWithinArc } from './enemy-ai.js';
 import { describeSurface } from './surface-response.js';
 import { SPECIES, getAnatomy } from './infected-anatomy.js';
 import { snapshotDamage, applyPartDamage, partMissing, limbMovementScale, limbAttackScale, damageGait, canUseCreatureSpecial, stanceHeight } from './infected-damage.js';
@@ -340,6 +341,7 @@ export class Simulation {
     this.weapons = WEAPONS.map((w, i) => ({ ...w, owned: i === 0, ammo: w.magSize, reserve: w.reserve, upgraded: false }));
     this.enemies = []; this.projectiles = []; this.pickups = [];
     this.waveSlot = 0; this.walkerCount = 0; this.wardrobeOffset = null;
+    this._playerVelocity = {x:0,z:0}; this._interceptors = new Set(); this._roleTimer = 0;
     this.round = 0; this.kills = 0; this.headshots = 0; this.elapsed = 0;
     this.nightVisionOn = false;
     this.cellSeconds = CELL_SECONDS;
@@ -433,10 +435,12 @@ export class Simulation {
     this.player.moving = magnitude > 0.01;
     this.player.sprinting = !!input.sprint && forward > 0 && magnitude > 0 && this.player.stamina > 1 && !input.aim && !this.reloadTimer;
     const speed = this.player.sprinting ? 6.3 : input.aim ? 2.4 : 3.9;
+    const oldPlayerX = this.player.x, oldPlayerZ = this.player.z;
     if (magnitude) {
       const scale = speed * dt / Math.max(1, magnitude), yaw = this.player.yaw;
       this._move(this.player, (-Math.sin(yaw) * forward + Math.cos(yaw) * strafe) * scale, (-Math.cos(yaw) * forward - Math.sin(yaw) * strafe) * scale, 0.3);
     }
+    this._playerVelocity = updateObservedVelocity(this._playerVelocity, this.player.x-oldPlayerX, this.player.z-oldPlayerZ, dt);
     this.player.stamina = clamp(this.player.stamina + (this.player.sprinting ? -24 : 18) * dt, 0, 100);
     if (!this.regenDelay) this.player.health = Math.min(this.player.maxHealth, this.player.health + 9 * dt);
 
@@ -480,6 +484,7 @@ export class Simulation {
   _nextWave() {
     this.round++;
     this.waveSlot = 0;
+    this._interceptors.clear(); this._roleTimer = 0;
     this.phase = 'wave'; this.unspawned = Math.min(60, 6 + (this.round - 1) * 3);
     this.remaining = this.unspawned; this.spawnTimer = 0.6;
     this._emit('wave', { round: this.round, count: this.remaining });
@@ -633,6 +638,15 @@ export class Simulation {
     this._impactTransfers=[];
     this._flowTimer = Math.max(0, this._flowTimer - dt);
     if (this.enemies.some(enemy => !enemy.dead)) this._ensureFlow();
+    const advancedAI = this.round >= ADVANCED_AI_ROUND;
+    if (advancedAI) {
+      this._roleTimer -= dt;
+      if (this._roleTimer <= 0) {
+        this._roleTimer = .4;
+        this._interceptors = selectInterceptors(this.enemies, this.player,
+          e => !(this.vault.pulse > 0 && e.z < VAULT.join));
+      }
+    }
     for (const enemy of this.enemies) {
       enemy.hitFlash = Math.max(0, enemy.hitFlash - dt);
       if (enemy.dead) {
@@ -692,7 +706,9 @@ export class Simulation {
         continue;
       }
       if (enemy.type==='k9' && (!damageModel||canUseCreatureSpecial(damageModel,enemy)) && !enemy.specialCooldown && !enemy.stagger && toPlayer>=2.05 && toPlayer<=4.65 &&
-          this._pathOpen(enemy,this.player,enemy.radius)) {
+          this._pathOpen(enemy,this.player,enemy.radius) &&
+          (!advancedAI || !this.enemies.some(other => other !== enemy && !other.dead &&
+            other.type === 'k9' && (other.action === 'coil' || other.action === 'bound')))) {
         enemy.action='coil'; enemy.actionTime=POUNCE_TELL;
         enemy.boundSpeed=Math.min(9,(toPlayer-.54)/POUNCE_TIME);
         this._emit('creaturetell',{enemyId:enemy.id,creature:'k9',x:enemy.x,z:enemy.z});
@@ -707,6 +723,12 @@ export class Simulation {
             }
             continue;
           }
+          if (advancedAI) {
+            enemy.action = 'swipe'; enemy.actionTime = MELEE_WINDUP[enemy.type] ?? MELEE_WINDUP.shambler;
+            enemy.actionDuration = enemy.actionTime;
+            this._emit('meleetell', {enemyId:enemy.id, creature:enemy.type, x:enemy.x, z:enemy.z});
+            continue;
+          }
           enemy.attackTimer = profile.interval; enemy.attackPose = .38;
           this._emit('attack', { id: enemy.id, creature:enemy.type, x: enemy.x, z: enemy.z });
           this._hurt(Math.ceil(profile.damage*(damageModel?limbAttackScale(damageModel,enemy):1)*(crawl?.78:1)), enemy);
@@ -718,9 +740,13 @@ export class Simulation {
       let target = direct ? this.player :
         this._attackApproach(enemy, enemy.radius, reach) || this._flowTarget(enemy);
       if (!target) continue;
+      if (advancedAI && enemy.type === 'runner' && this._interceptors.has(enemy.id) && !enemy.lameSide && !crawl) {
+        target = interceptTarget(enemy, this.player, this._playerVelocity, (a,b,r) => this._pathOpen(a,b,r)) || target;
+      }
       // The hound circles across open ground before lining up its committed jump.
       if (direct && enemy.type==='k9' && toPlayer>4.6 && toPlayer<10.5) {
-        const arc=(enemy.id%2?1:-1)*Math.min(2.1,toPlayer*.30)/toPlayer;
+        const side=advancedAI?houndFlankSign(this.enemies,enemy):(enemy.id%2?1:-1);
+        const arc=side*Math.min(2.1,toPlayer*.30)/toPlayer;
         const flank={x:this.player.x+(this.player.z-enemy.z)*arc,z:this.player.z-(this.player.x-enemy.x)*arc};
         if(this._pathOpen(enemy,flank,enemy.radius)) target=flank;
       }
@@ -781,6 +807,16 @@ export class Simulation {
       this._emit('attack',{id:enemy.id,creature:'mutant',x:enemy.x,z:enemy.z});
       if(d<SPECIES.mutant.reach+.10 && (d<.05 || (x*Math.sin(enemy.yaw)+z*Math.cos(enemy.yaw))/d>.57) && this._lineOpen(enemy,this.player,.06))
         this._hurt(enemy.weakArm===1?21:SPECIES.mutant.damage,enemy);
+    } else if(action==='swipe' && !enemy.actionTime) {
+      const profile = SPECIES[enemy.type] || SPECIES.shambler;
+      const damageModel = enemy.lostParts ? getAnatomy(enemy) : null;
+      const crawl = damageModel && damageGait(damageModel,enemy).mode==='crawl' && enemy.type!=='crawler';
+      const reach = crawl ? Math.min(profile.reach,1.08) : profile.reach;
+      enemy.action='recover'; enemy.actionTime=MELEE_RECOVERY;
+      enemy.attackTimer=profile.interval; enemy.attackPose=.38;
+      this._emit('attack', {id:enemy.id,creature:enemy.type,x:enemy.x,z:enemy.z});
+      if (attackWithinArc(enemy,this.player,reach) && this._lineOpen(enemy,this.player,.05))
+        this._hurt(Math.ceil(profile.damage*(damageModel?limbAttackScale(damageModel,enemy):1)*(crawl?.78:1)),enemy);
     } else if(action==='recover' && !enemy.actionTime) enemy.action=null;
   }
 
@@ -875,6 +911,9 @@ export class Simulation {
     enemy.health = Math.max(0, enemy.health - amount); enemy.hitFlash = 0.14;
     enemy.stagger = Math.max(enemy.stagger, source === 'shotgun' || source === 'melee' ? 0.2 : 0.06);
     const previous=snapshotDamage(enemy);
+    if (enemy.action === 'swipe' && (source === 'shotgun' || source === 'melee' || headshot)) {
+      enemy.action = 'recover'; enemy.actionTime = .38; enemy.attackTimer = .65;
+    }
     if(contact) {
       recordGunWound(enemy,contact,amount,source);
       const stopBound=enemy.action==='coil' && (contact.region.endsWith('Leg') || contact.region.endsWith('Arm'));
