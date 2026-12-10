@@ -503,3 +503,28 @@ test('round-eleven director preserves actual bunker wave accounting in all secto
     assert.ok(sim.enemies.some(e=>e.awareness&&e.stride>0),name+' movement');
   }
 });
+
+
+test('round-fifteen elite director preserves authored sector collision and resource bounds',()=>{
+  for(const [name,x,z] of [['Receiving Hall',0,12],['North Wing',0,-36],['Waterworks',0,-54],['Listening Vault',0,-80]]){
+    const {sim}=create(productionMap(),()=>.47);
+    const start=sim._closestOpen(x,z,.47);assert.ok(start&&Math.hypot(start.x-x,start.z-z)<5,name);
+    Object.assign(sim.player,start,{health:100000,maxHealth:100000});
+    sim.round=14;sim._nextWave();const budget=sim.unspawned;
+    let sawElite=false;
+    for(let tick=0;tick<300;tick++){
+      if(tick%25===0)sim._recordNoise(sim.player,'pistol');
+      sim.update(.04);
+      const living=sim.enemies.filter(e=>!e.dead),ai=sim.aiSnapshot();
+      sawElite ||= living.some(e=>e.variant);
+      assert.equal(sim.waveSlot+sim.unspawned,budget,name+' wave budget');
+      assert.equal(sim.remaining,sim.unspawned+living.length,name+' remaining');
+      assert.ok(living.length<=30&&ai.routes.length<=4,name+' bounds');
+      assert.ok(ai.routes.filter(r=>r.role==='cutoff'||r.role==='conceal').length<=2);
+      assert.ok(ai.enemies.every(e=>e.observations<=24));
+      for(const e of living)assert.ok(sim._walkable(e.x,e.z,e.radius),name+' clearance');
+      for(const v of ['stalker','warden'])assert.ok(living.filter(e=>e.variant===v).length<=1);
+    }
+    assert.ok(sawElite,name+' elite introduced');assert.ok(sim.waveSlot>=5,name+' spawn progress');
+  }
+});

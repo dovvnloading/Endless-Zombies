@@ -32,3 +32,12 @@ test('the previously failing Dead Frequency fatal-tick pilot preserves wave acco
   assert.equal(r.accountingErrors,0);
   assert.equal(r.remaining,r.budget-r.kills);
 });
+
+
+test('paired round-fifteen intelligence comparison obeys budgets and camera limits',()=>{
+  for(const scenario of ['runner','camper','doorway','ghost'])for(const intelligenceEnabled of [false,true]){
+    const r=runScenario({scenario,seed:77,round:15,seconds:12,intelligenceEnabled});
+    assert.equal(r.accountingErrors+r.invalidPositions+r.resourceErrors+r.offCameraShots,0,scenario);
+    assert.ok(r.maxCutoffs<=2&&r.maxRoutes<=4&&r.maxObservations<=24);
+  }
+});

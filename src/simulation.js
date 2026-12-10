@@ -876,6 +876,7 @@ export class Simulation {
         const route=this._tacticalRoutes.get(enemy.id);
         if(intelligent&&route&&['cutoff','conceal'].includes(route.role)){
           if(!commitmentValid(route,enemy,this._senseTime,sees)){this._tacticalRoutes.delete(enemy.id);}
+          else if(route.role==='conceal'&&sees&&!this._lineOpen(enemy,route.goal,.05)){this._tacticalRoutes.delete(enemy.id);}
           else if(distance(enemy,route.goal)<.4){
             if(route.role==='conceal'){
               this._tacticalRoutes.delete(enemy.id);enemy.action='stalkhold';enemy.actionTime=enemy.actionDuration=.75;
@@ -1062,10 +1063,11 @@ export class Simulation {
         .sort((a,b)=>Number(b.variant==='stalker')-Number(a.variant==='stalker')||distance(a,player)-distance(b,player)||a.id-b.id);
       for(const e of runners){
         if(this._tacticalRoutes.size>=MAX_CUTOFFS||attempted>=2)break;
-        const forecast=cutoffForecast(e,SPECIES.runner.reach,personalityProfile(e).turn,legal,reserved);
+        const trait=personalityProfile(e);
+        const forecast=cutoffForecast(e,SPECIES.runner.reach,trait.turn,legal,reserved,trait.pace);
         if(forecast){
           attempted++;const points=this._planTacticalRoute(e,forecast.goal);
-          if(points&&routeLength(e,points)<=e.speed*(forecast.horizon+.25)+SPECIES.runner.reach*.45){
+          if(points&&routeLength(e,points)<=e.speed*forecast.pace*Math.max(0,forecast.horizon+.25-forecast.rotation*.7)+SPECIES.runner.reach*.45){
             const r={role:'cutoff',...forecast,points,cursor:0,player:{...forecast.origin},expires:this._senseTime+Math.min(2.8,forecast.horizon+1),sampleClock:e.awareness.lastSeenClock};
             this._tacticalRoutes.set(e.id,r);reserved.push(r.goal);cutoffs++;continue;
           }

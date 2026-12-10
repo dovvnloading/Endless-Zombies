@@ -26,7 +26,7 @@ export function routeLength(from,points){
 // Forecast only along collision-checked movement from a recent visual sample.
 // A previously observed continuation can suggest a turn at a blocked corridor,
 // but no unseen live player coordinates, input or velocity are consulted.
-export function cutoffForecast(enemy,reach,turnRate,pathOpen,reserved=[]){
+export function cutoffForecast(enemy,reach,turnRate,pathOpen,reserved=[],pace=1){
   const s=enemy.awareness,v=s?.observedVelocity,origin=s?.lastSeen;
   if(!finitePoint(v)||!finitePoint(origin)||s.state!=='track'||s.clock-s.lastSeenClock>.35)return null;
   const speed=Math.hypot(v.x,v.z);
@@ -55,10 +55,10 @@ export function cutoffForecast(enemy,reach,turnRate,pathOpen,reserved=[]){
     if(elapsed<.6||reserved.some(q=>dist(q,p)<1.35)||!pathOpen(p,p,enemy.radius))continue;
     const d=dist(enemy,p),angle=Math.atan2(p.x-enemy.x,p.z-enemy.z);
     const rotation=Math.abs(Math.atan2(Math.sin(angle-enemy.yaw),Math.cos(angle-enemy.yaw)))/Math.max(.1,turnRate);
-    const eta=rotation*.7+Math.max(0,d-reach*.45)/Math.max(.1,enemy.speed)+.14;
+    const eta=rotation*.7+Math.max(0,d-reach*.45)/Math.max(.1,enemy.speed*pace)+.14;
     const slack=elapsed-eta;
     if(d<.5||slack<-.15)continue;
-    if(!best||slack>best.slack)best={goal:{...p},origin:{x:origin.x,z:origin.z},velocity:{x:v.x,z:v.z},horizon:elapsed,slack,rotation};
+    if(!best||slack>best.slack)best={goal:{...p},origin:{x:origin.x,z:origin.z},velocity:{x:v.x,z:v.z},horizon:elapsed,slack,rotation,pace};
   }
   return best;
 }
