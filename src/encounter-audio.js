@@ -339,6 +339,9 @@ export class EncounterAudio {
   event(event) {
     if (!this.running || this.paused) return;
     playProductionEvent(this, event);
+    if (event.type === 'infectedcall') {
+      this.vocalize('taunt', {id:event.enemyId,type:event.creature,x:event.x,z:event.z});
+    }
     if (event.type === 'meleetell') {
       this.vocalize('taunt', {id:event.enemyId,type:event.creature,x:event.x,z:event.z});
     }

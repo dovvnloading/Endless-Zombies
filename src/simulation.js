@@ -1,5 +1,6 @@
 /* ENDLESS / DEAD SIGNAL — original game systems, AGPL-3.0. */
 import { VAULT } from './vault-layout.js';
+import { PERCEPTION_ROUND, NOISE_LIMIT, NOISE_LIFE, NOISE_RADIUS, personalityProfile, canSeePlayer, advanceAwareness, turnToward, movementPace } from './enemy-perception.js';
 import { TACTICAL_ROUND, MAX_TACTICAL_ROUTES, planGridRoute, flankGoal, routeWaypoint, sidestepTarget } from './tactical-navigation.js';
 import { ADVANCED_AI_ROUND, MELEE_WINDUP, MELEE_RECOVERY, updateObservedVelocity, selectInterceptors, interceptTarget, houndFlankSign, attackWithinArc } from './enemy-ai.js';
 import { describeSurface } from './surface-response.js';
@@ -231,6 +232,8 @@ export class Simulation {
     this._indexCollision();
     this._buildNavigation();
     this._tacticalRoutes?.clear(); this._roleTimer = 0;
+    this._noises?.splice(0); this._senseTime=0; this._noiseSerial=0; this._callGap=0;
+    for(const e of this.enemies||[]){delete e.awareness;delete e.aiRecoveryTarget;e.aiRecoveryTime=0;e.aiReplanDelay=0;}
     this._resetBarricades();
     if (this.player && this.phase === 'menu') this._placePlayer();
     return this;
@@ -345,6 +348,7 @@ export class Simulation {
     this.waveSlot = 0; this.walkerCount = 0; this.wardrobeOffset = null;
     this._playerVelocity = {x:0,z:0}; this._interceptors = new Set(); this._roleTimer = 0;
     this._tacticalRoutes = new Map(); this._attackStartGap = 0;
+    this._noises=[];this._senseTime=0;this._noiseSerial=0;this._footstepDistance=0;this._callGap=0;
     this.round = 0; this.kills = 0; this.headshots = 0; this.elapsed = 0;
     this.nightVisionOn = false;
     this.cellSeconds = CELL_SECONDS;
@@ -405,7 +409,22 @@ export class Simulation {
 
   pause(value = true) { this.paused = Boolean(value); return this.paused; }
 
-  _emit(type, detail = {}) { this.onEvent({ ...detail, type }); }
+  _emit(type, detail = {}) {
+    if(this.round>=PERCEPTION_ROUND&&this.phase==='wave'){
+      if(type==='shoot')this._recordNoise(detail.origin||this.player,detail.weapon||'pistol');
+      else if(type==='explosion')this._recordNoise(detail,'explosion');
+      else if(type==='melee')this._recordNoise(this.player,'melee');
+      else if(type==='repair')this._recordNoise(detail,'repair');
+      else if(type==='infectedcall')this._recordNoise(detail,'call',detail.enemyId);
+    }
+    this.onEvent({ ...detail, type });
+  }
+
+  _recordNoise(source,kind,emitter=null){
+    if(!Number.isFinite(source?.x)||!Number.isFinite(source?.z)||!NOISE_RADIUS[kind])return;
+    this._noises.push({x:source.x,z:source.z,radius:NOISE_RADIUS[kind],kind,emitter,id:++this._noiseSerial,time:this._senseTime});
+    if(this._noises.length>NOISE_LIMIT)this._noises.shift();
+  }
   _notice(message, quiet=false) { this.lastNotice = message; this.noticeTimer = 3; this._emit('notice', { message, quiet }); return { ok: false, message }; }
 
   update(delta, input = {}) {
@@ -444,6 +463,12 @@ export class Simulation {
       this._move(this.player, (-Math.sin(yaw) * forward + Math.cos(yaw) * strafe) * scale, (-Math.cos(yaw) * forward - Math.sin(yaw) * strafe) * scale, 0.3);
     }
     this._playerVelocity = updateObservedVelocity(this._playerVelocity, this.player.x-oldPlayerX, this.player.z-oldPlayerZ, dt);
+    if(this.round>=PERCEPTION_ROUND&&this.phase==='wave'){
+      this._footstepDistance+=Math.hypot(this.player.x-oldPlayerX,this.player.z-oldPlayerZ);
+      if(this._footstepDistance>=(this.player.sprinting?1.6:1.2)){
+        this._footstepDistance=0;this._recordNoise(this.player,this.player.sprinting?'sprint':input.aim?'aim':'walk');
+      }
+    }
     this.player.stamina = clamp(this.player.stamina + (this.player.sprinting ? -24 : 18) * dt, 0, 100);
     if (!this.regenDelay) this.player.health = Math.min(this.player.maxHealth, this.player.health + 9 * dt);
 
@@ -489,6 +514,7 @@ export class Simulation {
     this.waveSlot = 0;
     this._interceptors.clear(); this._roleTimer = 0;
     this._tacticalRoutes.clear(); this._attackStartGap = 0;
+    this._noises.length=0;this._footstepDistance=0;this._callGap=0;
     this.phase = 'wave'; this.unspawned = Math.min(60, 6 + (this.round - 1) * 3);
     this.remaining = this.unspawned; this.spawnTimer = 0.6;
     this._emit('wave', { round: this.round, count: this.remaining });
@@ -646,13 +672,15 @@ export class Simulation {
     if (this.enemies.some(enemy => !enemy.dead)) this._ensureFlow();
     const advancedAI = this.round >= ADVANCED_AI_ROUND;
     const tacticalAI = this.round >= TACTICAL_ROUND;
+    const sensoryAI = this.round >= PERCEPTION_ROUND;
+    if(sensoryAI)this._updatePerception(dt);
     this._attackStartGap = Math.max(0,this._attackStartGap-dt);
     if (advancedAI) {
       this._roleTimer -= dt;
       if (this._roleTimer <= 0) {
         this._roleTimer = .4;
         this._interceptors = selectInterceptors(this.enemies, this.player,
-          e => !(this.vault.pulse > 0 && e.z < VAULT.join));
+          e => !(this.vault.pulse > 0 && e.z < VAULT.join)&&(!sensoryAI||e.awareness?.state==='track'));
         if(tacticalAI)this._refreshTacticalRoutes();
       }
     }
@@ -700,6 +728,7 @@ export class Simulation {
       const crawl=gait?.mode==='crawl'&&enemy.type!=='crawler';
       const reach=crawl?Math.min(profile.reach,1.08):profile.reach;
       if (enemy.action) {
+        if(sensoryAI&&enemy.awareness)enemy.awareness.pace=0;
         if(tacticalAI)enemy.aiStall=0;
         this._advanceCreatureAttack(enemy, dt);
         if (this.phase === 'gameover') break;
@@ -707,20 +736,37 @@ export class Simulation {
       }
       // A hit stagger interrupts new ordinary actions, not an already
       // committed creature attack (which has its own targeted interrupts).
-      if (enemy.stagger > 0) { if(tacticalAI)enemy.aiStall=0; continue; }
-      enemy.yaw = Math.atan2(this.player.x - enemy.x, this.player.z - enemy.z);
-      const barrier = enemy.type!=='k9' && this.barricades.find(b => b.integrity > 0 && distance(enemy, b) < 2.1 &&
-        distance(this.player, b) > 2.8 && this._lineOpen(enemy, b, 0.05));
+      if (enemy.stagger > 0) { if(tacticalAI)enemy.aiStall=0;if(sensoryAI&&enemy.awareness)enemy.awareness.pace=0;continue; }
+      const sense=enemy.awareness;
+      const sees=!sensoryAI||(sense?.state==='track'&&this._lineOpen(enemy,this.player,.05));
+      const rally=sensoryAI&&sense?.state==='rally';
+      const closeContact=toPlayer<reach&&this._lineOpen(enemy,this.player,.05);
+      let turned=false,facingReady=true;
+      const face=angle=>{
+        enemy.yaw=turnToward(enemy.yaw||0,angle,personalityProfile(enemy).turn*dt);
+        turned=true;return Math.cos(angle-enemy.yaw)>.86;
+      };
+      if(!sensoryAI)enemy.yaw=Math.atan2(this.player.x-enemy.x,this.player.z-enemy.z);
+      else if(closeContact||(sees&&enemy.type==='k9'&&toPlayer<=4.65))
+        facingReady=face(Math.atan2(this.player.x-enemy.x,this.player.z-enemy.z));
+      // Waiting crawlers are released by contact, a fresh stimulus or timeout.
+      if(sensoryAI&&sense?.state==='ambush'&&!closeContact){
+        if(sense.lastKnown)face(Math.atan2(sense.lastKnown.x-enemy.x,sense.lastKnown.z-enemy.z));
+        sense.pace=0;enemy.aiStall=0;continue;
+      }
+      const barrier = enemy.type!=='k9' && (!sensoryAI||sees||rally||sense?.state==='investigate') && this.barricades.find(b => b.integrity > 0 && distance(enemy, b) < 2.1 &&
+        (sensoryAI&&!sees&&!rally?!sense.lastKnown||distance(sense.lastKnown,b)>2.8:distance(this.player, b)>2.8) && this._lineOpen(enemy, b, 0.05));
       if (barrier) {
         if(tacticalAI)enemy.aiStall=0;
-        enemy.yaw = Math.atan2(barrier.x - enemy.x, barrier.z - enemy.z);
+        const barrierYaw=Math.atan2(barrier.x-enemy.x,barrier.z-enemy.z);
+        if(sensoryAI){sense.pace=0;if(!face(barrierYaw))continue;}else enemy.yaw=barrierYaw;
         if (enemy.attackTimer <= 0) {
           this._breakBarricade(barrier,'enemy',enemy);
           enemy.attackTimer = enemy.type === 'brute' ? 0.65 : 1.2; enemy.attackPose = 0.38;
         }
         continue;
       }
-      if (enemy.type==='k9' && (!damageModel||canUseCreatureSpecial(damageModel,enemy)) && !enemy.specialCooldown && !enemy.stagger && toPlayer>=2.05 && toPlayer<=4.65 &&
+      if (enemy.type==='k9' && sees && facingReady && (!damageModel||canUseCreatureSpecial(damageModel,enemy)) && !enemy.specialCooldown && !enemy.stagger && toPlayer>=2.05 && toPlayer<=4.65 &&
           this._pathOpen(enemy,this.player,enemy.radius) &&
           (!advancedAI || !this.enemies.some(other => other !== enemy && !other.dead &&
             other.type === 'k9' && (other.action === 'coil' || other.action === 'bound'))) &&
@@ -731,9 +777,10 @@ export class Simulation {
         this._emit('creaturetell',{enemyId:enemy.id,creature:'k9',x:enemy.x,z:enemy.z});
         continue;
       }
-      if (toPlayer < reach && this._lineOpen(enemy, this.player, 0.05)) {
+      if (closeContact) {
+        if(sensoryAI&&sense){sense.pace=0;sense.state='track';sense.lastKnown={x:this.player.x,z:this.player.z};sense.goal={...sense.lastKnown};sense.blind=0;sense.everDetected=true;}
         if(tacticalAI)enemy.aiStall=0;
-        if (enemy.attackTimer <= 0 && (!tacticalAI || this._canStartTacticalAttack())) {
+        if (facingReady && enemy.attackTimer <= 0 && (!tacticalAI || this._canStartTacticalAttack())) {
           if(tacticalAI)this._attackStartGap=.18;
           if(enemy.type==='mutant' && (!damageModel||canUseCreatureSpecial(damageModel,enemy))) {
             if(!enemy.stagger) {
@@ -755,15 +802,16 @@ export class Simulation {
         }
         continue;
       }
-      const direct = this._pathOpen(enemy, this.player, enemy.radius);
-      let target = direct ? this.player :
-        this._attackApproach(enemy, enemy.radius, reach) || this._flowTarget(enemy);
-      if (advancedAI && enemy.type === 'runner' && this._interceptors.has(enemy.id) && !enemy.lameSide && !crawl &&
+      const informed=!sensoryAI||sees||rally;
+      const direct=informed&&this._pathOpen(enemy,this.player,enemy.radius);
+      let target=informed?(direct?this.player:this._attackApproach(enemy,enemy.radius,reach)||this._flowTarget(enemy)):
+        this._investigationTarget(enemy);
+      if (advancedAI && sees && enemy.type === 'runner' && this._interceptors.has(enemy.id) && !enemy.lameSide && !crawl &&
           (!tacticalAI || (!enemy.aiReplanDelay&&!enemy.lostParts))) {
         target = interceptTarget(enemy, this.player, this._playerVelocity, (a,b,r) => this._pathOpen(a,b,r)) || target;
       }
       // The hound circles across open ground before lining up its committed jump.
-      if (direct && enemy.type==='k9' && toPlayer>4.6 && toPlayer<10.5) {
+      if (direct && sees && enemy.type==='k9' && toPlayer>4.6 && toPlayer<10.5) {
         const side=advancedAI?houndFlankSign(this.enemies,enemy):(enemy.id%2?1:-1);
         const arc=side*Math.min(2.1,toPlayer*.30)/toPlayer;
         const flank={x:this.player.x+(this.player.z-enemy.z)*arc,z:this.player.z-(this.player.x-enemy.x)*arc};
@@ -771,17 +819,29 @@ export class Simulation {
       }
       if(tacticalAI){
         const route=this._tacticalRoutes.get(enemy.id);
-        if(route&&distance(route.player,this.player)<2&&!enemy.aiReplanDelay&&!enemy.lostParts&&!enemy.lameSide){
+        if(route&&route.role!=='investigate'&&sees&&distance(route.player,this.player)<2&&!enemy.aiReplanDelay&&!enemy.lostParts&&!enemy.lameSide){
           const waypoint=routeWaypoint(route,enemy,(a,b,r)=>this._pathOpen(a,b,r));
           if(waypoint)target=waypoint;else this._tacticalRoutes.delete(enemy.id);
         }
-        if(enemy.aiRecoveryTime>0&&enemy.aiRecoveryTarget&&distance(enemy,enemy.aiRecoveryTarget)>.16&&
+        if((!sensoryAI||informed)&&enemy.aiRecoveryTime>0&&enemy.aiRecoveryTarget&&distance(enemy,enemy.aiRecoveryTarget)>.16&&
           this._pathOpen(enemy,enemy.aiRecoveryTarget,enemy.radius))target=enemy.aiRecoveryTarget;
       }
-      if(!target){if(tacticalAI)enemy.aiStall=0;continue;}
+      if(!target){
+        if(tacticalAI)enemy.aiStall=0;
+        if(sensoryAI&&sense){sense.pace=0;if(!turned)face(enemy.yaw+((enemy.id%2)?1:-1)*dt*1.6);}
+        continue;
+      }
       let dx = target.x - enemy.x, dz = target.z - enemy.z;
       const length = Math.hypot(dx, dz);
-      if (length > 0.01) { dx /= length; dz /= length; enemy.yaw = Math.atan2(dx, dz); } else { dx = 0; dz = 0; }
+      let pace=1;
+      if (length > 0.01) {
+        dx /= length; dz /= length;
+        const heading=Math.atan2(dx,dz);
+        if(sensoryAI){
+          if(!turned)face(heading);
+          pace=movementPace(enemy,dt)*(.35+.65*Math.max(0,Math.cos(heading-enemy.yaw)));
+        }else enemy.yaw=heading;
+      } else {dx=0;dz=0;if(sensoryAI)movementPace(enemy,dt,false);}
       let separationX = 0, separationZ = 0;
       for (const other of this.enemies) {
         if (other === enemy || other.dead) continue;
@@ -795,7 +855,7 @@ export class Simulation {
         }
       }
       const pull = enemy.type==='crawler'||crawl ? .82+.44*Math.sin(enemy.stride*2+enemy.phase) : 1;
-      const step = Math.min(length, enemy.speed * (enemy.lameSide && !crawl ? .64 : 1) * (damageModel?limbMovementScale(damageModel,enemy):1) * pull * dt);
+      const step = Math.min(length, enemy.speed * (enemy.lameSide && !crawl ? .64 : 1) * (damageModel?limbMovementScale(damageModel,enemy):1) * pull * pace * dt);
       // Keep crowd steering bounded so it cannot overpower pursuit.
       const separationLength = Math.hypot(separationX, separationZ);
       const scale = separationLength > enemy.speed * 0.55 ? enemy.speed * 0.55 / separationLength : 1;
@@ -820,6 +880,43 @@ export class Simulation {
     this.enemies = this.enemies.filter(e => !e.dead || e.deathAge < 3.2);
   }
 
+  _visionClear(enemy,player){
+    const eye={x:enemy.x,y:Math.max(.35,stanceHeight(enemy)*.85),z:enemy.z};
+    return this._blastClear(eye,{x:player.x,y:1.2,z:player.z});
+  }
+
+  _updatePerception(dt){
+    this._senseTime+=dt;this._callGap=Math.max(0,this._callGap-dt);
+    while(this._noises.length&&this._senseTime-this._noises[0].time>NOISE_LIFE)this._noises.shift();
+    const cleanup=this.unspawned===0&&this.enemies.filter(e=>!e.dead).length<=2;
+    for(const e of this.enemies){
+      if(e.dead||e.arrival>0||(this.vault.pulse>0&&e.z<VAULT.join))continue;
+      const acquired=advanceAwareness(e,dt,{player:this.player,powered:this.power,now:this._senseTime,noises:this._noises,
+        visionClear:(a,b)=>this._visionClear(a,b),hearingClear:(a,b)=>this._lineOpen(a,b,.04),
+        pathOpen:(a,b,r)=>this._pathOpen(a,b,r),cleanup,
+        coverNearby:a=>[[1,0],[-1,0],[0,1],[0,-1]].some(([x,z])=>!this._pathOpen(a,{x:a.x+x*.9,z:a.z+z*.9},a.radius))});
+      // A mutant's call is a real sound source, not a broadcast of the
+      // player's position. Hearing another call never triggers a call chain.
+      if(acquired&&!e.action&&!e.stagger&&!e.lostParts&&e.type==='mutant'&&e.aiPersonality==='caller'&&!e.awareness.callCooldown&&!this._callGap){
+        e.awareness.callCooldown=9;this._callGap=2.5;
+        this._emit('infectedcall',{enemyId:e.id,creature:e.type,x:e.x,z:e.z});
+      }
+    }
+  }
+
+  _investigationTarget(enemy){
+    const s=enemy.awareness,goal=s?.goal;
+    if(!goal||s.state==='ambush'||s.state==='listen')return null;
+    if(this._pathOpen(enemy,goal,enemy.radius))return goal;
+    const route=this._tacticalRoutes.get(enemy.id);
+    if(route?.role==='investigate'&&distance(route.stimulus,goal)<.3&&!enemy.aiReplanDelay){
+      const target=routeWaypoint(route,enemy,(a,b,r)=>this._pathOpen(a,b,r));
+      if(target)return target;
+      this._tacticalRoutes.delete(enemy.id);
+    }
+    return null;
+  }
+
   _canStartTacticalAttack(){
     if(this._attackStartGap>0)return false;
     // Limit new simultaneous tells, not damage. Existing commitments are never
@@ -841,14 +938,42 @@ export class Simulation {
   }
 
   _refreshTacticalRoutes(){
-    this._tacticalRoutes.clear();
+    const prior=this._tacticalRoutes;this._tacticalRoutes=new Map();
     const player={x:this.player.x,z:this.player.z},reserved=[];
-    const eligible=e=>!e.dead&&!e.arrival&&!e.action&&!e.stagger&&!e.lameSide&&!e.lostParts&&!e.aiReplanDelay&&
-      !(this.vault.pulse>0&&e.z<VAULT.join)&&distance(e,player)>2.8&&distance(e,player)<12;
-    const candidates=this.enemies.filter(eligible).sort((a,b)=>a.id-b.id);
+    const sensoryAI=this.round>=PERCEPTION_ROUND;
     let attempted=0;
+    if(sensoryAI){
+      // Share the same four-search budget with tactical flanking. Preserve
+      // successful investigation routes and rotate failed requests fairly.
+      const investigators=this.enemies.filter(e=>!e.dead&&!e.arrival&&!e.action&&!e.stagger&&!e.aiReplanDelay&&
+        !(this.vault.pulse>0&&e.z<VAULT.join)&&e.awareness?.goal&&
+        ['track','investigate','search'].includes(e.awareness.state)&&
+        !this._pathOpen(e,e.awareness.goal,e.radius)&&
+        !(e.awareness.state==='track'&&this._lineOpen(e,player,.05)))
+        .sort((a,b)=>a.awareness.planWait-b.awareness.planWait||a.id-b.id);
+      for(const e of investigators){
+        const old=prior.get(e.id),goal=e.awareness.goal;
+        if(this._tacticalRoutes.size>=2)break;
+        if(old?.role==='investigate'&&distance(old.stimulus,goal)<.3){this._tacticalRoutes.set(e.id,old);continue;}
+        if(e.awareness.planWait>0||attempted>=2)continue;
+        attempted++;e.awareness.planWait=1.2;
+        let destination=goal;
+        if(!this._walkable(goal.x,goal.z,e.radius)){
+          destination=null;
+          for(let i=0;i<8;i++){const a=i*Math.PI/4,p={x:goal.x+Math.cos(a),z:goal.z+Math.sin(a)};
+            if(this._walkable(p.x,p.z,e.radius)&&this._lineOpen(p,goal,.05)){destination=p;break;}}
+        }
+        if(!destination)continue;
+        const points=this._planTacticalRoute(e,destination);
+        if(points)this._tacticalRoutes.set(e.id,{role:'investigate',stimulus:{...goal},goal:destination,points,cursor:0,player});
+      }
+    }
+    const eligible=e=>!e.dead&&!e.arrival&&!e.action&&!e.stagger&&!e.lameSide&&!e.lostParts&&!e.aiReplanDelay&&
+      !(this.vault.pulse>0&&e.z<VAULT.join)&&distance(e,player)>2.8&&distance(e,player)<12&&
+      (!sensoryAI||(e.awareness?.state==='track'&&this._lineOpen(e,player,.05)&&!this._tacticalRoutes.has(e.id)));
+    const candidates=this.enemies.filter(eligible).sort((a,b)=>a.id-b.id);
     const assign=(enemy,goal,role)=>{
-      if(!goal||attempted>=MAX_TACTICAL_ROUTES||reserved.some(p=>distance(p,goal)<1.35))return;
+      if(!goal||attempted>=MAX_TACTICAL_ROUTES||this._tacticalRoutes.size>=MAX_TACTICAL_ROUTES||reserved.some(p=>distance(p,goal)<1.35))return;
       attempted++;
       const points=this._planTacticalRoute(enemy,goal);
       if(!points)return;

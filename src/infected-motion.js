@@ -105,6 +105,10 @@ export function sampleInfectedPose(model, enemy, time = 0, withImpact = true) {
       chest.rx-=tell*.21; head.ry+=tell*.21;
     }
   }
+  if (enemy.awareness?.state === 'ambush' && !enemy.action && type==='crawler') {
+    // Settle into a tense, quiet low pose without changing the body radius.
+    head.rx+=.13;jaw.rx*=.5;chest.rx+=.07;
+  }
   if (enemy.action === 'swipe') {
     const tell = clamp(1-enemy.actionTime/(enemy.actionDuration || .35),0,1);
     // Pull back before release. Both the renderer and analytic hit volumes
