@@ -112,3 +112,35 @@ test('AI diagnostics return detached route summaries',()=>{
   const s=sim.aiSnapshot();s.routes[0].goal.x=99;
   assert.equal(sim._tacticalRoutes.get(e.id).goal.x,1);
 });
+
+
+test('a pre-freeze signal cannot deliver its stale report on thaw',()=>{
+  const {sim,events}=arena(15,{world:{bounds:{minX:-20,maxX:20,minZ:-95,maxZ:20},obstacles:[],stations:[],
+    playerStart:{x:0,z:-80},spawnPoints:[{x:0,z:-90},{x:10,z:-80},{x:-10,z:-80}]}});
+  const w=add(sim,'mutant',0,-85,{variant:'warden',eliteCooldown:0});
+  const ally=add(sim,'shambler',-4,-87);ally.awareness=createAwareness(ally);ally.awareness.scan=10;
+  observed(w,sim.player,{x:0,z:0});sim._updateEnemies(.04);assert.equal(w.action,'signal');
+  const remaining=w.actionTime;sim.vault.pulse=5;advance(sim,1);
+  assert.equal(w.actionTime,remaining);assert.equal(w.aiWasFrozen,true);
+  sim.player.x=8;sim.vault.pulse=0;sim._updateEnemies(.04);
+  assert.equal(w.action,'recover');assert.equal(w.signalPoint,null);
+  advance(sim,1);assert.ok(!events.some(e=>e.type==='elitecall'));
+});
+test('intelligent planning retains a legal committed cutoff on loss of visual contact',()=>{
+  const {sim}=arena(15);
+  const e=add(sim,'runner',4,-3,{speed:4.2,yaw:0,aiPersonality:'aggressive'});
+  observed(e,sim.player,{x:4,z:0});
+  sim._refreshTacticalRoutes();
+  const r=sim._tacticalRoutes.get(e.id);
+  assert.equal(r?.role,'cutoff');assert.ok(r.points.length>0);
+  // Hide without advancing the observation clock or supplying a new observation.
+  const goal={...r.goal};e.awareness.state='investigate';sim.player.x=-12;sim.player.z=12;
+  sim._refreshTacticalRoutes();
+  assert.equal(sim._tacticalRoutes.get(e.id),r);assert.deepEqual(r.goal,goal);
+  sim._senseTime=r.expires;sim._refreshTacticalRoutes();
+  assert.ok(sim._tacticalRoutes.get(e.id)?.role!=='cutoff');
+});
+test('world replacement clears an outstanding signal and its copied location',()=>{
+  const {sim}=arena();const w=add(sim,'mutant',0,-5,{variant:'warden',action:'signal',actionTime:.4,signalPoint:{x:1,z:2}});
+  sim.setWorld(sim.world);assert.equal(w.action,null);assert.equal(w.signalPoint,null);
+});

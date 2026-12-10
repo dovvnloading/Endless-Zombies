@@ -236,7 +236,10 @@ export class Simulation {
     this._buildNavigation();
     this._tacticalRoutes?.clear(); this._roleTimer = 0;this._attackCursorId=null;
     this._noises?.splice(0); this._senseTime=0; this._noiseSerial=0; this._callGap=0;this._footstepDistance=0;
-    for(const e of this.enemies||[]){delete e.awareness;delete e.aiRecoveryTarget;e.aiRecoveryTime=0;e.aiReplanDelay=0;}
+    for(const e of this.enemies||[]){
+      delete e.awareness;delete e.aiRecoveryTarget;e.aiRecoveryTime=0;e.aiReplanDelay=0;
+      if(e.action==='signal'||e.action==='stalkhold'){e.action=null;e.actionTime=0;e.signalPoint=null;}
+    }
     this._resetBarricades();
     if (this.player && this.phase === 'menu') this._placePlayer();
     return this;
@@ -979,6 +982,9 @@ export class Simulation {
       if(this.vault.pulse>0&&e.z<VAULT.join){if(intelligent)e.aiWasFrozen=true;continue;}
       if(intelligent&&e.aiWasFrozen){
         e.aiWasFrozen=false;this._tacticalRoutes.delete(e.id);
+        // A signal already begun before the Vault pulse describes an old
+        // encounter, not a fresh observation. Do not deliver it on thaw.
+        if(e.action==='signal'){e.action='recover';e.actionTime=.35;e.signalPoint=null;e.eliteCooldown=8;}
         if(e.awareness){e.awareness.lastSeen=null;e.awareness.observedVelocity={x:0,z:0};e.awareness.observations=[];e.awareness.scan=0;}
       }
       const oldState=e.awareness?.state;
@@ -1060,7 +1066,7 @@ export class Simulation {
         this._tacticalRoutes.set(e.id,route);reserved.push(route.goal);if(route.role==='cutoff')cutoffs++;
       }
       const runners=live.filter(e=>e.type==='runner'&&this._isTracking(e)&&!this._tacticalRoutes.has(e.id))
-        .sort((a,b)=>Number(b.variant==='stalker')-Number(a.variant==='stalker')||distance(a,player)-distance(b,player)||a.id-b.id);
+        .sort((a,b)=>Number(b.variant==='stalker')-Number(a.variant==='stalker')||distance(a,player)-distance(b,player)||a.id-b.id).slice(0,6);
       for(const e of runners){
         if(this._tacticalRoutes.size>=MAX_CUTOFFS||attempted>=2)break;
         const trait=personalityProfile(e);

@@ -26,7 +26,7 @@ export function runScenario({scenario='camper',seed=77,round=11,seconds=30,direc
   if(!Number.isFinite(seconds)||seconds<=0||seconds>300)throw Error('invalid duration');
   const counts={spawn:0,kill:0,damage:0,attack:0,shoot:0,hit:0,meleetell:0,creaturetell:0,roundclear:0};
   const species={},variants={},phases={},approaches=new Set(),stalls=new Set();
-  let anticipated=0,signals=0,delivered=0,interrupts=0,offCameraShots=0,resourceErrors=0,maxRoutes=0,maxCutoffs=0,maxObservations=0;
+  let anticipated=0,signals=0,delivered=0,interrupts=0,offCameraShots=0,resourceErrors=0,maxRoutes=0,maxCutoffs=0,maxObservations=0,maxSearchesPerTick=0;
   let damage=0,firstContact=null,deathTime=null,clearTime=null,previousPhase=null,sim;
   const spawnGaps=[];let lastSpawn=null;
   let attemptedMotion=0,blockedMotion=0,routeSearches=0,spawnAttempts=0;
@@ -41,6 +41,10 @@ export function runScenario({scenario='camper',seed=77,round=11,seconds=30,direc
         approaches.add(Math.floor((a+Math.PI)/(Math.PI/2))%4);
       }
       if(e.type==='damage')damage+=e.amount;
+      if(e.type==='shoot'){
+        const look=sim._lookDirection(),dir=e.direction;
+        if(!dir||look.x*dir.x+look.y*dir.y+look.z*dir.z<.9999)offCameraShots++;
+      }
       if(e.type==='meleetell'&&e.anticipated)anticipated++;
       if(e.type==='elitetell')signals++;
       if(e.type==='elitecall')delivered+=e.delivered||0;
@@ -104,9 +108,11 @@ export function runScenario({scenario='camper',seed=77,round=11,seconds=30,direc
       if(sim.weapon.ammo<=0){sim.reload();}
       else if(!sim.reloadTimer&&!sim.shotCooldown){
         const targetHeight=Math.max(.35,visible.height*.72+(visible.y||0));
-        const direction={x:visible.x-sim.player.x,y:targetHeight-sim.player.y,z:visible.z-sim.player.z};
-        if(Math.cos(targetYaw-sim.player.yaw)<=.985)offCameraShots++;
-        sim.shoot({origin:{x:sim.player.x,y:sim.player.y,z:sim.player.z},direction,aiming:true});
+        // Aim the camera itself, then fire through the normal look direction.
+        // Keep the movement heading for the next input update.
+        sim.player.yaw=targetYaw;
+        sim.player.pitch=Math.atan2(targetHeight-sim.player.y,distance(sim.player,visible));
+        sim.shoot({aiming:!forward});
       }
     }
     if(scenario==='aggressor'&&visible&&d<1.65){
@@ -114,7 +120,7 @@ export function runScenario({scenario='camper',seed=77,round=11,seconds=30,direc
       sim.melee();yaw=sim.player.yaw;
     }
     if(sim.weapon.ammo===0&&!sim.reloadTimer)sim.reload();
-    const previous={x:sim.player.x,z:sim.player.z};
+    const previous={x:sim.player.x,z:sim.player.z},beforeSearches=routeSearches;
     sim.update(Math.min(dt,seconds-t),{yaw,forward,strafe,sprint:sprint&&sim.player.stamina>15,aim:scenario==='ghost'});
     const moved=distance(sim.player,previous);travelled+=moved;
     if(forward||strafe){playerMoveSteps++;if(moved<.005)playerBlockedSteps++;}
@@ -130,9 +136,10 @@ export function runScenario({scenario='camper',seed=77,round=11,seconds=30,direc
     if(sim.waveSlot+sim.unspawned!==budget||sim.remaining!==sim.unspawned+active.length)accountingErrors++;
     const ai=sim.aiSnapshot();
     maxRoutes=Math.max(maxRoutes,ai.routes.length);
+    maxSearchesPerTick=Math.max(maxSearchesPerTick,routeSearches-beforeSearches);
     maxCutoffs=Math.max(maxCutoffs,ai.routes.filter(r=>r.role==='cutoff'||r.role==='conceal').length);
     maxObservations=Math.max(maxObservations,...ai.enemies.map(e=>e.observations));
-    if(active.length>30||ai.routes.length>4||maxCutoffs>2||maxObservations>24||sim._noises.length>40||
+    if(active.length>30||ai.routes.length>4||maxSearchesPerTick>4||maxCutoffs>2||maxObservations>24||sim._noises.length>40||
       ['stalker','warden'].some(v=>active.filter(e=>e.variant===v).length>1))resourceErrors++;
     if(!sim._walkable(sim.player.x,sim.player.z,.3)||!Number.isFinite(sim.player.x+sim.player.z+sim.player.yaw))invalidPositions++;
     for(const e of active){
@@ -149,7 +156,7 @@ export function runScenario({scenario='camper',seed=77,round=11,seconds=30,direc
     minDistance:Number.isFinite(minDistance)?round2(minDistance):null,meanNearby:round2(nearSum/Math.max(1,samples)),
     peakNearby:nearPeak,maxAlive,approachSectors:approaches.size,blockedMotionPercent:round2(100*blockedMotion/Math.max(1,attemptedMotion)),
     distinctStalled:stalls.size,routeSearches,phaseChanges,phases:Object.fromEntries(Object.entries(phases).map(([k,v])=>[k,round2(v)])),
-    species,variants,anticipated,signals,delivered,interrupts,offCameraShots,resourceErrors,maxRoutes,maxCutoffs,maxObservations,invalidPositions,accountingErrors,steps,displacement:round2(distance(start,sim.player)),
+    species,variants,anticipated,signals,delivered,interrupts,offCameraShots,resourceErrors,maxRoutes,maxCutoffs,maxObservations,maxSearchesPerTick,invalidPositions,accountingErrors,steps,displacement:round2(distance(start,sim.player)),
     travelled:round2(travelled),waypointVisits,playerBlockedPercent:round2(100*playerBlockedSteps/Math.max(1,playerMoveSteps)),
     meanSpawnGap:spawnGaps.length?round2(spawnGaps.reduce((a,b)=>a+b,0)/spawnGaps.length):null,
     maxSpawnGap:spawnGaps.length?round2(Math.max(...spawnGaps)):null};
