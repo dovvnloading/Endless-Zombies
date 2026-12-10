@@ -48,3 +48,14 @@ export function attackWithinArc(enemy, target, reach, minDot = .55) {
   const dx = target.x-enemy.x, dz = target.z-enemy.z, d = Math.hypot(dx,dz);
   return d < reach && (d < .05 || (dx*Math.sin(enemy.yaw)+dz*Math.cos(enemy.yaw))/d > minDot);
 }
+
+// A lunging hound must actually sweep within contact distance of the player
+// in front of its committed heading, rather than biting behind itself.
+export function pounceContact(from,to,player,yaw,reach=.94){
+  const px=player.x-from.x,pz=player.z-from.z,d=Math.hypot(px,pz);
+  if(d>.05&&(px*Math.sin(yaw)+pz*Math.cos(yaw))/d<.25)return null;
+  const dx=to.x-from.x,dz=to.z-from.z,len=dx*dx+dz*dz;
+  const t=len>1e-8?Math.max(0,Math.min(1,(px*dx+pz*dz)/len)):0;
+  const closest={x:from.x+dx*t,z:from.z+dz*t};
+  return Math.hypot(player.x-closest.x,player.z-closest.z)<reach?closest:null;
+}

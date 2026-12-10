@@ -2,7 +2,7 @@
 import { VAULT } from './vault-layout.js';
 import { PERCEPTION_ROUND, NOISE_LIMIT, NOISE_LIFE, NOISE_RADIUS, personalityProfile, canSeePlayer, advanceAwareness, turnToward, movementPace } from './enemy-perception.js';
 import { TACTICAL_ROUND, MAX_TACTICAL_ROUTES, planGridRoute, flankGoal, routeWaypoint, sidestepTarget } from './tactical-navigation.js';
-import { ADVANCED_AI_ROUND, MELEE_WINDUP, MELEE_RECOVERY, updateObservedVelocity, selectInterceptors, interceptTarget, houndFlankSign, attackWithinArc } from './enemy-ai.js';
+import { ADVANCED_AI_ROUND, MELEE_WINDUP, MELEE_RECOVERY, updateObservedVelocity, selectInterceptors, interceptTarget, houndFlankSign, attackWithinArc, pounceContact } from './enemy-ai.js';
 import { describeSurface } from './surface-response.js';
 import { SPECIES, getAnatomy } from './infected-anatomy.js';
 import { snapshotDamage, applyPartDamage, partMissing, limbMovementScale, limbAttackScale, damageGait, canUseCreatureSpecial, stanceHeight } from './infected-damage.js';
@@ -231,7 +231,7 @@ export class Simulation {
     this.generators = this.world.stations.filter(s => s.type === 'generator' || s.type === 'power');
     this._indexCollision();
     this._buildNavigation();
-    this._tacticalRoutes?.clear(); this._roleTimer = 0;
+    this._tacticalRoutes?.clear(); this._roleTimer = 0;this._attackCursorId=null;
     this._noises?.splice(0); this._senseTime=0; this._noiseSerial=0; this._callGap=0;this._footstepDistance=0;
     for(const e of this.enemies||[]){delete e.awareness;delete e.aiRecoveryTarget;e.aiRecoveryTime=0;e.aiReplanDelay=0;}
     this._resetBarricades();
@@ -347,7 +347,7 @@ export class Simulation {
     this.enemies = []; this.projectiles = []; this.pickups = [];
     this.waveSlot = 0; this.walkerCount = 0; this.wardrobeOffset = null;
     this._playerVelocity = {x:0,z:0}; this._interceptors = new Set(); this._roleTimer = 0;
-    this._tacticalRoutes = new Map(); this._attackStartGap = 0;
+    this._tacticalRoutes = new Map(); this._attackStartGap = 0;this._attackCursorId=null;
     this._noises=[];this._senseTime=0;this._noiseSerial=0;this._footstepDistance=0;this._callGap=0;
     this.round = 0; this.kills = 0; this.headshots = 0; this.elapsed = 0;
     this.nightVisionOn = false;
@@ -513,7 +513,7 @@ export class Simulation {
     this.round++;
     this.waveSlot = 0;
     this._interceptors.clear(); this._roleTimer = 0;
-    this._tacticalRoutes.clear(); this._attackStartGap = 0;
+    this._tacticalRoutes.clear(); this._attackStartGap = 0;this._attackCursorId=null;
     this._noises.length=0;this._footstepDistance=0;this._callGap=0;
     this.phase = 'wave'; this.unspawned = Math.min(60, 6 + (this.round - 1) * 3);
     this.remaining = this.unspawned; this.spawnTimer = 0.6;
@@ -680,11 +680,16 @@ export class Simulation {
       if (this._roleTimer <= 0) {
         this._roleTimer = .4;
         this._interceptors = selectInterceptors(this.enemies, this.player,
-          e => !(this.vault.pulse > 0 && e.z < VAULT.join)&&(!sensoryAI||e.awareness?.state==='track'));
+          e => !(this.vault.pulse > 0 && e.z < VAULT.join)&&(!sensoryAI||this._isTracking(e)));
         if(tacticalAI)this._refreshTacticalRoutes();
       }
     }
-    for (const enemy of this.enemies) {
+    // Start after the last successful attacker, so low array indices cannot
+    // repeatedly consume every available attack slot in a dense horde.
+    const count=this.enemies.length;
+    const first=tacticalAI&&this._attackCursorId!=null?(this.enemies.findIndex(e=>e.id===this._attackCursorId)+1)%Math.max(1,count):0;
+    for(let i=0;i<count;i++){
+      const enemy=this.enemies[(first+i)%count];
       enemy.hitFlash = Math.max(0, enemy.hitFlash - dt);
       if (enemy.dead) {
         enemy.deathAge+=dt;
@@ -766,13 +771,14 @@ export class Simulation {
         }
         continue;
       }
-      if (enemy.type==='k9' && sees && facingReady && (!damageModel||canUseCreatureSpecial(damageModel,enemy)) && !enemy.specialCooldown && !enemy.stagger && toPlayer>=2.05 && toPlayer<=4.65 &&
+      const pounceReady=(!sensoryAI||Math.cos(Math.atan2(this.player.x-enemy.x,this.player.z-enemy.z)-enemy.yaw)>.985);
+      if (enemy.type==='k9' && sees && facingReady && pounceReady && (!damageModel||canUseCreatureSpecial(damageModel,enemy)) && !enemy.specialCooldown && !enemy.stagger && toPlayer>=2.05 && toPlayer<=(advancedAI?4.30:4.65) &&
           this._pathOpen(enemy,this.player,enemy.radius) &&
           (!advancedAI || !this.enemies.some(other => other !== enemy && !other.dead &&
             other.type === 'k9' && (other.action === 'coil' || other.action === 'bound') &&
             (!sensoryAI||!(this.vault.pulse>0&&other.z<VAULT.join)))) &&
           (!tacticalAI || this._canStartTacticalAttack())) {
-        if(tacticalAI)this._attackStartGap=.18;
+        if(tacticalAI){this._attackStartGap=.18;this._attackCursorId=enemy.id;}
         enemy.action='coil'; enemy.actionTime=POUNCE_TELL;
         enemy.boundSpeed=Math.min(9,(toPlayer-.54)/POUNCE_TIME);
         this._emit('creaturetell',{enemyId:enemy.id,creature:'k9',x:enemy.x,z:enemy.z});
@@ -782,7 +788,7 @@ export class Simulation {
         if(sensoryAI&&sense){sense.pace=0;sense.state='track';sense.lastKnown={x:this.player.x,z:this.player.z};sense.goal={...sense.lastKnown};sense.blind=0;sense.everDetected=true;}
         if(tacticalAI)enemy.aiStall=0;
         if (facingReady && enemy.attackTimer <= 0 && (!tacticalAI || this._canStartTacticalAttack())) {
-          if(tacticalAI)this._attackStartGap=.18;
+          if(tacticalAI){this._attackStartGap=.18;this._attackCursorId=enemy.id;}
           if(enemy.type==='mutant' && (!damageModel||canUseCreatureSpecial(damageModel,enemy))) {
             if(!enemy.stagger) {
               enemy.action='heave';enemy.actionTime=HEAVE_TELL;
@@ -809,7 +815,7 @@ export class Simulation {
         this._investigationTarget(enemy);
       if (advancedAI && sees && enemy.type === 'runner' && this._interceptors.has(enemy.id) && !enemy.lameSide && !crawl &&
           (!tacticalAI || (!enemy.aiReplanDelay&&!enemy.lostParts))) {
-        target = interceptTarget(enemy, this.player, this._playerVelocity, (a,b,r) => this._pathOpen(a,b,r)) || target;
+        target = interceptTarget(enemy, this.player, sensoryAI?sense.observedVelocity:this._playerVelocity, (a,b,r) => this._pathOpen(a,b,r)) || target;
       }
       // The hound circles across open ground before lining up its committed jump.
       if (direct && sees && enemy.type==='k9' && toPlayer>4.6 && toPlayer<10.5) {
@@ -834,14 +840,17 @@ export class Simulation {
       }
       let dx = target.x - enemy.x, dz = target.z - enemy.z;
       const length = Math.hypot(dx, dz);
-      let pace=1;
+      let pace=1,moveX=0,moveZ=0;
       if (length > 0.01) {
         dx /= length; dz /= length;
         const heading=Math.atan2(dx,dz);
         if(sensoryAI){
           if(!turned)face(heading);
-          pace=movementPace(enemy,dt)*(.35+.65*Math.max(0,Math.cos(heading-enemy.yaw)));
-        }else enemy.yaw=heading;
+          const alignment=Math.cos(heading-enemy.yaw);
+          // Turn before translating; never slide backward at pursuit speed.
+          pace=movementPace(enemy,dt,alignment>.94)*(alignment>.94?alignment:0);
+          moveX=Math.sin(enemy.yaw);moveZ=Math.cos(enemy.yaw);
+        }else {enemy.yaw=heading;moveX=dx;moveZ=dz;}
       } else {dx=0;dz=0;if(sensoryAI)movementPace(enemy,dt,false);}
       let separationX = 0, separationZ = 0;
       for (const other of this.enemies) {
@@ -861,11 +870,16 @@ export class Simulation {
       const separationLength = Math.hypot(separationX, separationZ);
       const scale = separationLength > enemy.speed * 0.55 ? enemy.speed * 0.55 / separationLength : 1;
       const oldX=enemy.x, oldZ=enemy.z;
-      this._move(enemy, dx * step + separationX * scale * dt, dz * step + separationZ * scale * dt, enemy.radius);
+      // If a slight turn offset would collide with cover, follow the exact
+      // legal steering vector only once nearly aligned, otherwise turn in place.
+      if(sensoryAI&&step>0&&!this._pathOpen(enemy,{x:enemy.x+moveX*step,z:enemy.z+moveZ*step},enemy.radius)){
+        if(Math.cos(Math.atan2(dx,dz)-enemy.yaw)>.99){moveX=dx;moveZ=dz;}else {moveX=0;moveZ=0;}
+      }
+      this._move(enemy, moveX * step + separationX * scale * dt, moveZ * step + separationZ * scale * dt, enemy.radius);
       const travelled=Math.hypot(enemy.x-oldX,enemy.z-oldZ);
       if(tacticalAI){
         const progress=(enemy.x-oldX)*dx+(enemy.z-oldZ)*dz;
-        enemy.aiStall=step>.002&&progress<step*.2&&!enemy.aiRecoveryTime?(enemy.aiStall||0)+dt:0;
+        enemy.aiStall=step>.002&&Math.hypot(moveX,moveZ)>.5&&progress<step*.2&&!enemy.aiRecoveryTime?(enemy.aiStall||0)+dt:0;
         if(enemy.aiStall>=.60){
           this._tacticalRoutes.delete(enemy.id);enemy.aiStall=0;enemy.aiReplanDelay=1.2;
           enemy.aiRecoveryTarget=sidestepTarget(enemy,target,(a,b,r)=>this._pathOpen(a,b,r),p=>
@@ -887,7 +901,9 @@ export class Simulation {
   }
 
   _isTracking(enemy){
-    return enemy.awareness?.state==='track'&&this._lineOpen(enemy,this.player,.05)&&this._visionClear(enemy,this.player);
+    // A low obstacle can block movement while leaving a valid sight ray.
+    // Recheck range and cone as well as sight before using live coordinates.
+    return enemy.awareness?.state==='track'&&canSeePlayer(enemy,this.player,this.power,(a,b)=>this._visionClear(a,b));
   }
 
   _updatePerception(dt){
@@ -957,13 +973,21 @@ export class Simulation {
         ['track','investigate','search'].includes(e.awareness.state)&&
         !this._pathOpen(e,e.awareness.goal,e.radius)&&
         !this._isTracking(e))
-        .sort((a,b)=>a.awareness.planWait-b.awareness.planWait||a.id-b.id);
+        .sort((a,b)=>a.id-b.id);
+      // First preserve active valid investigations; a new low-ID request must
+      // not evict a moving investigator and waste its already-computed route.
       for(const e of investigators){
+        e.awareness.planAge+=.4;
         const old=prior.get(e.id),goal=e.awareness.goal;
+        if(this._tacticalRoutes.size<2&&old?.role==='investigate'&&distance(old.stimulus,goal)<.3&&
+          routeWaypoint(old,e,(a,b,r)=>this._pathOpen(a,b,r))){this._tacticalRoutes.set(e.id,old);e.awareness.planAge=0;}
+      }
+      investigators.sort((a,b)=>b.awareness.planAge-a.awareness.planAge||a.id-b.id);
+      for(const e of investigators){
+        const goal=e.awareness.goal;
         if(this._tacticalRoutes.size>=2)break;
-        if(old?.role==='investigate'&&distance(old.stimulus,goal)<.3){this._tacticalRoutes.set(e.id,old);continue;}
-        if(e.awareness.planWait>0||attempted>=2)continue;
-        attempted++;e.awareness.planWait=1.2;
+        if(this._tacticalRoutes.has(e.id)||e.awareness.planWait>0||attempted>=2)continue;
+        attempted++;e.awareness.planWait=1.2;e.awareness.planAge=0;
         let destination=goal;
         if(!this._walkable(goal.x,goal.z,e.radius)){
           destination=null;
@@ -979,16 +1003,25 @@ export class Simulation {
       !(this.vault.pulse>0&&e.z<VAULT.join)&&distance(e,player)>2.8&&distance(e,player)<12&&
       (!sensoryAI||(this._isTracking(e)&&!this._tacticalRoutes.has(e.id)));
     const candidates=this.enemies.filter(eligible).sort((a,b)=>a.id-b.id);
+    const keep=(enemy,role,forecast)=>{
+      const old=prior.get(enemy.id);
+      if(!old||old.role!==role||distance(old.player,player)>=1.2||
+        (role==='intercept'&&(!forecast||distance(old.goal,forecast)>1.2))||
+        reserved.some(p=>distance(p,old.goal)<1.35)||this._tacticalRoutes.size>=MAX_TACTICAL_ROUTES||
+        !routeWaypoint(old,enemy,(a,b,r)=>this._pathOpen(a,b,r)))return false;
+      reserved.push(old.goal);this._tacticalRoutes.set(enemy.id,old);return true;
+    };
     const assign=(enemy,goal,role)=>{
-      if(!goal||attempted>=MAX_TACTICAL_ROUTES||this._tacticalRoutes.size>=MAX_TACTICAL_ROUTES||reserved.some(p=>distance(p,goal)<1.35))return;
+      if(!goal||attempted>=MAX_TACTICAL_ROUTES||this._tacticalRoutes.size>=MAX_TACTICAL_ROUTES||reserved.some(p=>distance(p,goal)<1.35))return false;
       attempted++;
       const points=this._planTacticalRoute(enemy,goal);
-      if(!points)return;
-      reserved.push(goal);this._tacticalRoutes.set(enemy.id,{role,goal,points,cursor:0,player});
+      if(!points)return false;
+      reserved.push(goal);this._tacticalRoutes.set(enemy.id,{role,goal,points,cursor:0,player});return true;
     };
     for(const enemy of candidates){
       if(!this._interceptors.has(enemy.id))continue;
-      assign(enemy,interceptTarget(enemy,player,this._playerVelocity,(a,b,r)=>this._pathOpen(a,b,r),false),'intercept');
+      const forecast=interceptTarget(enemy,player,sensoryAI?enemy.awareness.observedVelocity:this._playerVelocity,(a,b,r)=>this._pathOpen(a,b,r),false);
+      if(!keep(enemy,'intercept',forecast))assign(enemy,forecast,'intercept');
     }
     // Leave most of the horde on relentless ordinary pursuit. Only a small
     // detachment spreads around cover, and every detour has a cost bound.
@@ -999,9 +1032,10 @@ export class Simulation {
     for(const enemy of flankOrder){
       if(attempted>=MAX_TACTICAL_ROUTES||flankers>=2)break;
       if(this._interceptors.has(enemy.id)||!['runner','crawler','shambler'].includes(enemy.type))continue;
+      if(keep(enemy,'flank')){flankers++;continue;}
       const goal=flankGoal(enemy,player,flankers%2?-1:1,reserved,p=>
         this._walkable(p.x,p.z,enemy.radius)&&this._lineOpen(player,p,.05));
-      if(goal){flankers++;assign(enemy,goal,'flank');}
+      if(assign(enemy,goal,'flank'))flankers++;
     }
   }
 
@@ -1014,9 +1048,11 @@ export class Simulation {
     } else if(action==='bound') {
       const step=enemy.boundSpeed*stepTime, dx=Math.sin(enemy.yaw), dz=Math.cos(enemy.yaw);
       const next={x:enemy.x+dx*step,z:enemy.z+dz*step};
+      const from={x:enemy.x,z:enemy.z};
       const clear=this._pathOpen(enemy,next,enemy.radius);
       if(clear) this._move(enemy,dx*step,dz*step,enemy.radius);
-      const touch=distance(enemy,this.player)<.94 && this._lineOpen(enemy,this.player,.06);
+      const contact=this.round>=ADVANCED_AI_ROUND?pounceContact(from,enemy,this.player,enemy.yaw):enemy;
+      const touch=contact&&distance(contact,this.player)<.94&&this._lineOpen(contact,this.player,.06);
       if(touch || !clear || !enemy.actionTime) {
         enemy.action='recover';enemy.actionTime=.64;enemy.specialCooldown=3.6;
         if(touch) {

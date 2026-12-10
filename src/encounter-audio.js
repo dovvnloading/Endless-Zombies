@@ -8,6 +8,7 @@ const infectedCues = {
   taunt: ['infected-taunt-growl', 'infected-taunt-roar', 'infected-taunt-rattle'],
   idle: ['infected-idle-grunt', 'infected-idle-moan', 'infected-idle-rasp'],
   tell: ['mutant-tell'],
+  meleeTell: ['infected-taunt-growl', 'infected-taunt-roar', 'infected-taunt-rattle'],
 };
 const houndCues = {
   attack: ['hound-attack-bark', 'hound-attack-snap', 'hound-attack-snarl'],
@@ -15,6 +16,7 @@ const houndCues = {
   taunt: ['hound-taunt-rumble', 'hound-taunt-growl'],
   idle: ['hound-idle-breath', 'hound-idle-snuffle', 'hound-idle-whine'],
   tell: ['hound-tell'],
+  meleeTell: ['hound-taunt-rumble', 'hound-taunt-growl'],
 };
 const speciesRate = { shambler: 1, runner: 1.12, crawler: .89, brute: .83, mutant: .78, k9: .96 };
 const vocalMix = {
@@ -22,6 +24,7 @@ const vocalMix = {
   taunt: { level: .72, range: 8, cooldown: 0, priority: 1 },
   damage: { level: .81, range: 16, cooldown: .10, delay: .065, priority: 2 },
   tell: { level: .92, range: 12, cooldown: .12, priority: 3 },
+  meleeTell: { level: .86, range: 12, cooldown: .10, priority: 3 },
   attack: { level: .86, range: 12, cooldown: .12, priority: 4 },
 };
 const enemyFiles = new Set([...Object.values(infectedCues).flat(), ...Object.values(houndCues).flat()]);
@@ -243,7 +246,7 @@ export class EncounterAudio {
     const { level, range, cooldown, delay, priority } = vocalMix[action];
     if (Math.hypot(enemy.x - this.player.x, enemy.z - this.player.z) > range) return false;
     let replace = this.creatureVoices.get(id);
-    if (replace && replace.priority >= priority) return false;
+    if (replace && replace.priority >= priority && !(action==='meleeTell'&&replace.priority===4)) return false;
     // Close combat cues can displace quieter voices when a crowd fills the mix.
     if (!replace && this.active.size >= effectVoiceLimit) {
       for (const entry of this.creatureVoices.values()) {
@@ -343,7 +346,7 @@ export class EncounterAudio {
       this.vocalize('taunt', {id:event.enemyId,type:event.creature,x:event.x,z:event.z});
     }
     if (event.type === 'meleetell') {
-      this.vocalize('taunt', {id:event.enemyId,type:event.creature,x:event.x,z:event.z});
+      this.vocalize('meleeTell', {id:event.enemyId,type:event.creature,x:event.x,z:event.z});
     }
     if (event.type === 'creaturetell' || event.type === 'creaturelunge' || (event.type === 'attack' && !event.pounce)) {
       this.vocalize(event.type === 'creaturetell' ? 'tell' : 'attack', {

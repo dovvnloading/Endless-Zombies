@@ -35,7 +35,7 @@ export function personalityProfile(enemy){return traits[enemy.aiPersonality]||tr
 export function createAwareness(enemy){
   return {state:'listen',lastKnown:null,goal:null,blind:0,everDetected:false,scan:(enemy.id%5)*.025,
     lastNoise:0,searchStep:0,ambushLeft:0,ambushCooldown:0,surge:0,callCooldown:0,callPose:0,
-    planWait:0,pace:0,clock:0,rallyTime:0};
+    planWait:0,planAge:0,pace:0,clock:0,rallyTime:0,lastSeen:null,lastSeenClock:0,observedVelocity:{x:0,z:0}};
 }
 export function canSeePlayer(enemy,player,powered,clear){
   const [range,cone]=eyes[enemy.type]||eyes.shambler;
@@ -95,12 +95,23 @@ export function advanceAwareness(enemy,dt,{player,powered,now,noises,visionClear
   s.scan=.20+(enemy.id%3)*.025;
   const wasTracking=s.state==='track',wasAmbushing=s.state==='ambush';
   const sees=canSeePlayer(enemy,player,powered,visionClear);
-  const heard=bestHeardNoise(enemy,noises,now,hearingClear);
   if(sees){
+    // Only infer movement from two consecutive visual observations, never
+    // from global input, hidden footsteps or a discontinuous reacquisition.
+    const age=s.clock-s.lastSeenClock;
+    const vx=wasTracking&&s.lastSeen&&age>0?(player.x-s.lastSeen.x)/age:0;
+    const vz=wasTracking&&s.lastSeen&&age>0?(player.z-s.lastSeen.z)/age:0;
+    s.observedVelocity=Math.hypot(vx,vz)<=7?{x:vx,z:vz}:{x:0,z:0};
+    s.lastSeen=point(player);s.lastSeenClock=s.clock;
+    // Visual contact outranks sound. Consume the watermark without tracing
+    // every shot through the map for enemies already looking at the player.
+    for(const n of noises)s.lastNoise=Math.max(s.lastNoise,n.id);
     s.state='track';s.lastKnown=point(player);s.goal=point(player);s.blind=0;s.everDetected=true;s.searchStep=0;s.rallyTime=0;
     if(wasAmbushing){s.surge=.8;s.ambushLeft=0;}
     return !wasTracking;
   }
+  s.observedVelocity={x:0,z:0};
+  const heard=bestHeardNoise(enemy,noises,now,hearingClear);
   const timeout=cleanup?2.5:s.everDetected?trait.memory:1.25;
   // Fresh sound can start another bounded investigation after a period of
   // fallback pursuit. During cleanup, fallback persists until visual contact.
@@ -116,11 +127,16 @@ export function advanceAwareness(enemy,dt,{player,powered,now,noises,visionClear
   // Repeated stimuli do not indefinitely renew the current search budget.
   if(heard){
     if(!s.everDetected&&!cleanup)s.blind=0;
-    s.lastKnown=point(heard);s.goal=point(heard);s.everDetected=true;s.searchStep=0;
-    if(!wasAmbushing||dist(enemy,heard)<3){s.state='investigate';s.ambushLeft=0;}
+    // A stationary repeating sound does not continually reset local search.
+    const changed=!s.lastKnown||dist(s.lastKnown,heard)>.65;
+    if(changed||s.state==='listen'||s.state==='track'||s.state==='investigate'&&!s.goal){
+      s.lastKnown=point(heard);s.goal=point(heard);s.searchStep=0;
+      if(!wasAmbushing||dist(enemy,heard)<3){s.state='investigate';s.ambushLeft=0;}
+    }
+    s.everDetected=true;
   }
   if(s.state==='ambush')return false;
-  if(s.goal&&dist(enemy,s.goal)<(enemy.radius>.32?1.45:1.0)){
+  if(s.goal&&dist(enemy,s.goal)<(enemy.radius>.32?1.45:1.0)&&hearingClear(enemy,s.goal)){
     s.state='search';s.goal=s.lastKnown&&s.searchStep<2?searchPoint(enemy,s.lastKnown,s.searchStep++,pathOpen):null;
   }
   if(!cleanup&&enemy.type==='crawler'&&enemy.aiPersonality==='ambusher'&&!enemy.lostParts&&!enemy.stagger&&
