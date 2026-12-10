@@ -1,0 +1,70 @@
+# DEAD SIGNAL — Infected AI architecture and tactical coordination
+
+## Intent and scope
+The Horde Director is the encounter-level scheduler; infected decisions remain local to the simulation. This is a hybrid priority selector/state machine with utility decisions at contested tactical choices, not a third-party behavior-tree interpreter, learned policy or claim of empirically state-of-the-art gameplay. Prefer legible authored counterplay over omniscient optimization. Rounds 1–4, all combat statistics, economy, intermission, soundtrack, damage and geometry contracts are unchanged.
+
+## Decision architecture
+```mermaid
+flowchart TD
+    D[Wave director: finite groups and warnings] --> B[Wave tactical blackboard]
+    P[Observed displacement and current geometry] --> B
+    B --> R[Bounded two-lane runner allocation]
+    B --> S[Special token: utility + missed-grant credit]
+    S --> T[Per-infected priority selector]
+    R --> T
+    T --> X{Dead / held / arriving?}
+    X -->|Yes| H[Corpse, vault hold or surfacing]
+    X -->|No| C{Committed action?}
+    C -->|Yes| A[Advance authored tell, attack or recovery]
+    C -->|No| G{Stagger or barricade?}
+    G -->|Yes| I[Existing interruption or barrier behavior]
+    G -->|No| U{Winning still-legal special?}
+    U -->|Yes| J[Signal / coil / heave]
+    U -->|No| M{Reachable melee?}
+    M -->|Yes| K[Existing attack / wait]
+    M -->|No| N[Direct route or attack approach or shared flow field]
+    N --> O[Optional legal runner lane or K9 arc]
+    O --> Q[Bounded separation and swept movement]
+```
+
+All authoritative attack effects remain in Simulation. A committed action is not replanned each frame; its existing damage, sight, vault and geometry interruption rules apply. If the preselected special is no longer legal after advancing physics, defer the decision to the next substep instead of granting a stale attack. Corpse/arrival/hold/stagger/barricade priority is retained.
+
+## Special-attack arbitration
+Before iterating directed infected, and only when the token is free, score eligible requests from the same start-of-substep state. The utility function is small and explicit: K9 values the interior of its existing pounce range; a mutant values a reachable melee opportunity; the Warden values a diminishing legal signal window. The Warden's base utility is 2–3 and creature opportunity fitness is 1–1.6. No health, ammo, reload, difficulty or future input is used for utility. Each eligible creature that misses a successful grant receives 1.25 score per missed grant, capped at four; the winner's credit is cleared and noncontenders are dropped on each grant. A stable entity-ID tie-break avoids array-order dependence. Credit is not a frame timer and does not grow while a commitment is active. Revalidation uses current eligibility and the same predicates.
+
+Only one directed K9 coil/bound, mutant heave or Warden signal may be committed. A successful grant starts the existing 1.65-second cooldown. A vault-held committed attack retains its token until it is interrupted, dies or completes; other specials cannot stack while it is held. A damage-disabled Warden cannot request a signal. Failed revalidation consumes neither the cooldown nor waiting credit.
+
+## Complementary interception lanes
+Every 0.32 simulation seconds, The Hunt and Containment Failure consider healthy, ready runners between 3.5 and 10 units from the player. Stopping or wall-blocked actual movement resets the observation, and damage, death and hold remove reservations. A cheap distance broad phase selects up to six candidates with an incumbent preference. Two targets lie ahead and on opposite sides of the observed movement vector (forward offset at most 2.1, lateral at most 0.85, combined below 2.4 units). Both target lanes must be walkable from the player; the runner must have a clear route to the player and its target. Allocate the best legal distinct pair by total fitness, or a single legal lane when a pair is unavailable. A 0.65-unit incumbent score bonus reduces unnecessary role switching. Entity ID and lane order break score ties.
+
+Execution recomputes the lane from current observed motion and checks both relevant swept paths. A failed check, stationary player, invalid range or injured runner falls back to existing direct/flow pursuit. The maneuver never changes speed, grants wall vision for interception, teleports an enemy or creates an attack. Ordinary pursuit still uses the existing shared player-rooted flow field; this release does not implement a full perception/memory system.
+
+## Computational limits
+| Work | Upper bound / policy |
+| --- | --- |
+| Living infected | 30, unchanged |
+| Special arbitration | Scan living candidates only when token free; no path queries from arbitration while committed |
+| Interception candidate pool | 6; cheap broad phase over living population |
+| Lane allocation | At most 2 player path checks + 6 direct paths + 12 candidate-lane paths per refresh; at most 12 legal pair entries |
+| Lane execution | At most two roles, two additional swept path checks per executing role per substep |
+| Stored tactical state | At most two role reservations, a bounded current contender credit map, last grant and velocity |
+| Navigation | Existing normal/heavy shared fields and local separation; no per-agent A* or network service |
+
+Debug mode (?debug=1) exposes allocated lanes, most recent allocation path-query count, last special and remaining commitment cooldown alongside the existing FPS, p95/p99 frame time and combat CPU diagnostics. Query counts measure algorithmic work, not hardware performance.
+
+## Validation
+- Unit: deterministic allocation under reordered arrays, two distinct lane targets, candidate budget, hysteresis, death/injury/hold/cover/stop fallbacks; utility tie breaking, missed-grant credit, blocked token and dead contender pruning.
+- Simulation: Warden and K9 compete with the same outcome under reversed enemy order; cooldown, surfacing, stagger, vault and blocked path reject requests; real runner pursuit uses its allocated lead lane; real K9/mutant commitment regression remains authoritative.
+- Existing authored map, damage, projectile/mesh, soundtrack, release build, finite wave budget and legacy introductory tests remain mandatory.
+- Human/device release gates: compare main versus this branch at equal encounter populations on desktop/touch. Record clear time, player resources, actual cue readability, maneuver usefulness, frequency of attacks/interruptions, stuck or clustering contacts, and frame-time percentiles. Confirm that coordinated pressure is engaging rather than inescapable. Do not infer SOTA quality from passing unit tests.
+
+## Follow-on research (not implemented)
+1. Per-infected line-of-sight and acoustic observations, last-known-position memory with expiration, and authored search/reacquisition. Preserve guaranteed wave completion and avoid making quiet players impossible to find. Requires map/acoustic tests and balance evidence.
+2. Broader crowd approach-slot allocation and bottleneck reservations with progress watchdogs. Profile current separation and shared flow first; do not introduce expensive per-agent replanning.
+3. Seeded simulation trace/replay and automated scenario dashboards (special grant/interrupt ratios, pursuit completion, lane turnover and query-budget histograms). Use fixed, reproducible seeds and a human-approved benchmark before changing difficulty.
+4. Only after playtesting, investigate bounded encounter-intensity smoothing instead of hidden stat scaling. Preserve finite enemy budget and explicit cooldowns.
+
+## Design references
+- [Michael Booth, The AI Systems of Left 4 Dead (AIIDE 2009)](https://cdn.fastly.steamstatic.com/apps/valve/2009/ai_systems_of_l4d_mike_booth.pdf) — separate pacing from local behavior and difficulty.
+- [Game AI Pro, Building Utility Decisions into Your Existing Behavior Tree](https://www.gameaipro.com/GameAIPro/GameAIPro_Chapter10_Building_Utility_Decisions_into_Your_Existing_Behavior_Tree.pdf) — suitability scoring within an authored decision hierarchy.
+- [Jeff Orkin, Three States and a Plan: The AI of F.E.A.R. (GDC 2006)](https://www.gamedevs.org/uploads/three-states-plan-ai-of-fear.pdf) — discrete squad role allocation and interruption of coordinated behavior.

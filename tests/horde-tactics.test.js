@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Simulation } from '../src/simulation.js';
 import { createWavePlan, HordeDirector, WARNING_SECONDS, ALIVE_CAP } from '../src/wave-director.js';
-import { HordeTactics, WARDEN_SIGNAL_TIME, WARDEN_ARMOR, SPECIAL_SPACING } from '../src/horde-tactics.js';
+import { HordeTactics, WARDEN_SIGNAL_TIME, WARDEN_ARMOR, SPECIAL_SPACING, ROLE_REFRESH, MAX_ROLE_CANDIDATES } from '../src/horde-tactics.js';
 import { getAnatomy, SPECIES } from '../src/infected-anatomy.js';
 import { sampleInfectedPose } from '../src/infected-motion.js';
 import { cellPresent, damageGait, partMissing } from '../src/infected-damage.js';
@@ -179,35 +179,115 @@ test('pause freezes Warden signal; resume completes only the remaining simulatio
   assert.equal(events.filter(e=>e.type==='wardenrally').length,1);
 });
 
-test('interceptors are capped, use observed motion, and abandon blocked, stale or damaged predictions',()=>{
-  const t=new HordeTactics('hunt'),enemy={type:'runner',x:0,z:6,radius:.32};
-  const e2={type:'runner'},e3={type:'runner'};
-  t.assign(enemy,0,[]);t.assign(e2,2,[enemy]);t.assign(e3,4,[enemy,e2]);
-  assert.equal(enemy.tactic,'intercept');assert.equal(e2.tactic,'intercept');assert.equal(e3.tactic,undefined);
-  for(let i=0;i<20;i++)t.observe(.12,0,.04);
-  const player={x:0,z:0};
-  const target=t.intercept(enemy,player,()=>true);
-  assert.ok(target.x>0&&target.x<=2.4);assert.equal(target.z,0);
-  assert.equal(t.intercept(enemy,player,(a,b,r)=>r!==.3),null);
-  assert.equal(t.intercept(enemy,player,(a,b,r)=>r!==.32),null);
-  enemy.lameSide=1;assert.equal(t.intercept(enemy,player,()=>true),null);
-  enemy.lameSide=0;t.observe(0,0,.04);assert.equal(t.intercept(enemy,player,()=>true),null);
-  const ordinary=new HordeTactics('frequency'),runner={type:'runner'};
-  ordinary.assign(runner,0,[]);assert.equal(runner.tactic,undefined);
+test('runner blackboard allocates distinct legal lanes deterministically and within a fixed query budget',()=>{
+  const player={x:0,z:0},runners=Array.from({length:12},(_,i)=>({id:i+1,type:'runner',x:i%2?1:-1,z:i%2?5:-5,radius:.32}));
+  const setup=order=>{
+    const t=new HordeTactics('hunt');
+    for(let i=0;i<20;i++)t.observe(.12,0,.04);
+    let checks=0;t.refreshRoles(order,player,()=>{checks++;return true;});
+    assert.ok(checks<=2+3*MAX_ROLE_CANDIDATES);
+    assert.equal(t.debug().roleChecks,checks);
+    assert.equal(t.roles.size,2);
+    return t;
+  };
+  const t=setup(runners),reversed=setup([...runners].reverse());
+  assert.deepEqual([...t.roles].map(([e,side])=>[e.id,side]).sort(),[...reversed.roles].map(([e,side])=>[e.id,side]).sort());
+  const targets=[...t.roles].map(([e])=>t.intercept(e,player,()=>true));
+  assert.ok(targets.every(p=>p.x>0&&Math.hypot(p.x,p.z)<=2.4));
+  assert.ok(targets[0].z*targets[1].z<0,'complementary targets must not stack');
+  const first=[...t.roles.keys()][0];
+  assert.equal(t.intercept(first,player,(a,b,r)=>r!==.3),null);
+  assert.equal(t.intercept(first,player,(a,b,r)=>r!==.32),null);
+  first.lameSide=1;
+  assert.equal(t.intercept(first,player,()=>true),null);
+  t.refreshRoles(runners,player,()=>true);
+  assert.equal(t.roles.has(first),false,'damage releases a role immediately');
+  t.tick(ROLE_REFRESH);
+  t.refreshRoles(runners,player,()=>true);
+  assert.equal(t.roles.size,2,'another ready runner takes the vacant role');
+  assert.ok(!t.roles.has(first));
+  t.observe(0,0,.04);
+  t.refreshRoles(runners,player,()=>true);
+  assert.equal(t.roles.size,0);
+  const ordinary=new HordeTactics('frequency');
+  ordinary.observe(.5,0,.04);
+  ordinary.refreshRoles(runners,player,()=>true);
+  assert.equal(ordinary.roles.size,0);
 });
 
-test('directed specials share one commitment and cooldown; corpse or recovery cannot hold the gate forever',()=>{
-  const t=new HordeTactics('hunt'),k9={type:'k9'},mutant={type:'mutant'};
-  assert.equal(t.tryCommit(k9,[k9,mutant]),true);
-  k9.action='coil';
-  t.tick(SPECIAL_SPACING+1);
-  assert.equal(t.tryCommit(mutant,[k9,mutant]),false);
+test('runner allocation respects current cover, hold state and hysteresis without doing per-frame searches',()=>{
+  const t=new HordeTactics('containment'),player={x:0,z:0};
+  const a={id:1,type:'runner',x:-1,z:-5,radius:.32},b={id:2,type:'runner',x:1,z:5,radius:.32};
+  const c={id:3,type:'runner',x:0,z:6,radius:.32};
+  for(let i=0;i<20;i++)t.observe(.12,0,.04);
+  t.refreshRoles([a,b,c],player,(from,to)=>from!==a,enemy=>enemy===c);
+  assert.deepEqual([...t.roles.keys()],[b]);
+  const side=t.roles.get(b);
+  t.tick(.04);
+  t.refreshRoles([a,b,c],player,()=>{throw Error('role refresh exceeded cadence');});
+  assert.equal(t.roles.get(b),side);
+  t.tick(ROLE_REFRESH);
+  t.refreshRoles([a,b,c],player,()=>true);
+  assert.equal(t.roles.size,2);
+  assert.equal(t.roles.get(b),side);
+  b.dead=true;
+  assert.equal(t.intercept(b,player,()=>true),null);
+  t.refreshRoles([a,b,c],player,()=>true);
+  assert.ok(!t.roles.has(b));
+  t.tick(ROLE_REFRESH);
+  t.refreshRoles([a,b,c],player,()=>false);
+  assert.equal(t.roles.size,0,'blocked routes fall back instead of cutting through geometry');
+});
+
+test('special utility selection is order-independent, credits missed grants and preserves the commitment gate',()=>{
+  const t=new HordeTactics('hunt'),k9={id:1},mutant={id:2},other={id:3};
+  const list=[k9,mutant,other],intent=e=>({kind:e===mutant?'heave':'coil',utility:e===k9?1.6:1});
+  const first=t.selectSpecial([...list].reverse(),intent);
+  assert.equal(first.winner,k9);
+  assert.equal(t.claimSpecial(mutant,'heave',list,first),false,'only the selected creature owns the token');
+  assert.equal(t.claimSpecial(k9,'coil',list,first),true);
+  assert.equal(t.selectSpecial(list,()=>{throw Error('gate must skip eligibility work');}),null);
+  k9.action='coil';t.tick(SPECIAL_SPACING+1);
+  assert.equal(t.selectSpecial(list,intent),null,'an ongoing tell retains the token');
   k9.action='recover';
-  assert.equal(t.tryCommit(mutant,[k9,mutant]),true);
-  mutant.action='heave';mutant.dead=true;
-  assert.equal(t.tryCommit(k9,[k9,mutant]),false);
-  t.tick(SPECIAL_SPACING);
-  assert.equal(t.tryCommit(k9,[k9,mutant]),true);
+  const second=t.selectSpecial(list,intent);
+  assert.equal(second.winner,mutant,'missed grant outweighs a small fitness advantage');
+  assert.equal(t.claimSpecial(mutant,'heave',list,second),true);
+  t.tick(SPECIAL_SPACING);mutant.dead=true;k9.action=null;
+  const third=t.selectSpecial(list,intent);
+  assert.equal(third.winner,other,'waiting eligible specials cannot be starved by array order');
+  assert.equal(t.claimSpecial(other,'coil',list,third),true);
+  assert.equal(t.specialWait.has(mutant),false);
+  assert.equal(t.debug().lastSpecial.id,other.id);
+});
+
+test('finite Warden signal opportunity outranks an otherwise ready K9 regardless of enemy array order',()=>{
+  for(const reverse of [false,true]){
+    const {sim,events,warden}=signalFixture(),dog=sim._spawnEnemy();
+    Object.assign(dog,SPECIES.k9,{type:'k9',x:3,z:0,y:0,arrival:0,speed:0,action:null,specialCooldown:0,stagger:0});
+    // Restore the pending group boundary after creating the additional fixture contact.
+    sim.waveSlot=sim.director.plan.groups[0].end;
+    sim.unspawned=sim.director.plan.total-sim.waveSlot;sim.spawnTimer=3.2;
+    if(reverse)sim.enemies.reverse();
+    sim._updateEnemies(.04);
+    assert.equal(warden.action,'signal');
+    assert.equal(dog.action,null);
+    assert.equal(events.filter(e=>e.type==='wardensignal').length,1);
+    assert.equal(sim.tactics.debug().lastSpecial.kind,'signal');
+  }
+});
+
+test('special preselection rejects held, obstructed, arriving, cooling and staggered creatures',()=>{
+  const {sim}=arena(5),a=sim._spawnEnemy(),b=sim._spawnEnemy();
+  for(const [enemy,x] of [[a,-3],[b,3]])Object.assign(enemy,SPECIES.k9,{type:'k9',x,z:0,y:0,arrival:0,speed:0,action:null,specialCooldown:0,stagger:0});
+  a.specialCooldown=1;assert.equal(sim._specialOpportunity(a,.04),null);a.specialCooldown=0;
+  a.arrival=.1;assert.equal(sim._specialOpportunity(a,.04),null);a.arrival=0;
+  a.stagger=.2;assert.equal(sim._specialOpportunity(a,.04),null);a.stagger=0;
+  sim.vault.pulse=1;a.z=-80;assert.equal(sim._specialOpportunity(a,.04),null);a.z=0;sim.vault.pulse=0;
+  sim.setWorld({...sim.world,obstacles:[{minX:-2,maxX:-1,minZ:-2,maxZ:2}]});
+  sim._updateEnemies(.04);
+  assert.equal(a.action,null);
+  assert.equal(b.action,'coil');
 });
 
 test('real directed enemies cannot begin simultaneous K9 pounces or mutant heaves',()=>{
@@ -276,12 +356,12 @@ test('the actual archive interaction interrupts a Warden inside its held region 
 test('observed movement affects actual pursuit of a directed interceptor, not ordinary runners',()=>{
   function scenario(intercept){
     const {sim}=arena(5),runner=sim._spawnEnemy();
-    assert.equal(runner.tactic,'intercept');
-    if(!intercept)delete runner.tactic;
+    if(!intercept)sim.tactics.encounter='frequency';
     Object.assign(runner,{x:0,z:7,y:0,arrival:0,stagger:0,action:null});
     sim.spawnTimer=10;
     for(let i=0;i<2;i++)sim.update(.25,{strafe:1,yaw:0});
     assert.ok(sim._walkable(runner.x,runner.z,runner.radius));
+    assert.equal(sim.tactics.roles.has(runner),intercept);
     return {runner,player:sim.player};
   }
   const hunter=scenario(true),ordinary=scenario(false);

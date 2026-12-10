@@ -591,7 +591,6 @@ export class Simulation {
       this.walkerCount++;
     }
     this.director?.assignWarden(this.waveSlot,enemy);
-    this.tactics?.assign(enemy,this.waveSlot,this.enemies);
     this.waveSlot++;
     // Close fallback arrivals in directed waves get the same surfacing tell
     // as visible spawns, even when they are behind the player's camera.
@@ -682,11 +681,49 @@ export class Simulation {
     state.contactCooldown=Math.max(state.contactCooldown||0,.12);
   }
 
+  _enemyBarricade(enemy) {
+    return enemy.type!=='k9' && this.barricades.find(b => b.integrity > 0 && distance(enemy, b) < 2.1 &&
+      distance(this.player, b) > 2.8 && this._lineOpen(enemy, b, 0.05));
+  }
+
+  // A pure eligibility/utility query. Preselect from a common snapshot,
+  // then run this again for the winner after impact, timers and priority
+  // branches have advanced. A changed opportunity never grants a stale tell.
+  _specialOpportunity(enemy,dt=0) {
+    if (enemy.dead||enemy.action||enemy.arrival>0||(enemy.stagger||0)>dt||
+        (this.vault.pulse>0&&enemy.z<VAULT.join)) return null;
+    if (!enemy.warden&&enemy.type!=='k9'&&enemy.type!=='mutant') return null;
+    const d=distance(enemy,this.player),profile=SPECIES[enemy.type];
+    if (!profile||!Number.isFinite(d)) return null;
+    const model=enemy.lostParts?getAnatomy(enemy):null,gait=model?damageGait(model,enemy):null;
+    const reach=gait?.mode==='crawl'&&enemy.type!=='crawler'?Math.min(profile.reach,1.08):profile.reach;
+    if (enemy.warden&&this.director&&d>=reach+.3&&d<=WARDEN_RANGE&&
+        (!gait||((gait.mode==='walk'||gait.mode==='limp')&&gait.support>0))&&
+        (!model||!partMissing(model,enemy,'head'))&&
+        this.director.canSignal(this.waveSlot,this.spawnTimer,this.enemies.filter(e=>!e.dead).length)&&
+        !this._enemyBarricade(enemy)&&this._lineOpen(enemy,this.player)) {
+      // A signal has a finite lull window; favor it as that window closes.
+      return {kind:'signal',utility:2+clamp((4.5-this.spawnTimer)/1.7,0,1)};
+    }
+    if (enemy.type==='k9'&&(!model||canUseCreatureSpecial(model,enemy))&&
+        (enemy.specialCooldown||0)<=dt&&d>=2.05&&d<=4.65&&this._pathOpen(enemy,this.player,enemy.radius)) {
+      return {kind:'coil',utility:1+clamp(1-Math.abs(d-3.1)/1.55,0,1)*.6};
+    }
+    if (enemy.type==='mutant'&&(!model||canUseCreatureSpecial(model,enemy))&&
+        enemy.attackTimer<=dt&&d<reach&&!this._enemyBarricade(enemy)&&this._lineOpen(enemy,this.player,.05)) {
+      return {kind:'heave',utility:1+clamp(1-d/reach,0,1)*.6};
+    }
+    return null;
+  }
+
   _updateEnemies(dt) {
     this._impactTransfers=[];
     this.tactics?.tick(dt);
     this._flowTimer = Math.max(0, this._flowTimer - dt);
     if (this.enemies.some(enemy => !enemy.dead)) this._ensureFlow();
+    this.tactics?.refreshRoles(this.enemies,this.player,(a,b,r)=>this._pathOpen(a,b,r),
+      e=>this.vault.pulse>0&&e.z<VAULT.join);
+    const selection=this.tactics?.selectSpecial(this.enemies,e=>this._specialOpportunity(e,dt));
     for (const enemy of this.enemies) {
       enemy.hitFlash = Math.max(0, enemy.hitFlash - dt);
       if (enemy.dead) {
@@ -740,8 +777,7 @@ export class Simulation {
       // committed creature attack (which has its own targeted interrupts).
       if (enemy.stagger > 0) continue;
       enemy.yaw = Math.atan2(this.player.x - enemy.x, this.player.z - enemy.z);
-      const barrier = enemy.type!=='k9' && this.barricades.find(b => b.integrity > 0 && distance(enemy, b) < 2.1 &&
-        distance(this.player, b) > 2.8 && this._lineOpen(enemy, b, 0.05));
+      const barrier = this._enemyBarricade(enemy);
       if (barrier) {
         enemy.yaw = Math.atan2(barrier.x - enemy.x, barrier.z - enemy.z);
         if (enemy.attackTimer <= 0) {
@@ -750,22 +786,28 @@ export class Simulation {
         }
         continue;
       }
-      // A Warden can accelerate one future group, never create contacts.
-      // The exposed tell gives the player time to shoot it or break sight.
-      // At least one forearm must remain for a readable raised-arm tell,
-      // including with gore disabled. A disarmed Warden still fights normally.
-      if (enemy.warden && this.director && toPlayer>=reach+.3 && toPlayer<=WARDEN_RANGE &&
-          (!gait || ((gait.mode==='walk' || gait.mode==='limp') && gait.support>0)) &&
-          (!damageModel || !partMissing(damageModel,enemy,'head')) &&
-          this.director.canSignal(this.waveSlot,this.spawnTimer,this.enemies.filter(e=>!e.dead).length) &&
-          this._lineOpen(enemy,this.player) && this.tactics.tryCommit(enemy,this.enemies)) {
-        this.director.beginSignal(this.waveSlot);
-        enemy.action='signal';enemy.actionTime=WARDEN_SIGNAL_TIME;
-        this._emit('wardensignal',{enemyId:enemy.id,x:enemy.x,z:enemy.z});
-        continue;
+      // Directed waves arbitrate specials before iteration, rather than
+      // allowing the earliest array entry to monopolize the shared token.
+      // Incapacitation, archive hold and barricades still have priority.
+      if (this.tactics&&selection?.winner===enemy) {
+        const intent=this._specialOpportunity(enemy);
+        if (intent&&this.tactics.claimSpecial(enemy,intent.kind,this.enemies,selection)) {
+          enemy.action=intent.kind;
+          if (intent.kind==='signal') {
+            this.director.beginSignal(this.waveSlot);
+            enemy.actionTime=WARDEN_SIGNAL_TIME;
+            this._emit('wardensignal',{enemyId:enemy.id,x:enemy.x,z:enemy.z});
+          } else {
+            enemy.actionTime=intent.kind==='coil'?POUNCE_TELL:HEAVE_TELL;
+            if (intent.kind==='coil') enemy.boundSpeed=Math.min(9,(toPlayer-.54)/POUNCE_TIME);
+            this._emit('creaturetell',{enemyId:enemy.id,creature:enemy.type,x:enemy.x,z:enemy.z});
+          }
+          continue;
+        }
       }
-      if (enemy.type==='k9' && (!damageModel||canUseCreatureSpecial(damageModel,enemy)) && !enemy.specialCooldown && !enemy.stagger && toPlayer>=2.05 && toPlayer<=4.65 &&
-          this._pathOpen(enemy,this.player,enemy.radius) && (!this.tactics || this.tactics.tryCommit(enemy,this.enemies))) {
+      // Original introductory rounds keep their original special decisions.
+      if (!this.tactics && enemy.type==='k9' && (!damageModel||canUseCreatureSpecial(damageModel,enemy)) && !enemy.specialCooldown && !enemy.stagger && toPlayer>=2.05 && toPlayer<=4.65 &&
+          this._pathOpen(enemy,this.player,enemy.radius)) {
         enemy.action='coil'; enemy.actionTime=POUNCE_TELL;
         enemy.boundSpeed=Math.min(9,(toPlayer-.54)/POUNCE_TIME);
         this._emit('creaturetell',{enemyId:enemy.id,creature:'k9',x:enemy.x,z:enemy.z});
@@ -774,7 +816,7 @@ export class Simulation {
       if (toPlayer < reach && this._lineOpen(enemy, this.player, 0.05)) {
         if (enemy.attackTimer <= 0) {
           if(enemy.type==='mutant' && (!damageModel||canUseCreatureSpecial(damageModel,enemy))) {
-            if(!enemy.stagger && (!this.tactics || this.tactics.tryCommit(enemy,this.enemies))) {
+            if(!enemy.stagger && !this.tactics) {
               enemy.action='heave';enemy.actionTime=HEAVE_TELL;
               this._emit('creaturetell',{enemyId:enemy.id,creature:'mutant',x:enemy.x,z:enemy.z});
             }
