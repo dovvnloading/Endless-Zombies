@@ -6,7 +6,9 @@ export const WARDEN_ARMOR=0xc49443;
 export const MAX_INTERCEPTORS=2;
 export const ROLE_REFRESH=.32;
 export const MAX_ROLE_CANDIDATES=6;
-const MAX_WAIT_CREDIT=4;
+// Up to six concurrent requesters (3 K9, 2 mutants, 1 Warden).
+// Leave room for the utility range as well as all competing grants.
+const MAX_WAIT_CREDIT=8;
 const WAIT_WEIGHT=1.25;
 const committed=new Set(['coil','bound','heave','signal']);
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
@@ -32,8 +34,19 @@ export class HordeTactics {
       return;
     }
     const speed=Math.min(6.3,length/dt),alpha=1-Math.exp(-dt*6);
-    this.vx+=(dx/length*speed-this.vx)*alpha;
-    this.vz+=(dz/length*speed-this.vz)*alpha;
+    if(speed<1.5){
+      // Slow wall slides or a nearly stationary player cannot support a lead.
+      this.vx=this.vz=0;
+      return;
+    }
+    const vx=dx/length*speed,vz=dz/length*speed;
+    if(this.vx*vx+this.vz*vz<0){
+      // Discard the old heading on reversal instead of extrapolating it
+      // through a turn. The new direction must build confidence again.
+      this.vx=this.vz=0;
+    }
+    this.vx+=(vx-this.vx)*alpha;
+    this.vz+=(vz-this.vz)*alpha;
   }
   tick(dt) {
     this.specialGap=Math.max(0,this.specialGap-dt);
@@ -48,7 +61,7 @@ export class HordeTactics {
   }
   refreshRoles(enemies,player,pathOpen,isHeld=()=>false) {
     if (!['hunt','containment'].includes(this.encounter)||Math.hypot(this.vx,this.vz)<1.5) {
-      this.roles.clear();this.roleClock=0;this.roleChecks=0;
+      this.roles.clear();this.roleChecks=0;
       return;
     }
     // Invalid incumbents never retain a reservation until the next refresh.

@@ -239,6 +239,27 @@ test('runner allocation respects current cover, hold state and hysteresis withou
   assert.equal(t.roles.size,0,'blocked routes fall back instead of cutting through geometry');
 });
 
+test('motion reversal drops stale lead and stop/start cannot bypass the allocation cadence',()=>{
+  const t=new HordeTactics('hunt'),player={x:0,z:0},runner={id:1,type:'runner',x:0,z:6,radius:.32};
+  for(let i=0;i<20;i++)t.observe(.12,0,.04);
+  t.refreshRoles([runner],player,()=>true);
+  assert.ok(t.intercept(runner,player,()=>true).x>0);
+  const clock=t.roleClock;
+  t.observe(-.12,0,.04);
+  assert.ok(t.vx<=0,'old heading must not survive the reversal');
+  assert.equal(t.intercept(runner,player,()=>true),null);
+  t.refreshRoles([runner],player,()=>true);
+  assert.equal(t.roles.size,0);
+  assert.equal(t.roleClock,clock);
+  for(let i=0;i<20;i++)t.observe(-.12,0,.04);
+  t.refreshRoles([runner],player,()=>{throw Error('stop/start bypassed allocation cadence');});
+  t.tick(ROLE_REFRESH);
+  t.refreshRoles([runner],player,()=>true);
+  assert.ok(t.intercept(runner,player,()=>true).x<0);
+  t.observe(.01,0,.04);
+  assert.equal(t.intercept(runner,player,()=>true),null,'slow wall motion invalidates prediction');
+});
+
 test('special utility selection is order-independent, credits missed grants and preserves the commitment gate',()=>{
   const t=new HordeTactics('hunt'),k9={id:1},mutant={id:2},other={id:3};
   const list=[k9,mutant,other],intent=e=>({kind:e===mutant?'heave':'coil',utility:e===k9?1.6:1});
@@ -259,6 +280,27 @@ test('special utility selection is order-independent, credits missed grants and 
   assert.equal(t.claimSpecial(other,'coil',list,third),true);
   assert.equal(t.specialWait.has(mutant),false);
   assert.equal(t.debug().lastSpecial.id,other.id);
+});
+
+test('bounded fairness services every continuously eligible special in a six-requester stress contest',()=>{
+  const t=new HordeTactics('containment'),enemies=Array.from({length:6},(_,i)=>({id:i+1}));
+  // Artificial worst-case repeated requests, including a permanently
+  // high-utility Warden, more demanding than one real signal per wave.
+  const intent=e=>({kind:e.id===1?'signal':e.id<=4?'coil':'heave',utility:e.id===1?3:e.id===6?1:1.6});
+  const grants=new Map();
+  for(let tick=0;tick<36;tick++){
+    const order=tick%2?[...enemies].reverse():enemies;
+    const selection=t.selectSpecial(order,intent);
+    assert.ok(selection);
+    const winner=selection.winner;
+    assert.equal(t.claimSpecial(winner,selection.kind,order,selection),true);
+    if(grants.has(winner))assert.ok(tick-grants.get(winner)<=12,'eligible creature waited too many grants');
+    grants.set(winner,tick);
+    assert.ok([...t.specialWait.values()].every(v=>v<=8));
+    t.tick(SPECIAL_SPACING);
+  }
+  assert.equal(grants.size,6);
+  for(const last of grants.values())assert.ok(36-last<=12);
 });
 
 test('finite Warden signal opportunity outranks an otherwise ready K9 regardless of enemy array order',()=>{
@@ -288,6 +330,27 @@ test('special preselection rejects held, obstructed, arriving, cooling and stagg
   sim._updateEnemies(.04);
   assert.equal(a.action,null);
   assert.equal(b.action,'coil');
+});
+
+test('an invalidated preselection neither starts a tell nor spends the token',()=>{
+  const {sim,events}=arena(5),a=sim._spawnEnemy(),b=sim._spawnEnemy();
+  for(const [e,x] of [[a,-3.1],[b,3.8]])Object.assign(e,SPECIES.k9,{type:'k9',x,z:0,y:0,arrival:0,speed:0,action:null,specialCooldown:0,stagger:0});
+  const opportunity=sim._specialOpportunity.bind(sim);
+  sim._specialOpportunity=(enemy,dt=0)=>{
+    // Model an invalidated route between the common-snapshot query and
+    // execution. All ordinary simulation action branches still run.
+    if(enemy===a&&dt===0)return null;
+    return opportunity(enemy,dt);
+  };
+  sim._updateEnemies(.04);
+  assert.equal(events.filter(e=>e.type==='creaturetell').length,0);
+  assert.equal(sim.tactics.specialGap,0);
+  assert.equal(sim.tactics.specialWait.size,0);
+  a.specialCooldown=1;
+  sim._specialOpportunity=opportunity;
+  sim._updateEnemies(.04);
+  assert.equal(b.action,'coil','next substep can grant a newly legal request');
+  assert.equal(events.filter(e=>e.type==='creaturetell').length,1);
 });
 
 test('real directed enemies cannot begin simultaneous K9 pounces or mutant heaves',()=>{

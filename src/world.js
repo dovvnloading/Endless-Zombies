@@ -5,6 +5,7 @@ import { WATERWORKS, WELLS, waterworksMaterials, buildWaterworks, lightWaterwork
 import { VAULT, vaultStations } from './vault-layout.js';
 import { assembleVault } from './listening-vault.js';
 import { buildServiceBays } from './service-bays.js';
+import { buildFreightDetails, buildTransmitterDetails, buildPumpDetails } from './environment-details.js';
 import { buildAftermath } from './bunker-aftermath.js';
 import { buildReceivingHall, lightReceivingHall, receivingMaterials } from './receiving-hall.js';
 
@@ -137,10 +138,13 @@ export class BunkerWorld {
     buildReceivingHall(this);
     buildServiceBays(this);
     this._debris();
+    buildFreightDetails(this);
     const decalReceivers = [];
     this._flushBatches(decalReceivers);
     buildNorthWing(this);
     buildWaterworks(this);
+    buildTransmitterDetails(this);
+    buildPumpDetails(this);
     this._flushBatches(decalReceivers);
     this._lighting();
     this._atmosphere();
