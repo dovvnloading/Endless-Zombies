@@ -23,3 +23,5 @@ Shared alternate waypoint navigation and attack position reservations; perceptio
 - A concealed close fallback spawn (under five units) receives the existing 0.65-second arrival delay. Spawn slots and fallback connectivity remain unchanged; this does not promise a hard minimum spawn distance.
 
 New tests cover alternate routes, unreachable goals, actual runner detours, distinct flank reservations, legal shortcuts and sidesteps, staggered attack starts, close arrivals and reset. Physical gameplay and device performance still need verification. The chosen caps are experiment parameters, not established balance targets.
+
+Additional regressions simulate temporary blocked motion and a 30-infected mixed horde for eight seconds. These check legal recovery movement, finite coordinates, clearance and route-search caps, not device frame rate. The first two commits passed GitHub Actions static validation and the full Node simulation suite; see the pull request for the latest commit's CI status.

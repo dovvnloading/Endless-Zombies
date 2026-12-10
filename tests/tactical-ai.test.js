@@ -85,3 +85,49 @@ test('world change and reset discard tactical route reservations',()=>{
   sim._tacticalRoutes.set(1,{});sim._attackStartGap=.18;
   sim.reset();assert.equal(sim._tacticalRoutes.size,0);assert.equal(sim._attackStartGap,0);
 });
+
+test('a stalled runner suppresses interception and makes a legal sidestep',()=>{
+  const {sim}=arena();
+  const e=enemy(sim,'runner',0,-5);sim._playerVelocity={x:4,z:0};
+  const move=sim._move.bind(sim);
+  // Model temporary crowd blockage without altering the static nav graph.
+  sim._move=(body,dx,dz,r)=>{if(body!==e)move(body,dx,dz,r);};
+  for(let i=0;i<16;i++)sim._updateEnemies(.04);
+  assert.ok(e.aiReplanDelay>0);assert.equal(sim._tacticalRoutes.has(e.id),false);
+  assert.ok(e.aiRecoveryTime>0);assert.ok(e.aiRecoveryTarget);
+  assert.ok(sim._pathOpen(e,e.aiRecoveryTarget,e.radius));
+  sim._move=move;
+  const before={x:e.x,z:e.z};
+  sim._updateEnemies(.04);
+  assert.ok(Math.hypot(e.x-before.x,e.z-before.z)>0);
+  assert.ok(sim._walkable(e.x,e.z,e.radius));
+});
+test('a thirty-enemy mixed horde preserves route budgets, collision and finite state',()=>{
+  const {sim}=arena([
+    {minX:-1,maxX:1,minZ:-4,maxZ:4},
+    {minX:-9,maxX:-5,minZ:-1,maxZ:1},
+    {minX:5,maxX:9,minZ:-1,maxZ:1}
+  ],{x:3,z:8});
+  const types=Object.keys(SPECIES);
+  // Exactly thirty live actors with separated, legal start positions.
+  for(let i=0;i<30;i++){
+    const x=-12+(i%10)*2.6,z=-12+Math.floor(i/10)*2.1;
+    enemy(sim,types[i%types.length],x,z);
+  }
+  sim.player.health=sim.player.maxHealth=100000;
+  let total=0,previous=0;
+  const plan=sim._planTacticalRoute.bind(sim);
+  sim._planTacticalRoute=(...args)=>{total++;return plan(...args);};
+  for(let i=0;i<200;i++){
+    sim._playerVelocity={x:0,z:3};
+    sim._updateEnemies(.04);
+    assert.ok(total-previous<=4);previous=total;
+    assert.ok(sim._tacticalRoutes.size<=4);
+    for(const e of sim.enemies){
+      assert.ok(Number.isFinite(e.x+e.z+e.yaw+e.motion+e.attackTimer));
+      assert.ok(sim._walkable(e.x,e.z,e.radius));
+    }
+  }
+  assert.ok(total>0,'stress scenario must exercise tactical planning');
+  assert.equal(sim.enemies.length,30);
+});

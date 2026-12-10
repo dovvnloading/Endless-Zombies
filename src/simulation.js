@@ -700,17 +700,19 @@ export class Simulation {
       const crawl=gait?.mode==='crawl'&&enemy.type!=='crawler';
       const reach=crawl?Math.min(profile.reach,1.08):profile.reach;
       if (enemy.action) {
+        if(tacticalAI)enemy.aiStall=0;
         this._advanceCreatureAttack(enemy, dt);
         if (this.phase === 'gameover') break;
         continue;
       }
       // A hit stagger interrupts new ordinary actions, not an already
       // committed creature attack (which has its own targeted interrupts).
-      if (enemy.stagger > 0) continue;
+      if (enemy.stagger > 0) { if(tacticalAI)enemy.aiStall=0; continue; }
       enemy.yaw = Math.atan2(this.player.x - enemy.x, this.player.z - enemy.z);
       const barrier = enemy.type!=='k9' && this.barricades.find(b => b.integrity > 0 && distance(enemy, b) < 2.1 &&
         distance(this.player, b) > 2.8 && this._lineOpen(enemy, b, 0.05));
       if (barrier) {
+        if(tacticalAI)enemy.aiStall=0;
         enemy.yaw = Math.atan2(barrier.x - enemy.x, barrier.z - enemy.z);
         if (enemy.attackTimer <= 0) {
           this._breakBarricade(barrier,'enemy',enemy);
@@ -730,6 +732,7 @@ export class Simulation {
         continue;
       }
       if (toPlayer < reach && this._lineOpen(enemy, this.player, 0.05)) {
+        if(tacticalAI)enemy.aiStall=0;
         if (enemy.attackTimer <= 0 && (!tacticalAI || this._canStartTacticalAttack())) {
           if(tacticalAI)this._attackStartGap=.18;
           if(enemy.type==='mutant' && (!damageModel||canUseCreatureSpecial(damageModel,enemy))) {
@@ -755,7 +758,8 @@ export class Simulation {
       const direct = this._pathOpen(enemy, this.player, enemy.radius);
       let target = direct ? this.player :
         this._attackApproach(enemy, enemy.radius, reach) || this._flowTarget(enemy);
-      if (advancedAI && enemy.type === 'runner' && this._interceptors.has(enemy.id) && !enemy.lameSide && !crawl) {
+      if (advancedAI && enemy.type === 'runner' && this._interceptors.has(enemy.id) && !enemy.lameSide && !crawl &&
+          (!tacticalAI || (!enemy.aiReplanDelay&&!enemy.lostParts))) {
         target = interceptTarget(enemy, this.player, this._playerVelocity, (a,b,r) => this._pathOpen(a,b,r)) || target;
       }
       // The hound circles across open ground before lining up its committed jump.
@@ -774,7 +778,7 @@ export class Simulation {
         if(enemy.aiRecoveryTime>0&&enemy.aiRecoveryTarget&&distance(enemy,enemy.aiRecoveryTarget)>.16&&
           this._pathOpen(enemy,enemy.aiRecoveryTarget,enemy.radius))target=enemy.aiRecoveryTarget;
       }
-      if(!target)continue;
+      if(!target){if(tacticalAI)enemy.aiStall=0;continue;}
       let dx = target.x - enemy.x, dz = target.z - enemy.z;
       const length = Math.hypot(dx, dz);
       if (length > 0.01) { dx /= length; dz /= length; enemy.yaw = Math.atan2(dx, dz); } else { dx = 0; dz = 0; }
