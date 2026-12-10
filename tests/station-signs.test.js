@@ -253,3 +253,16 @@ test('power, upgrade, health and repair signs track availability and reset witho
   assert.equal(subtitle('health'), 'HEALTH FULL');
   assert.equal(world.mat.green.color.getHex(), sharedGreen);
 });
+
+test('explicit sign wear seeds preserve the map RNG and produce repeatable wear', () => {
+  const world = stationWorld();
+  const before = world.randomCalls();
+  const make = wearSeed => world._sign('ISOLIERZELLE', 'VERSIEGELT', 0, 2, 0, 2.95, .39,
+    0, { style: 'warning', wearSeed });
+  const a = make(194501), b = make(194501), c = make(194502);
+  assert.equal(world.randomCalls(), before);
+  withCanvas(() => { a.onBeforeRender(); b.onBeforeRender(); c.onBeforeRender(); });
+  assert.deepEqual(a.material.map.image.rectangles, b.material.map.image.rectangles);
+  assert.notDeepEqual(a.material.map.image.rectangles, c.material.map.image.rectangles);
+  assert.equal(world.randomCalls(), before);
+});

@@ -10,6 +10,8 @@ Static non-gory weathering is generated from eight procedural transfer masks sha
 
 The upper architecture carries sector-specific machinery: hollow extraction trunks and a freight-lift motor house, a transmitter return duct and busbars, suspended pump supply manifolds, and acoustic baffles above the Listening Vault partitions. Primary shells have projectile surfaces; smaller trim shares existing material batches. These structures sit above the combat routes without adding movement obstacles or runtime animation.
 
+A further site-scale landmark pass dresses the exposed roof with broken concrete and reinforcement, extends two original exterior silhouettes into braced exhaust stacks, and adds shuttered observation panels, below-floor pump intakes and explicitly sealed isolation doors on solid walls. These fixtures register primary projectile surfaces while preserving all movement routes and original portals; their warning signs are not interactable stations.
+
 The visual brief is detailed voxel construction with cinematic materials and lighting. Voxel geometry gives the world, enemies, weapons, and fragments a consistent identity. This release does not promise photorealism or the production scale of a commercial AAA game. It provides a complete playable survival loop and an extensible foundation for further authored content.
 
 No proprietary game maps, characters, sound recordings, branding, or engine code are included.
