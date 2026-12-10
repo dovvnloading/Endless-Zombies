@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Simulation } from '../src/simulation.js';
-import { SPECIES } from '../src/infected-anatomy.js';
+import { SPECIES, getAnatomy } from '../src/infected-anatomy.js';
+import { damageGait, stanceHeight } from '../src/infected-damage.js';
+import { sampleInfectedPose } from '../src/infected-motion.js';
 import { VAULT } from '../src/vault-layout.js';
 import { personalityFor, personalityProfile, canSeePlayer, advanceAwareness, createAwareness,
   movementPace, turnToward, NOISE_LIMIT } from '../src/enemy-perception.js';
@@ -192,4 +194,17 @@ test('early waves do not allocate perception or record sensory noise',()=>{
   const {sim}=arena();sim.round=8;
   const e=add(sim,'shambler',0,-5);sim._emit('shoot',{weapon:'pistol',origin:sim.player});
   advance(sim,.4);assert.equal(e.awareness,undefined);assert.equal(sim._noises.length,0);
+});
+
+test('injured infected retain their anatomical locomotion under personality steering',()=>{
+  const {sim}=arena({playerStart:{x:0,z:5}});
+  const e=add(sim,'shambler',0,-3,{aiPersonality:'relentless'}),m=getAnatomy(e);
+  for(const side of ['left','right'])sim._damageEnemy(e,90,{source:'pistol',direction:{x:0,y:0,z:1},
+    contact:{bone:m.parts[side+'Shin'],region:side+'Leg',gear:0,x:0,y:-.15,z:0,nx:0,ny:0,nz:1,side:side==='left'?-1:1}});
+  advance(sim,.8);
+  assert.equal(damageGait(m,e).mode,'crawl');assert.equal(e.damagePoseBlend,1);
+  assert.ok(e.awareness);assert.ok(stanceHeight(e)<.8);
+  assert.ok(sampleInfectedPose(m,e)[m.parts.pelvis].y<.4);
+  assert.equal(e.dead,false);assert.ok(sim._walkable(e.x,e.z,e.radius));
+  assert.equal(sim._tacticalRoutes.get(e.id)?.role==='flank',false);
 });

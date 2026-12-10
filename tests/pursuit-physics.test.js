@@ -448,3 +448,32 @@ test('cosmetic fragments settle above the floor, stay on crates and retire on im
   assert.equal(actors.sparks.length,0);
   actors.dispose();
 });
+
+
+test('round-nine sensory hordes make legal progress in all four authored bunker sectors', () => {
+  let seed=0x5eed1234;
+  const rng=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+  const {sim}=create(productionMap(),rng);
+  for(const [name,x,z] of [['Receiving Hall',0,12],['North Wing',0,-36],['Waterworks',0,-54],['Listening Vault',0,-80]]){
+    sim.reset();
+    const start=sim._closestOpen(x,z,.47);
+    assert.ok(start&&Math.hypot(start.x-x,start.z-z)<5,name+' fixture clearance');
+    Object.assign(sim.player,start,{health:100000,maxHealth:100000});
+    sim.round=8;sim._nextWave();
+    const budget=sim.unspawned;
+    for(let tick=0;tick<125;tick++){
+      if(tick%25===0)sim._recordNoise(sim.player,'pistol');
+      sim.update(.04);
+      const living=sim.enemies.filter(e=>!e.dead);
+      assert.equal(sim.waveSlot+sim.unspawned,budget,name+' spawn accounting');
+      assert.equal(sim.remaining,sim.unspawned+living.length,name+' remaining count');
+      assert.ok(sim._tacticalRoutes.size<=4,name+' tactical cap');
+      for(const e of living){
+        assert.ok(sim._walkable(e.x,e.z,e.radius),name+' enemy clearance');
+        assert.ok(Number.isFinite(e.x+e.z+e.yaw+e.motion),name+' finite movement');
+      }
+    }
+    assert.ok(sim.waveSlot>=3,name+' must produce a real wave');
+    assert.ok(sim.enemies.some(e=>e.awareness&&e.stride>0),name+' must exercise active sensory pursuit');
+  }
+});
