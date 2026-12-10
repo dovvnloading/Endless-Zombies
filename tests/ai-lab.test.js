@@ -26,3 +26,9 @@ test('runner fixture really traverses the authored loop rather than holding agai
   assert.ok(r.waypointVisits>=3);
   assert.ok(r.playerBlockedPercent<5);
 });
+
+test('the previously failing Dead Frequency fatal-tick pilot preserves wave accounting',()=>{
+  const r=runScenario({scenario:'aggressor',seed:77,round:13,seconds:25,directorEnabled:true});
+  assert.equal(r.accountingErrors,0);
+  assert.equal(r.remaining,r.budget-r.kills);
+});

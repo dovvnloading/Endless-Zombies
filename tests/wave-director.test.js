@@ -132,3 +132,30 @@ test('pressure samples are bounded and cover reduces pressure without making it 
   assert.ok(queries>=4&&queries<=5,queries);
   assert.ok(d.pressure>0);
 });
+
+test('a kill immediately before a fatal attack cannot leave stale remaining contacts',()=>{
+  const {sim,events}=setup();
+  for(let i=0;i<2;i++){sim.spawnTimer=0;sim.update(.04);}
+  const [victim,attacker]=sim.enemies;
+  assert.ok(victim&&attacker);
+  const budget=sim.unspawned+2;
+  sim._damageEnemy(victim,10000,{source:'pistol'});
+  assert.equal(sim.remaining,budget-1);
+  Object.assign(attacker,{x:0,z:-.8,y:0,yaw:0,arrival:0,action:'swipe',actionTime:.01,stagger:0});
+  sim.player.health=1;sim.spawnTimer=10;
+  sim.update(.04);
+  assert.equal(sim.phase,'gameover');assert.equal(sim.remaining,budget-1);
+  assert.equal(events.at(-1).type,'gameover');
+});
+test('a lethal grenade stops subsequent barricade effects and publishes current wave accounting',()=>{
+  const {sim,events}=setup();
+  sim.spawnTimer=0;sim.update(.04);
+  const enemy=sim.enemies[0];Object.assign(enemy,{x:1,z:0,y:0,arrival:0,health:1});
+  sim.player.health=1;
+  let barrierEffects=0;
+  sim._blastBarricades=()=>{barrierEffects++;sim._emit('barricadehit');};
+  sim._explode({id:1000,x:0,y:1.1,z:0});
+  assert.equal(sim.phase,'gameover');assert.equal(enemy.dead,true);
+  assert.equal(sim.remaining,sim.unspawned);
+  assert.equal(barrierEffects,0);assert.equal(events.at(-1).type,'gameover');
+});

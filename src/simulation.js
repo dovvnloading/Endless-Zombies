@@ -512,8 +512,12 @@ export class Simulation {
     this._updateGrenades(dt);
     if (this.phase === 'gameover') return;
     this._updatePickups(dt);
-    this.remaining = this.unspawned + this.enemies.filter(e => !e.dead).length;
+    this._syncRemaining();
     if (this.phase === 'wave' && this.remaining === 0) this._clearWave();
+  }
+
+  _syncRemaining() {
+    this.remaining=this.unspawned+this.enemies.filter(e=>!e.dead).length;
   }
 
   _nextWave() {
@@ -911,7 +915,7 @@ export class Simulation {
       enemy.stride=(enemy.stride||0)+travelled*(enemy.type==='crawler'||crawl?5.5:enemy.type==='k9'?5.9:4.2);
       enemy.motion=Math.min(1,enemy.motion+travelled*6);
     }
-    for(const transfer of this._impactTransfers)this._transferBodyImpact(transfer);
+    if(this.phase!=='gameover')for(const transfer of this._impactTransfers)this._transferBodyImpact(transfer);
     this._impactTransfers=null;
     this.enemies = this.enemies.filter(e => !e.dead || e.deathAge < 3.2);
   }
@@ -1108,6 +1112,8 @@ export class Simulation {
     this._emit('damage', { amount, health: this.player.health, x: source?.x ?? this.player.x, z: source?.z ?? this.player.z });
     if (this.player.health <= 0) {
       this.phase = 'gameover'; this.reloadTimer = 0;
+      // The fatal tick exits before ordinary end-of-step accounting.
+      this._syncRemaining();
       this._emit('gameover', { round: this.round, kills: this.kills, headshots: this.headshots, elapsed: this.elapsed, points: this.player.points });
     }
     return true;
@@ -1215,6 +1221,7 @@ export class Simulation {
     this._emit('hit', { id: enemy.id, enemyId: enemy.id, enemy, amount, headshot, contact, position: hitPosition, x: hitPosition.x, y: hitPosition.y, z: hitPosition.z, direction, source, exposure, impactForce:physics?.force||0 });
     if (enemy.health > 0) { this.player.points += 10; return; }
     enemy.dead = true; enemy.deathTime = this.elapsed; enemy.deathAge = 0;
+    this._syncRemaining();
     enemy.headshot = headshot; enemy.deathDirection = direction || { x: 0, y: 0, z: -1 };
     if(physics)enemy.deathFall=chooseDeathFall(enemy,(a,b,r)=>this._pathOpen(a,b,r));
     this.kills++; if (headshot) this.headshots++;
@@ -1403,7 +1410,7 @@ export class Simulation {
     const target = { x: this.player.x, y: this.player.y * 0.65, z: this.player.z };
     const d = Math.hypot(grenade.x - target.x, grenade.y - target.y, grenade.z - target.z);
     if (d < 3.6 && this._blastClear(grenade, target)) this._hurt(Math.ceil(48 * (1 - d / 3.6)), grenade);
-    this._blastBarricades(grenade);
+    if(this.phase!=='gameover')this._blastBarricades(grenade);
   }
 
   _updatePickups(dt) {

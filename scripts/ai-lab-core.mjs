@@ -48,7 +48,8 @@ export function runScenario({scenario='camper',seed=77,round=11,seconds=30,direc
   // refills, forced kills, or damage changes during a run.
   sim.weapons[1].owned=true;sim.player.weaponIndex=1;
   const weapon=sim.weapon;
-  if(loadout==='upgraded'){weapon.upgraded=true;weapon.damage*=1.85;weapon.magSize+=16;}
+  // shoot() applies the upgrade multiplier itself, just as in the live game.
+  if(loadout==='upgraded'){weapon.upgraded=true;weapon.magSize+=16;}
   weapon.ammo=weapon.magSize;weapon.reserve=weapon.maxReserve;
   if(scenario==='runner'||scenario==='ghost')Object.assign(sim.player,loop[0]);
   if(scenario==='cornered')Object.assign(sim.player,{x:-16,z:16});
