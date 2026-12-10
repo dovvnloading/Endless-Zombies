@@ -1,5 +1,6 @@
 /* ENDLESS / DEAD SIGNAL — original game systems, AGPL-3.0. */
 import { VAULT } from './vault-layout.js';
+import { DIRECTOR_ROUND, WaveDirector, encounterPressure } from './wave-director.js';
 import { PERCEPTION_ROUND, NOISE_LIMIT, NOISE_LIFE, NOISE_RADIUS, personalityProfile, canSeePlayer, advanceAwareness, turnToward, movementPace } from './enemy-perception.js';
 import { TACTICAL_ROUND, MAX_TACTICAL_ROUTES, planGridRoute, flankGoal, routeWaypoint, sidestepTarget } from './tactical-navigation.js';
 import { ADVANCED_AI_ROUND, MELEE_WINDUP, MELEE_RECOVERY, updateObservedVelocity, selectInterceptors, interceptTarget, houndFlankSign, attackWithinArc, pounceContact } from './enemy-ai.js';
@@ -208,8 +209,9 @@ function baseFloor(box){
 }
 
 export class Simulation {
-  constructor({ random = Math.random, onEvent = () => {}, world = DEFAULT_WORLD } = {}) {
+  constructor({ random = Math.random, onEvent = () => {}, world = DEFAULT_WORLD, directorEnabled = true, directorSeed = null } = {}) {
     this.random = random;
+    this.directorEnabled = directorEnabled; this.directorSeed = directorSeed;
     this.onEvent = onEvent;
     this._serial = 0;
     this.setWorld(world);
@@ -345,6 +347,7 @@ export class Simulation {
     this._placePlayer();
     this.weapons = WEAPONS.map((w, i) => ({ ...w, owned: i === 0, ammo: w.magSize, reserve: w.reserve, upgraded: false }));
     this.enemies = []; this.projectiles = []; this.pickups = [];
+    this._director=null;this._runDirectorSeed=this.directorSeed;
     this.waveSlot = 0; this.walkerCount = 0; this.wardrobeOffset = null;
     this._playerVelocity = {x:0,z:0}; this._interceptors = new Set(); this._roleTimer = 0;
     this._tacticalRoutes = new Map(); this._attackStartGap = 0;this._attackCursorId=null;
@@ -490,13 +493,17 @@ export class Simulation {
     if (this.phase === 'wave') {
       this.spawnTimer -= dt;
       const aliveCount = this.enemies.reduce((n, e) => n + (!e.dead ? 1 : 0), 0);
-      if (this.unspawned > 0 && aliveCount < 30 && this.spawnTimer <= 0) {
-        if (this._spawnEnemy()) {
+      const director=this._director;
+      if(director)director.tick(dt,encounterPressure(this.player,this.enemies,this.regenDelay,
+        e=>this.vault.pulse>0&&e.z<VAULT.join));
+      if (this.unspawned > 0 && aliveCount < 30 && this.spawnTimer <= 0 && (!director||director.ready(dt))) {
+        const enemy=this._spawnEnemy();
+        if (enemy) {
           this.unspawned--;
-          this.spawnTimer = Math.max(0.28, 1.15 - this.round * 0.055);
+          this.spawnTimer = director?director.accept(enemy):Math.max(0.28, 1.15 - this.round * 0.055);
         } else {
           // Never count a rejected spawn as a defeated enemy. Retry without a tight loop.
-          this.spawnTimer = 0.5;
+          this.spawnTimer = director?director.reject():0.5;
         }
       }
     }
@@ -517,7 +524,8 @@ export class Simulation {
     this._noises.length=0;this._footstepDistance=0;this._callGap=0;
     this.phase = 'wave'; this.unspawned = Math.min(60, 6 + (this.round - 1) * 3);
     this.remaining = this.unspawned; this.spawnTimer = 0.6;
-    this._emit('wave', { round: this.round, count: this.remaining });
+    this._director=this.directorEnabled&&this.round>=DIRECTOR_ROUND?new WaveDirector(this.round,this.unspawned,this._runDirectorSeed??0):null;
+    this._emit('wave', { round: this.round, count: this.remaining, ...(this._director?{encounter:this._director.profile.label}: {}) });
   }
 
   _clearWave() {
@@ -529,7 +537,7 @@ export class Simulation {
 
   _spawnEnemy() {
     const spawnRoll = this.random(), roll = this.random();
-    const type = waveSpecies(this.round, this.waveSlot, roll, this.enemies);
+    const type = this._director?this._director.nextType(this.enemies,this.waveSlot):waveSpecies(this.round, this.waveSlot, roll, this.enemies);
     const profile = SPECIES[type], radius = profile.radius;
     // Resolve collision clearance before measuring spawn distance, using the actual enemy radius.
     // Keep distant archive arrivals from diluting the early bunker waves.
@@ -575,9 +583,14 @@ export class Simulation {
         !this._blastClear(this.player, { ...p, y:profile.height*.82 });
     });
     if (concealed.length) points = concealed;
-    const safe = points[Math.min(points.length - 1, Math.floor(spawnRoll * points.length))];
+    const safe = this._director?this._director.selectSpawn(points,this.player,spawnRoll,p=>{
+      if(this._pathOpen(p,this.player,radius))return distance(p,this.player);
+      const nav=this._navigation[radius>.32?1:0],value=nav.flow[this._cell(p.x,p.z)];
+      return value>=0?Math.max(distance(p,this.player),value*this._cellSize):distance(p,this.player)*1.5;
+    }):points[Math.min(points.length - 1, Math.floor(spawnRoll * points.length))];
     const maxHealth = Math.round(profile.health * (1 + Math.min(20, this.round - 1) * 0.12));
     const id = ++this._serial, appearanceSeed = (this.random()*4294967296)^Math.imul(id,0x9e3779b1);
+    this._runDirectorSeed??=appearanceSeed>>>0;
     const enemy = { id, type, x:safe.x, z:safe.z, y:0, yaw:Math.atan2(this.player.x-safe.x,this.player.z-safe.z),
       health:maxHealth, maxHealth, speed:profile.speed*(1+Math.min(15,this.round-1)*.035), radius, height:profile.height,
       appearanceSeed, phase:this.random()*Math.PI*2, poseTime:this.elapsed, stride:0, motion:0,
@@ -1504,6 +1517,7 @@ export class Simulation {
     const weapon = this.weapon, station = this.nearestStation();
     return {
       phase: this.phase, paused: this.paused, round: this.round, remaining: this.remaining, intermission: this.intermission,
+      director: this.phase==='wave'?this._director?.snapshot()??null:null,
       health: this.player.health, maxHealth: this.player.maxHealth, stamina: this.player.stamina, points: this.player.points,
       ammo: weapon.ammo, reserve: weapon.reserve, magSize: weapon.magSize, weaponId: weapon.id, weaponName: weapon.name, weaponIndex: this.player.weaponIndex,
       upgraded: weapon.upgraded, reloading: this.reloadTimer > 0, reloadProgress: this.reloadTimer > 0 ? 1 - this.reloadTimer / this.reloadDuration : 0,
