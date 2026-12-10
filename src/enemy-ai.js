@@ -21,7 +21,7 @@ export function selectInterceptors(enemies, player, eligible = () => true) {
   return new Set(runners.slice(0, Math.min(2, Math.ceil(runners.length / 3))).map(e => e.id));
 }
 
-export function interceptTarget(enemy, player, velocity, pathOpen) {
+export function interceptTarget(enemy, player, velocity, pathOpen, requireDirect = true) {
   const speed = Math.hypot(velocity.x, velocity.z);
   const d = Math.hypot(enemy.x-player.x,enemy.z-player.z);
   if (speed < 1 || d < 2.8 || d > 12) return null;
@@ -34,7 +34,7 @@ export function interceptTarget(enemy, player, velocity, pathOpen) {
     if (Math.hypot(enemy.x-target.x,enemy.z-target.z) < .4) continue;
     // Both the forecast and the actual runner approach must be legal. Do not
     // feed arbitrary targets into the player-centered flow field.
-    if (pathOpen(player,target,.3) && pathOpen(enemy,target,enemy.radius)) return target;
+    if (pathOpen(player,target,.3) && (!requireDirect || pathOpen(enemy,target,enemy.radius))) return target;
   }
   return null;
 }

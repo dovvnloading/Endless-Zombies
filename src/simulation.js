@@ -1,5 +1,6 @@
 /* ENDLESS / DEAD SIGNAL — original game systems, AGPL-3.0. */
 import { VAULT } from './vault-layout.js';
+import { TACTICAL_ROUND, MAX_TACTICAL_ROUTES, planGridRoute, flankGoal, routeWaypoint, sidestepTarget } from './tactical-navigation.js';
 import { ADVANCED_AI_ROUND, MELEE_WINDUP, MELEE_RECOVERY, updateObservedVelocity, selectInterceptors, interceptTarget, houndFlankSign, attackWithinArc } from './enemy-ai.js';
 import { describeSurface } from './surface-response.js';
 import { SPECIES, getAnatomy } from './infected-anatomy.js';
@@ -229,6 +230,7 @@ export class Simulation {
     this.generators = this.world.stations.filter(s => s.type === 'generator' || s.type === 'power');
     this._indexCollision();
     this._buildNavigation();
+    this._tacticalRoutes?.clear(); this._roleTimer = 0;
     this._resetBarricades();
     if (this.player && this.phase === 'menu') this._placePlayer();
     return this;
@@ -342,6 +344,7 @@ export class Simulation {
     this.enemies = []; this.projectiles = []; this.pickups = [];
     this.waveSlot = 0; this.walkerCount = 0; this.wardrobeOffset = null;
     this._playerVelocity = {x:0,z:0}; this._interceptors = new Set(); this._roleTimer = 0;
+    this._tacticalRoutes = new Map(); this._attackStartGap = 0;
     this.round = 0; this.kills = 0; this.headshots = 0; this.elapsed = 0;
     this.nightVisionOn = false;
     this.cellSeconds = CELL_SECONDS;
@@ -485,6 +488,7 @@ export class Simulation {
     this.round++;
     this.waveSlot = 0;
     this._interceptors.clear(); this._roleTimer = 0;
+    this._tacticalRoutes.clear(); this._attackStartGap = 0;
     this.phase = 'wave'; this.unspawned = Math.min(60, 6 + (this.round - 1) * 3);
     this.remaining = this.unspawned; this.spawnTimer = 0.6;
     this._emit('wave', { round: this.round, count: this.remaining });
@@ -560,7 +564,9 @@ export class Simulation {
       this.walkerCount++;
     }
     this.waveSlot++;
-    enemy.arrival = !concealed.length && this.phase === 'wave' ? 0.65 : 0;
+    // Even a concealed fallback spawn gets an arrival delay if it is close.
+    enemy.arrival = this.phase === 'wave' && (!concealed.length ||
+      (this.round >= TACTICAL_ROUND && distance(safe,this.player)<5)) ? 0.65 : 0;
     enemy.y = enemy.arrival ? -enemy.height-.2 : 0;
     this.enemies.push(enemy);
     this._emit('spawn', { enemy, id: enemy.id, x: enemy.x, z: enemy.z });
@@ -639,12 +645,15 @@ export class Simulation {
     this._flowTimer = Math.max(0, this._flowTimer - dt);
     if (this.enemies.some(enemy => !enemy.dead)) this._ensureFlow();
     const advancedAI = this.round >= ADVANCED_AI_ROUND;
+    const tacticalAI = this.round >= TACTICAL_ROUND;
+    this._attackStartGap = Math.max(0,this._attackStartGap-dt);
     if (advancedAI) {
       this._roleTimer -= dt;
       if (this._roleTimer <= 0) {
         this._roleTimer = .4;
         this._interceptors = selectInterceptors(this.enemies, this.player,
           e => !(this.vault.pulse > 0 && e.z < VAULT.join));
+        if(tacticalAI)this._refreshTacticalRoutes();
       }
     }
     for (const enemy of this.enemies) {
@@ -664,6 +673,10 @@ export class Simulation {
       enemy.listening = this.vault.pulse > 0 && enemy.z < VAULT.join;
       if (enemy.listening) continue;
       enemy.poseTime = (enemy.poseTime || 0)+dt;
+      if(tacticalAI){
+        enemy.aiRecoveryTime=Math.max(0,(enemy.aiRecoveryTime||0)-dt);
+        enemy.aiReplanDelay=Math.max(0,(enemy.aiReplanDelay||0)-dt);
+      }
       enemy.impactTime = Math.max(0,(enemy.impactTime || 0)-dt);
       enemy.specialCooldown = Math.max(0,(enemy.specialCooldown || 0)-dt);
       enemy.motion = (enemy.motion || 0)*Math.exp(-dt*9);
@@ -708,14 +721,17 @@ export class Simulation {
       if (enemy.type==='k9' && (!damageModel||canUseCreatureSpecial(damageModel,enemy)) && !enemy.specialCooldown && !enemy.stagger && toPlayer>=2.05 && toPlayer<=4.65 &&
           this._pathOpen(enemy,this.player,enemy.radius) &&
           (!advancedAI || !this.enemies.some(other => other !== enemy && !other.dead &&
-            other.type === 'k9' && (other.action === 'coil' || other.action === 'bound')))) {
+            other.type === 'k9' && (other.action === 'coil' || other.action === 'bound'))) &&
+          (!tacticalAI || this._canStartTacticalAttack())) {
+        if(tacticalAI)this._attackStartGap=.18;
         enemy.action='coil'; enemy.actionTime=POUNCE_TELL;
         enemy.boundSpeed=Math.min(9,(toPlayer-.54)/POUNCE_TIME);
         this._emit('creaturetell',{enemyId:enemy.id,creature:'k9',x:enemy.x,z:enemy.z});
         continue;
       }
       if (toPlayer < reach && this._lineOpen(enemy, this.player, 0.05)) {
-        if (enemy.attackTimer <= 0) {
+        if (enemy.attackTimer <= 0 && (!tacticalAI || this._canStartTacticalAttack())) {
+          if(tacticalAI)this._attackStartGap=.18;
           if(enemy.type==='mutant' && (!damageModel||canUseCreatureSpecial(damageModel,enemy))) {
             if(!enemy.stagger) {
               enemy.action='heave';enemy.actionTime=HEAVE_TELL;
@@ -739,7 +755,6 @@ export class Simulation {
       const direct = this._pathOpen(enemy, this.player, enemy.radius);
       let target = direct ? this.player :
         this._attackApproach(enemy, enemy.radius, reach) || this._flowTarget(enemy);
-      if (!target) continue;
       if (advancedAI && enemy.type === 'runner' && this._interceptors.has(enemy.id) && !enemy.lameSide && !crawl) {
         target = interceptTarget(enemy, this.player, this._playerVelocity, (a,b,r) => this._pathOpen(a,b,r)) || target;
       }
@@ -750,6 +765,16 @@ export class Simulation {
         const flank={x:this.player.x+(this.player.z-enemy.z)*arc,z:this.player.z-(this.player.x-enemy.x)*arc};
         if(this._pathOpen(enemy,flank,enemy.radius)) target=flank;
       }
+      if(tacticalAI){
+        const route=this._tacticalRoutes.get(enemy.id);
+        if(route&&distance(route.player,this.player)<2&&!enemy.aiReplanDelay&&!enemy.lostParts&&!enemy.lameSide){
+          const waypoint=routeWaypoint(route,enemy,(a,b,r)=>this._pathOpen(a,b,r));
+          if(waypoint)target=waypoint;else this._tacticalRoutes.delete(enemy.id);
+        }
+        if(enemy.aiRecoveryTime>0&&enemy.aiRecoveryTarget&&distance(enemy,enemy.aiRecoveryTarget)>.16&&
+          this._pathOpen(enemy,enemy.aiRecoveryTarget,enemy.radius))target=enemy.aiRecoveryTarget;
+      }
+      if(!target)continue;
       let dx = target.x - enemy.x, dz = target.z - enemy.z;
       const length = Math.hypot(dx, dz);
       if (length > 0.01) { dx /= length; dz /= length; enemy.yaw = Math.atan2(dx, dz); } else { dx = 0; dz = 0; }
@@ -773,12 +798,73 @@ export class Simulation {
       const oldX=enemy.x, oldZ=enemy.z;
       this._move(enemy, dx * step + separationX * scale * dt, dz * step + separationZ * scale * dt, enemy.radius);
       const travelled=Math.hypot(enemy.x-oldX,enemy.z-oldZ);
+      if(tacticalAI){
+        const progress=(enemy.x-oldX)*dx+(enemy.z-oldZ)*dz;
+        enemy.aiStall=step>.002&&progress<step*.2&&!enemy.aiRecoveryTime?(enemy.aiStall||0)+dt:0;
+        if(enemy.aiStall>=.60){
+          this._tacticalRoutes.delete(enemy.id);enemy.aiStall=0;enemy.aiReplanDelay=1.2;
+          enemy.aiRecoveryTarget=sidestepTarget(enemy,target,(a,b,r)=>this._pathOpen(a,b,r),p=>
+            this.enemies.some(other=>other!==enemy&&!other.dead&&distance(p,other)<enemy.radius+other.radius+.08));
+          enemy.aiRecoveryTime=enemy.aiRecoveryTarget ? .65 : 0;
+        }
+      }
       enemy.stride=(enemy.stride||0)+travelled*(enemy.type==='crawler'||crawl?5.5:enemy.type==='k9'?5.9:4.2);
       enemy.motion=Math.min(1,enemy.motion+travelled*6);
     }
     for(const transfer of this._impactTransfers)this._transferBodyImpact(transfer);
     this._impactTransfers=null;
     this.enemies = this.enemies.filter(e => !e.dead || e.deathAge < 3.2);
+  }
+
+  _canStartTacticalAttack(){
+    if(this._attackStartGap>0)return false;
+    // Limit new simultaneous tells, not damage. Existing commitments are never
+    // cancelled just to make room. Vault-frozen or distant threats do not
+    // reserve the general attack-start budget in another room.
+    let committed=0;
+    for(const e of this.enemies){
+      if(e.dead||e.arrival>0||(this.vault.pulse>0&&e.z<VAULT.join)||distance(e,this.player)>8)continue;
+      if(e.action==='swipe'||e.action==='heave'||e.action==='coil'||e.action==='bound')committed++;
+    }
+    return committed<2;
+  }
+
+  _planTacticalRoute(enemy,goal){
+    const nav=this._navigation[enemy.radius>.32?1:0];
+    return planGridRoute({from:enemy,goal,radius:enemy.radius,grid:nav.grid,links:nav.links,
+      width:this._gridWidth,height:this._gridHeight,cell:(x,z)=>this._cell(x,z),center:i=>this._cellCenter(i),
+      steps:NAV_STEPS,pathOpen:(a,b,r)=>this._pathOpen(a,b,r)});
+  }
+
+  _refreshTacticalRoutes(){
+    this._tacticalRoutes.clear();
+    const player={x:this.player.x,z:this.player.z},reserved=[];
+    const eligible=e=>!e.dead&&!e.arrival&&!e.action&&!e.stagger&&!e.lameSide&&!e.lostParts&&!e.aiReplanDelay&&
+      !(this.vault.pulse>0&&e.z<VAULT.join)&&distance(e,player)>2.8&&distance(e,player)<12;
+    const candidates=this.enemies.filter(eligible).sort((a,b)=>a.id-b.id);
+    let attempted=0;
+    const assign=(enemy,goal,role)=>{
+      if(!goal||attempted>=MAX_TACTICAL_ROUTES||reserved.some(p=>distance(p,goal)<1.35))return;
+      attempted++;
+      const points=this._planTacticalRoute(enemy,goal);
+      if(!points)return;
+      reserved.push(goal);this._tacticalRoutes.set(enemy.id,{role,goal,points,cursor:0,player});
+    };
+    for(const enemy of candidates){
+      if(!this._interceptors.has(enemy.id))continue;
+      assign(enemy,interceptTarget(enemy,player,this._playerVelocity,(a,b,r)=>this._pathOpen(a,b,r),false),'intercept');
+    }
+    // Leave most of the horde on relentless ordinary pursuit. Only a small
+    // detachment spreads around cover, and every detour has a cost bound.
+    if(candidates.length<3)return;
+    let flankers=0;
+    for(const enemy of candidates){
+      if(attempted>=MAX_TACTICAL_ROUTES||flankers>=2)break;
+      if(this._interceptors.has(enemy.id)||!['runner','crawler','shambler'].includes(enemy.type))continue;
+      const goal=flankGoal(enemy,player,flankers%2?-1:1,reserved,p=>
+        this._walkable(p.x,p.z,enemy.radius)&&this._lineOpen(player,p,.05));
+      if(goal){flankers++;assign(enemy,goal,'flank');}
+    }
   }
 
   _advanceCreatureAttack(enemy, dt) {
