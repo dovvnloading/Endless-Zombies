@@ -41,3 +41,13 @@ test('paired round-fifteen intelligence comparison obeys budgets and camera limi
     assert.ok(r.maxCutoffs<=2&&r.maxRoutes<=4&&r.maxObservations<=24);
   }
 });
+
+test('authored vs legacy pacing comparison exercises the same bounded AI lab and milestone variants',()=>{
+  for(const authoredEncounters of [false,true]){
+    const r=runScenario({scenario:'ghost',seed:77,round:10,seconds:12,authoredEncounters});
+    assert.equal(r.accountingErrors+r.invalidPositions+r.resourceErrors+r.offCameraShots,0);
+    assert.equal(r.authored,authoredEncounters);
+    if(authoredEncounters){assert.equal(r.encounter,'containment');assert.ok(r.variants.warden>=1);assert.ok(r.maxSpecials<=1);}
+    else {assert.equal(r.encounter,'fixed');assert.equal(r.variants.warden,undefined);}
+  }
+});

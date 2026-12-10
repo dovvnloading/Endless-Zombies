@@ -218,3 +218,55 @@ test('malformed or regressing progress is bounded and cannot repeatedly trigger 
   audio.dispose();
   assert.equal(audio.weaponHandling, null);
 });
+
+
+test('directed arrival and carrier cues are bounded, directional and safe before audio unlock',()=>{
+  const audio=new AudioEngine(),sounds=[];
+  audio.context={currentTime:10,state:'running'};
+  audio.buffers={};
+  audio.encounter={player:{x:0,z:0,yaw:0},event(){}};
+  audio._noise=opts=>sounds.push(['noise',opts]);
+  audio._tone=(freq,opts)=>sounds.push(['tone',opts]);
+  audio.event({type:'spawn',closeArrival:false,x:4,z:0});
+  assert.equal(sounds.length,0);
+  audio.event({type:'spawn',closeArrival:true,x:4,z:0});
+  assert.equal(sounds.length,1);
+  assert.equal(sounds[0][1].pan,1);
+  audio.event({type:'spawn',closeArrival:true,x:-4,z:0});
+  assert.equal(sounds.length,1,'arrival sound must be rate-limited');
+  audio.context.currentTime+=.31;
+  audio.event({type:'spawn',closeArrival:true,x:-4,z:0});
+  assert.equal(sounds.at(-1)[1].pan,-1);
+  audio.event({type:'hordewarning'});
+  assert.equal(sounds.length,5);
+  audio.event({type:'hordewarning'});
+  assert.equal(sounds.length,5);
+  audio.muted=true;audio.context.currentTime+=2;
+  audio.event({type:'hordewarning'});
+  assert.equal(sounds.length,5);
+  audio.muted=false;audio.paused=true;
+  audio.event({type:'spawn',closeArrival:true,x:4,z:0});
+  assert.equal(sounds.length,5);
+  assert.doesNotThrow(()=>new AudioEngine().event({type:'hordewarning'}));
+});
+
+
+test('Warden carrier cues are rate limited and obey mute and pause',()=>{
+  const audio=new AudioEngine(),sounds=[];
+  audio.context={currentTime:1,state:'running'};audio.buffers={};
+  audio._tone=(f,o)=>sounds.push({f,...o});audio._noise=o=>sounds.push(o);
+  audio.encounter={player:{x:0,z:0,yaw:0},event(){}};
+  audio.event({type:'wardensignal',x:8,z:0});
+  audio.event({type:'wardensignal',x:8,z:0});
+  assert.equal(sounds.length,2);
+  assert.ok(sounds.every(s=>s.pan===1));
+  audio.event({type:'wardenjam',x:-8,z:0});audio.event({type:'wardenrally'});audio.event({type:'wardendown'});
+  assert.equal(sounds.length,5);
+  assert.equal(sounds[2].pan,-1);
+  assert.equal(sounds[3].pan,0);
+  assert.equal(sounds[4].pan,0);
+  assert.ok(sounds.every(s=>s.volume<=.055));
+  audio.muted=true;audio.event({type:'wardenjam'});
+  audio.muted=false;audio.paused=true;audio.event({type:'wardenrally'});
+  assert.equal(sounds.length,5);
+});

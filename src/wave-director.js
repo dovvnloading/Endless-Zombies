@@ -1,3 +1,6 @@
+import { HordeDirector,createWavePlan,encounterForRound,FIRST_DELAY,WARNING_SECONDS,ALIVE_CAP,SAFE_ARRIVAL_DISTANCE } from './horde-plan.js';
+export { HordeDirector,createWavePlan,encounterForRound,FIRST_DELAY,WARNING_SECONDS,ALIVE_CAP,SAFE_ARRIVAL_DISTANCE };
+export const AUTHORED_DIRECTOR_ROUND=5;
 // DEAD SIGNAL — bounded encounter pacing. The simulation owns every spawn,
 // alive count, reward and wave-clear decision. No network or extra RNG draws.
 export const DIRECTOR_ROUND=11;
@@ -118,4 +121,37 @@ export class WaveDirector{
       accepted:this.accepted,rejected:this.rejected,pressure:this.pressure,highPressure:this.highPressure,
       reliefExtension:this.reliefExtension,clock:this.clock,interval:this.interval,relief:this.relief};
   }
+}
+
+// One scheduler at runtime. Legacy WaveDirector remains available as an
+// explicit comparison/rollback mode. Authored plans use the same legal
+// spawn ranking and sampled pressure diagnostics, but their own bounded
+// exposed-contact recovery, not a second relief hold.
+export class AuthoredWaveDirector extends WaveDirector{
+  constructor(round,budget,seed){
+    super(Math.max(round,DIRECTOR_ROUND),budget,seed);
+    this.round=round;
+    const plan=createWavePlan(round,seed);
+    if(!plan||plan.total!==budget)throw Error('Invalid authored wave budget');
+    this.horde=new HordeDirector(plan);this.plan=plan;
+    this.profile={id:plan.encounter.id,label:plan.encounter.name};
+    this.interval=plan.cadence;this.relief=plan.groups[1]?.delay??FIRST_DELAY;
+    this.phase='warning';
+  }
+  nextType(enemies,slot){return this.horde.nextType(slot,enemies);}
+  reject(){this.rejected++;this.horde.rejectSpawn();this.consecutiveFailures=this.horde.retries;this.phase='blocked';return .5;}
+  ready(){return true;}
+  advance(slot,timer,dt,alive){
+    const schedule=this.horde.advanceSchedule(slot,timer,dt,alive);
+    const view=this.horde.view(slot,schedule.timer,alive);this.phase=view.phase;this.group=view.group-1;
+    return schedule;
+  }
+  accept(position,enemies,player,canThreaten){
+    this.accepted++;this.consecutiveFailures=0;
+    this.recent.push({x:position.x,z:position.z});if(this.recent.length>3)this.recent.shift();
+    const timer=this.horde.afterSpawn(this.accepted,position,enemies,player,canThreaten);
+    const view=this.horde.view(this.accepted,timer,enemies.filter(e=>!e.dead).length);this.phase=view.phase;this.group=view.group-1;
+    return timer;
+  }
+  view(slot,timer,alive){return this.horde.view(slot,timer,alive);}
 }

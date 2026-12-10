@@ -1,7 +1,8 @@
 /* ENDLESS / DEAD SIGNAL — original game systems, AGPL-3.0. */
 import { VAULT } from './vault-layout.js';
 import { INTELLIGENCE_ROUND, MAX_CUTOFFS, SIGNAL_TELL, eliteForSlot, cutoffForecast, routeLength, commitmentValid, anticipateSwipe, concealGoal, signalRecipients, receiveSignal } from './advanced-infected.js';
-import { DIRECTOR_ROUND, WaveDirector, encounterPressure } from './wave-director.js';
+import { DIRECTOR_ROUND, AUTHORED_DIRECTOR_ROUND, WaveDirector, AuthoredWaveDirector, FIRST_DELAY, encounterForRound, encounterPressure } from './wave-director.js';
+import { HordeTactics, WARDEN_SIGNAL_TIME, WARDEN_RANGE } from './horde-tactics.js';
 import { PERCEPTION_ROUND, NOISE_LIMIT, NOISE_LIFE, NOISE_RADIUS, personalityProfile, canSeePlayer, advanceAwareness, turnToward, movementPace } from './enemy-perception.js';
 import { TACTICAL_ROUND, MAX_TACTICAL_ROUTES, planGridRoute, flankGoal, routeWaypoint, sidestepTarget } from './tactical-navigation.js';
 import { ADVANCED_AI_ROUND, MELEE_WINDUP, MELEE_RECOVERY, updateObservedVelocity, selectInterceptors, interceptTarget, houndFlankSign, attackWithinArc, pounceContact } from './enemy-ai.js';
@@ -210,9 +211,9 @@ function baseFloor(box){
 }
 
 export class Simulation {
-  constructor({ random = Math.random, onEvent = () => {}, world = DEFAULT_WORLD, directorEnabled = true, directorSeed = null, intelligenceEnabled = true } = {}) {
+  constructor({ random = Math.random, onEvent = () => {}, world = DEFAULT_WORLD, directorEnabled = true, directorSeed = null, intelligenceEnabled = true, authoredEncounters = true } = {}) {
     this.random = random;
-    this.directorEnabled = directorEnabled; this.directorSeed = directorSeed;this.intelligenceEnabled=intelligenceEnabled;
+    this.directorEnabled = directorEnabled; this.directorSeed = directorSeed;this.intelligenceEnabled=intelligenceEnabled;this.authoredEncounters=authoredEncounters;
     this.onEvent = onEvent;
     this._serial = 0;
     this.setWorld(world);
@@ -238,6 +239,7 @@ export class Simulation {
     this._noises?.splice(0); this._senseTime=0; this._noiseSerial=0; this._callGap=0;this._footstepDistance=0;
     for(const e of this.enemies||[]){
       delete e.awareness;delete e.aiRecoveryTarget;e.aiRecoveryTime=0;e.aiReplanDelay=0;
+      if(e.action==='reinforce')this._interruptReinforce(e,'world');
       if(e.action==='signal'||e.action==='stalkhold'){e.action=null;e.actionTime=0;e.signalPoint=null;}
     }
     this._resetBarricades();
@@ -351,7 +353,7 @@ export class Simulation {
     this._placePlayer();
     this.weapons = WEAPONS.map((w, i) => ({ ...w, owned: i === 0, ammo: w.magSize, reserve: w.reserve, upgraded: false }));
     this.enemies = []; this.projectiles = []; this.pickups = [];
-    this._director=null;this._runDirectorSeed=this.directorSeed;
+    this._director=null;this._specials=null;this._runDirectorSeed=this.directorSeed;
     this.waveSlot = 0; this.walkerCount = 0; this.wardrobeOffset = null;
     this._playerVelocity = {x:0,z:0}; this._interceptors = new Set(); this._roleTimer = 0;
     this._tacticalRoutes = new Map(); this._attackStartGap = 0;this._attackCursorId=null;
@@ -495,17 +497,17 @@ export class Simulation {
       if (!this.intermission) this._nextWave();
     }
     if (this.phase === 'wave') {
-      this.spawnTimer -= dt;
       const aliveCount = this.enemies.reduce((n, e) => n + (!e.dead ? 1 : 0), 0);
       const director=this._director;
       if(director)director.tick(dt,()=>encounterPressure(this.player,this.enemies,this.regenDelay,
         e=>this.vault.pulse>0&&e.z<VAULT.join,e=>!this._lineOpen(e,this.player,.05)));
+      if(director instanceof AuthoredWaveDirector){
+        const schedule=director.advance(this.waveSlot,this.spawnTimer,dt,aliveCount);
+        this.spawnTimer=schedule.timer;
+        if(this.unspawned>0&&schedule.warning)this._emit('hordewarning',{round:this.round,horde:director.view(this.waveSlot,this.spawnTimer,aliveCount),reason:schedule.warning});
+      }else this.spawnTimer-=dt;
       if (this.unspawned > 0 && aliveCount < 30 && this.spawnTimer <= 0 && (!director||director.ready(dt))) {
-        const enemy=this._spawnEnemy();
-        if (enemy) {
-          this.unspawned--;
-          this.spawnTimer = director?director.accept(enemy):Math.max(0.28, 1.15 - this.round * 0.055);
-        } else {
+        if (!this._spawnEnemy(true)) {
           // Never count a rejected spawn as a defeated enemy. Retry without a tight loop.
           this.spawnTimer = director?director.reject():0.5;
         }
@@ -532,8 +534,14 @@ export class Simulation {
     this._noises.length=0;this._footstepDistance=0;this._callGap=0;
     this.phase = 'wave'; this.unspawned = Math.min(60, 6 + (this.round - 1) * 3);
     this.remaining = this.unspawned; this.spawnTimer = 0.6;
-    this._director=this.directorEnabled&&this.round>=DIRECTOR_ROUND?new WaveDirector(this.round,this.unspawned,this._runDirectorSeed??0):null;
-    this._emit('wave', { round: this.round, count: this.remaining, ...(this._director?{encounter:this._director.profile.label}: {}) });
+    const authored=this.directorEnabled&&this.authoredEncounters&&this.round>=AUTHORED_DIRECTOR_ROUND;
+    if(authored&&this._runDirectorSeed==null)this._runDirectorSeed=(this.random()*4294967296)>>>0;
+    this._director=authored?new AuthoredWaveDirector(this.round,this.unspawned,this._runDirectorSeed??0):
+      this.directorEnabled&&this.round>=DIRECTOR_ROUND?new WaveDirector(this.round,this.unspawned,this._runDirectorSeed??0):null;
+    this._specials=authored?new HordeTactics():null;
+    if(authored)this.spawnTimer=FIRST_DELAY;
+    this._emit('wave', { round: this.round, count: this.remaining, ...(this._director?{encounter:this._director.profile.label}: {}),
+      ...(authored?{horde:this._director.plan.encounter}:{}) });
   }
 
   _clearWave() {
@@ -543,9 +551,13 @@ export class Simulation {
     this._emit('roundclear', { round: this.round, reward });
   }
 
-  _spawnEnemy() {
+  _spawnEnemy(scheduled=false) {
     const spawnRoll = this.random(), roll = this.random();
-    const elite=this.intelligenceEnabled&&this._director?eliteForSlot(this.round,this.waveSlot,this.enemies,this._director.consecutiveFailures):null;
+    const milestone=this._director instanceof AuthoredWaveDirector&&this._director.plan.encounter.id==='containment';
+    let elite=this.intelligenceEnabled&&this._director?eliteForSlot(this.round,this.waveSlot,this.enemies,this._director.consecutiveFailures):null;
+    // One Warden type per wave: the authored brute replaces the local-report
+    // mutant on containment milestones; preserve Stalker slots otherwise.
+    if(milestone&&elite?.variant==='warden')elite=null;
     const type = elite?.type||(this._director?this._director.nextType(this.enemies,this.waveSlot):waveSpecies(this.round, this.waveSlot, roll, this.enemies));
     const profile = SPECIES[type], radius = profile.radius;
     // Resolve collision clearance before measuring spawn distance, using the actual enemy radius.
@@ -590,6 +602,10 @@ export class Simulation {
       if(alternate.length)points=alternate;
     }
     if (!points.length) return null;
+    if(this._director instanceof AuthoredWaveDirector&&points.every(p=>distance(p,this.player)<=5)){
+      const farthest=Math.max(...points.map(p=>distance(p,this.player)));
+      points=points.filter(p=>distance(p,this.player)>=farthest-.25);
+    }
     // The concealment cone is horizontal; looking up or down must not turn
     // a forward arrival into an instantaneous offscreen spawn.
     const facing = { x: -Math.sin(this.player.yaw), z: -Math.cos(this.player.yaw) };
@@ -619,13 +635,20 @@ export class Simulation {
       enemy.decay=((this.wardrobeOffset>>>8)+this.walkerCount)%4;
       this.walkerCount++;
     }
+    if(milestone){this._director.horde.assignWarden(this.waveSlot,enemy);if(enemy.warden)enemy.variant='warden';}
     this.waveSlot++;
-    // Even a concealed fallback spawn gets an arrival delay if it is close.
-    enemy.arrival = this.phase === 'wave' && (!concealed.length ||
-      (this.round >= TACTICAL_ROUND && distance(safe,this.player)<5)) ? 0.65 : 0;
+    const closeArrival=this.phase==='wave'&&distance(safe,this.player)<=5&&
+      (this._director instanceof AuthoredWaveDirector||this.round>=TACTICAL_ROUND);
+    enemy.arrival = this.phase === 'wave' && (!concealed.length ||closeArrival) ? 0.65 : 0;
     enemy.y = enemy.arrival ? -enemy.height-.2 : 0;
+    if(closeArrival&&type==='k9')enemy.specialCooldown=1.4;
     this.enemies.push(enemy);
-    this._emit('spawn', { enemy, id: enemy.id, x: enemy.x, z: enemy.z });
+    if(scheduled){
+      this.unspawned--;this._syncRemaining();
+      this.spawnTimer=this._director?this._director.accept(enemy,this.enemies,this.player,
+        e=>!(this.vault.pulse>0&&e.z<VAULT.join)&&this._lineOpen(e,this.player,.05)):Math.max(.28,1.15-this.round*.055);
+    }
+    this._emit('spawn', { enemy, id: enemy.id, x: enemy.x, z: enemy.z,closeArrival });
     return enemy;
   }
 
@@ -705,6 +728,15 @@ export class Simulation {
     const sensoryAI = this.round >= PERCEPTION_ROUND;
     const intelligent=this.intelligenceEnabled&&this.round>=INTELLIGENCE_ROUND;
     if(sensoryAI)this._updatePerception(dt);
+    // Score special requests against one snapshot; execution below still
+    // revalidates geometry, facing, injury, cooldowns and attack budgets.
+    const specials=this._specials;
+    if(specials){
+      specials.tick(dt);
+      for(const e of this.enemies)if(!e.dead)e.listening=this.vault.pulse>0&&e.z<VAULT.join;
+    }
+    const selection=specials?.selectSpecial(this.enemies,e=>this._specialOpportunity(e,dt));
+    const claim=(e,kind)=>!specials||specials.claimSpecial(e,kind,this.enemies,selection);
     this._attackStartGap = Math.max(0,this._attackStartGap-dt);
     if (advancedAI) {
       this._roleTimer -= dt;
@@ -719,8 +751,13 @@ export class Simulation {
     // repeatedly consume every available attack slot in a dense horde.
     const count=this.enemies.length;
     const first=tacticalAI&&this._attackCursorId!=null?(this.enemies.findIndex(e=>e.id===this._attackCursorId)+1)%Math.max(1,count):0;
-    for(let i=0;i<count;i++){
-      const enemy=this.enemies[(first+i)%count];
+    // A selected special gets the first opportunity to commit; the rest
+    // retain rotating melee priority. Otherwise an earlier swipe can
+    // repeatedly consume the attack-start gap before the selected creature.
+    const chosen=selection?.winner;
+    for(let i=chosen?-1:0;i<count;i++){
+      const enemy=i===-1?chosen:this.enemies[(first+i)%count];
+      if(i>=0&&enemy===chosen)continue;
       enemy.hitFlash = Math.max(0, enemy.hitFlash - dt);
       if (enemy.dead) {
         enemy.deathAge+=dt;
@@ -735,7 +772,7 @@ export class Simulation {
       }
       // Hold the stride weight as well as its clock so a raised leg stays raised.
       enemy.listening = this.vault.pulse > 0 && enemy.z < VAULT.join;
-      if (enemy.listening) continue;
+      if (enemy.listening) {if(enemy.action==='reinforce')this._interruptReinforce(enemy,'vault');continue;}
       if(intelligent)enemy.eliteCooldown=Math.max(0,(enemy.eliteCooldown||0)-dt);
       enemy.poseTime = (enemy.poseTime || 0)+dt;
       if(tacticalAI){
@@ -804,8 +841,13 @@ export class Simulation {
         }
         continue;
       }
-      if(intelligent&&sees&&!closeContact&&!enemy.lostParts&&enemy.variant==='warden'&&!enemy.eliteCooldown&&
-        !this.enemies.some(e=>!e.dead&&e.action==='signal')&&this._signalRecipients(enemy).length){
+      if(enemy.warden&&selection?.winner===enemy&&selection.kind==='reinforce'&&this._specialOpportunity(enemy)?.kind==='reinforce'&&claim(enemy,'reinforce')){
+        enemy.action='reinforce';enemy.actionTime=enemy.actionDuration=WARDEN_SIGNAL_TIME;
+        this._director.horde.beginSignal(this.waveSlot);if(sense)sense.pace=0;
+        this._emit('wardensignal',{enemyId:enemy.id,x:enemy.x,z:enemy.z});continue;
+      }
+      if(intelligent&&sees&&!closeContact&&!enemy.lostParts&&enemy.variant==='warden'&&!enemy.warden&&!enemy.eliteCooldown&&
+        !this.enemies.some(e=>!e.dead&&e.action==='signal')&&this._signalRecipients(enemy).length&&claim(enemy,'signal')){
         enemy.action='signal';enemy.actionTime=SIGNAL_TELL;enemy.actionDuration=SIGNAL_TELL;
         enemy.signalPoint={x:this.player.x,z:this.player.z};enemy.eliteCooldown=10;
         sense.pace=0;this._emit('elitetell',{enemyId:enemy.id,creature:enemy.type,variant:enemy.variant,x:enemy.x,z:enemy.z});continue;
@@ -828,7 +870,7 @@ export class Simulation {
           (!advancedAI || !this.enemies.some(other => other !== enemy && !other.dead &&
             other.type === 'k9' && (other.action === 'coil' || other.action === 'bound') &&
             (!sensoryAI||!(this.vault.pulse>0&&other.z<VAULT.join)))) &&
-          (!tacticalAI || this._canStartTacticalAttack())) {
+          (!tacticalAI || this._canStartTacticalAttack()) && claim(enemy,'coil')) {
         if(tacticalAI){this._attackStartGap=.18;this._attackCursorId=enemy.id;}
         enemy.action='coil'; enemy.actionTime=POUNCE_TELL;
         enemy.boundSpeed=Math.min(9,(toPlayer-.54)/POUNCE_TIME);
@@ -840,7 +882,7 @@ export class Simulation {
         if(tacticalAI)enemy.aiStall=0;
         if (facingReady && enemy.attackTimer <= 0 && (!tacticalAI || this._canStartTacticalAttack())) {
           if(tacticalAI){this._attackStartGap=.18;this._attackCursorId=enemy.id;}
-          if(enemy.type==='mutant' && (!damageModel||canUseCreatureSpecial(damageModel,enemy))) {
+          if(enemy.type==='mutant' && (!damageModel||canUseCreatureSpecial(damageModel,enemy)) && claim(enemy,'heave')) {
             if(!enemy.stagger) {
               enemy.action='heave';enemy.actionTime=HEAVE_TELL;
               this._emit('creaturetell',{enemyId:enemy.id,creature:'mutant',x:enemy.x,z:enemy.z});
@@ -1002,6 +1044,35 @@ export class Simulation {
     }
   }
 
+  _specialOpportunity(enemy,dt=0){
+    if(enemy.dead||enemy.action||enemy.arrival>0||(enemy.stagger||0)>dt||enemy.listening)return null;
+    if(!enemy.warden&&enemy.type!=='k9'&&enemy.type!=='mutant')return null;
+    const d=distance(enemy,this.player),profile=SPECIES[enemy.type];if(!profile)return null;
+    const model=enemy.lostParts?getAnatomy(enemy):null,gait=model?damageGait(model,enemy):null;
+    const reach=gait?.mode==='crawl'&&enemy.type!=='crawler'?Math.min(profile.reach,1.08):profile.reach;
+    const visible=this.round<PERCEPTION_ROUND?this._lineOpen(enemy,this.player,.05):this._isTracking(enemy);
+    if(!visible)return null;
+    if(enemy.type!=='k9'&&this.barricades.some(b=>b.integrity>0&&distance(enemy,b)<2.1&&distance(this.player,b)>2.8&&this._lineOpen(enemy,b,.05)))return null;
+    if(enemy.warden&&d>=reach+.3&&d<=WARDEN_RANGE&&(!model||(!partMissing(model,enemy,'head')&&
+      (!partMissing(model,enemy,'leftForearm')||!partMissing(model,enemy,'rightForearm'))&&gait?.mode!=='crawl'))&&
+      this._lineOpen(enemy,this.player,.05)&&this._director?.horde?.canSignal(this.waveSlot,this.spawnTimer,this.enemies.filter(e=>!e.dead).length))
+      return {kind:'reinforce',utility:2+clamp((4.5-this.spawnTimer)/1.7,0,1)};
+    if(enemy.variant==='warden'&&!enemy.warden&&this.intelligenceEnabled&&this.round>=INTELLIGENCE_ROUND&&
+      !enemy.lostParts&&!(enemy.eliteCooldown>dt)&&d>=reach&&this._signalRecipients(enemy).length)return {kind:'signal',utility:2};
+    if(this.round>=PERCEPTION_ROUND&&Math.cos(Math.atan2(this.player.x-enemy.x,this.player.z-enemy.z)-enemy.yaw)<(enemy.type==='k9'?.96:.80))return null;
+    if(enemy.type==='k9'&&(!model||canUseCreatureSpecial(model,enemy))&&(enemy.specialCooldown||0)<=dt&&d>=2.05&&d<=4.30&&
+      this._pathOpen(enemy,this.player,enemy.radius))return {kind:'coil',utility:1+clamp(1-Math.abs(d-3.1)/1.55,0,1)*.6};
+    if(enemy.type==='mutant'&&(!model||canUseCreatureSpecial(model,enemy))&&enemy.attackTimer<=dt&&d<reach&&this._lineOpen(enemy,this.player,.05))
+      return {kind:'heave',utility:1+clamp(1-d/reach,0,1)*.6};
+    return null;
+  }
+
+  _interruptReinforce(enemy,reason){
+    if(enemy.action!=='reinforce'||!this._director?.horde?.cancelSignal())return false;
+    enemy.action='recover';enemy.actionTime=.64;enemy.attackTimer=1.15;
+    this._emit('wardenjam',{enemyId:enemy.id,x:enemy.x,z:enemy.z,reason});return true;
+  }
+
   _signalRecipients(enemy){
     return signalRecipients(enemy,this.enemies,(a,b)=>!(this.vault.pulse>0&&a.z<VAULT.join)&&
       (this._lineOpen(a,b,.05)||distance(a,b)<5),this.unspawned===0&&this.enemies.filter(e=>!e.dead).length<=2);
@@ -1161,6 +1232,17 @@ export class Simulation {
 
   _advanceCreatureAttack(enemy, dt) {
     const action=enemy.action, stepTime=Math.min(dt,enemy.actionTime);
+    if(action==='reinforce'){
+      const visible=distance(enemy,this.player)<=WARDEN_RANGE&&this._lineOpen(enemy,this.player,.05),count=this.enemies.filter(e=>!e.dead).length;
+      if(!this._director?.horde?.signalValid(this.waveSlot,this.spawnTimer,count,visible)){this._interruptReinforce(enemy,visible?'schedule':'sight');return;}
+      enemy.actionTime=Math.max(0,enemy.actionTime-dt);
+      if(!enemy.actionTime){
+        const result=this._director.horde.finishSignal(this.waveSlot,this.spawnTimer,count,visible);
+        enemy.action='recover';enemy.actionTime=.64;enemy.attackTimer=1.15;this.spawnTimer=result.timer;
+        this._emit(result.rallied?'wardenrally':'wardenjam',{enemyId:enemy.id,x:enemy.x,z:enemy.z});
+      }
+      return;
+    }
     enemy.actionTime=Math.max(0,enemy.actionTime-dt);
     if(action==='signal'){
       if(!enemy.actionTime){
@@ -1303,6 +1385,7 @@ export class Simulation {
     enemy.health = Math.max(0, enemy.health - amount); enemy.hitFlash = 0.14;
     enemy.stagger = Math.max(enemy.stagger, source === 'shotgun' || source === 'melee' ? 0.2 : 0.06);
     const previous=snapshotDamage(enemy);
+    if(amount>0&&enemy.action==='reinforce')this._interruptReinforce(enemy,'hit');
     if(amount>0&&enemy.variant){
       const route=this._tacticalRoutes.get(enemy.id);if(route&&['cutoff','conceal'].includes(route.role))this._tacticalRoutes.delete(enemy.id);
       if(enemy.action==='signal'||enemy.action==='stalkhold'){
@@ -1334,6 +1417,7 @@ export class Simulation {
     if (enemy.health > 0) { this.player.points += 10; return; }
     enemy.dead = true; enemy.deathTime = this.elapsed; enemy.deathAge = 0;
     this._syncRemaining();
+    if(enemy.warden&&this._director?.horde){this._director.horde.warden='eliminated';this._emit('wardendown',{enemyId:enemy.id,x:enemy.x,z:enemy.z});}
     enemy.headshot = headshot; enemy.deathDirection = direction || { x: 0, y: 0, z: -1 };
     if(physics)enemy.deathFall=chooseDeathFall(enemy,(a,b,r)=>this._pathOpen(a,b,r));
     this.kills++; if (headshot) this.headshots++;
@@ -1644,6 +1728,8 @@ export class Simulation {
     return {
       phase: this.phase, paused: this.paused, round: this.round, remaining: this.remaining, intermission: this.intermission,
       director: this.phase==='wave'?this._director?.snapshot()??null:null,
+      horde:this.phase==='wave'&&this._director instanceof AuthoredWaveDirector?this._director.view(this.waveSlot,this.spawnTimer,this.enemies.filter(e=>!e.dead).length):null,
+      nextEncounter:this.phase==='intermission'&&this.directorEnabled&&this.authoredEncounters?encounterForRound(this.round+1,this._runDirectorSeed??0):null,
       health: this.player.health, maxHealth: this.player.maxHealth, stamina: this.player.stamina, points: this.player.points,
       ammo: weapon.ammo, reserve: weapon.reserve, magSize: weapon.magSize, weaponId: weapon.id, weaponName: weapon.name, weaponIndex: this.player.weaponIndex,
       upgraded: weapon.upgraded, reloading: this.reloadTimer > 0, reloadProgress: this.reloadTimer > 0 ? 1 - this.reloadTimer / this.reloadDuration : 0,

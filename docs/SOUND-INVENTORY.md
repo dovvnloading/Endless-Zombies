@@ -20,6 +20,7 @@ The original Kaltvar pass brought the audio library to 64 files. The new infecte
 | `furnace-draft` | 36-second stereo loop. Convection rises and falls under separate clusters of shifting coal. Gain and pan follow the player around the visible furnace. |
 | `generator-drive` | 40-second stereo loop. Shaft harmonics, fan pulses and a rattling bearing sit beneath steel cabinet vibration. Starts after restoring power. Loudest beside the generator. |
 | `carrier-bed` and duct reply | The low carrier runs under play. A distant, lowered version of the new infected moan gives the opening a direction before first contact. |
+| `hordewarning`, `wardensignal`, `wardenjam`, `wardenrally`, `wardendown` | Procedural group carrier, spatial rising Warden signal and disruption/end confirmations; bounded effect levels, no soundtrack modulation. |
 | `wave`, `clear` | Motor klaxon at the start of a wave. The railway bell and rising synthesized notes mark the intermission. |
 | `contactor`, `signal-loss` | Power restoration throws the contactor. Death stops the room, the score and the radio exchange before the terminal radio cutoff plays. |
 | `bunker-combat.mp3` | Instrumental death metal, played as a complete one-shot at an authored entrance, without combat-dependent changes or wave-clear cuts. |

@@ -20,17 +20,18 @@ export function labArena(){
 }
 const loop=[{x:-4,z:11},{x:-4,z:-13},{x:4,z:-13},{x:4,z:11}];
 const doorway=[{x:-12.5,z:-6},{x:-12.5,z:-13},{x:-12.5,z:-6}];
-export function runScenario({scenario='camper',seed=77,round=11,seconds=30,directorEnabled=true,intelligenceEnabled=true,loadout='standard',world=labArena()}={}){
+export function runScenario({scenario='camper',seed=77,round=11,seconds=30,directorEnabled=true,intelligenceEnabled=true,authoredEncounters=true,loadout='standard',world=labArena()}={}){
   if(!SCENARIOS.includes(scenario))throw Error('unknown scenario: '+scenario);
   if(!['standard','upgraded'].includes(loadout))throw Error('unknown loadout: '+loadout);
   if(!Number.isFinite(seconds)||seconds<=0||seconds>300)throw Error('invalid duration');
   const counts={spawn:0,kill:0,damage:0,attack:0,shoot:0,hit:0,meleetell:0,creaturetell:0,roundclear:0};
   const species={},variants={},phases={},approaches=new Set(),stalls=new Set();
   let anticipated=0,signals=0,delivered=0,interrupts=0,offCameraShots=0,resourceErrors=0,maxRoutes=0,maxCutoffs=0,maxObservations=0,maxSearchesPerTick=0;
+  let warnings=0,reinforcementSignals=0,reinforcementJams=0,reinforcementReleases=0,maxSpecials=0;
   let damage=0,firstContact=null,deathTime=null,clearTime=null,previousPhase=null,sim;
   const spawnGaps=[];let lastSpawn=null;
   let attemptedMotion=0,blockedMotion=0,routeSearches=0,spawnAttempts=0;
-  sim=new Simulation({world,random:seededRandom(seed),directorSeed:seed,directorEnabled,intelligenceEnabled,
+  sim=new Simulation({world,random:seededRandom(seed),directorSeed:seed,directorEnabled,intelligenceEnabled,authoredEncounters,
     onEvent:e=>{
       if(e.type in counts)counts[e.type]++;
       if(e.type==='spawn'){
@@ -49,6 +50,10 @@ export function runScenario({scenario='camper',seed=77,round=11,seconds=30,direc
       if(e.type==='elitetell')signals++;
       if(e.type==='elitecall')delivered+=e.delivered||0;
       if(e.type==='eliteinterrupt')interrupts++;
+      if(e.type==='hordewarning')warnings++;
+      if(e.type==='wardensignal')reinforcementSignals++;
+      if(e.type==='wardenjam')reinforcementJams++;
+      if(e.type==='wardenrally')reinforcementReleases++;
       if(e.type==='gameover')deathTime=sim.elapsed;
       if(e.type==='roundclear')clearTime=sim.elapsed;
     }});
@@ -135,6 +140,9 @@ export function runScenario({scenario='camper',seed=77,round=11,seconds=30,direc
     if(previousPhase!==phase){phaseChanges++;previousPhase=phase;}
     if(sim.waveSlot+sim.unspawned!==budget||sim.remaining!==sim.unspawned+active.length)accountingErrors++;
     const ai=sim.aiSnapshot();
+    const committed=active.filter(e=>!e.listening&&['coil','bound','heave','signal','reinforce'].includes(e.action)).length;
+    maxSpecials=Math.max(maxSpecials,committed);
+    if(sim._specials&&committed>1)resourceErrors++;
     maxRoutes=Math.max(maxRoutes,ai.routes.length);
     maxSearchesPerTick=Math.max(maxSearchesPerTick,routeSearches-beforeSearches);
     maxCutoffs=Math.max(maxCutoffs,ai.routes.filter(r=>r.role==='cutoff'||r.role==='conceal').length);
@@ -147,7 +155,7 @@ export function runScenario({scenario='camper',seed=77,round=11,seconds=30,direc
       if(e.aiStall>0)stalls.add(e.id);
     }
   }
-  return {scenario,seed,round,loadout,intelligence:intelligenceEnabled,director:directorEnabled,encounter:sim._director?.profile.id??'fixed',
+  return {scenario,seed,round,loadout,intelligence:intelligenceEnabled,director:directorEnabled,authored:authoredEncounters,encounter:sim._director?.profile.id??'fixed',
     outcome:sim.phase==='gameover'?'death':sim.phase==='intermission'?'clear':'timeout',
     duration:round2(sim.elapsed),deathTime:deathTime==null?null:round2(deathTime),clearTime:clearTime==null?null:round2(clearTime),
     budget,spawned:counts.spawn,remaining:sim.remaining,unspawned:sim.unspawned,rejected:spawnAttempts-counts.spawn,
@@ -156,7 +164,7 @@ export function runScenario({scenario='camper',seed=77,round=11,seconds=30,direc
     minDistance:Number.isFinite(minDistance)?round2(minDistance):null,meanNearby:round2(nearSum/Math.max(1,samples)),
     peakNearby:nearPeak,maxAlive,approachSectors:approaches.size,blockedMotionPercent:round2(100*blockedMotion/Math.max(1,attemptedMotion)),
     distinctStalled:stalls.size,routeSearches,phaseChanges,phases:Object.fromEntries(Object.entries(phases).map(([k,v])=>[k,round2(v)])),
-    species,variants,anticipated,signals,delivered,interrupts,offCameraShots,resourceErrors,maxRoutes,maxCutoffs,maxObservations,maxSearchesPerTick,invalidPositions,accountingErrors,steps,displacement:round2(distance(start,sim.player)),
+    species,variants,anticipated,signals,delivered,interrupts,warnings,reinforcementSignals,reinforcementJams,reinforcementReleases,maxSpecials,offCameraShots,resourceErrors,maxRoutes,maxCutoffs,maxObservations,maxSearchesPerTick,invalidPositions,accountingErrors,steps,displacement:round2(distance(start,sim.player)),
     travelled:round2(travelled),waypointVisits,playerBlockedPercent:round2(100*playerBlockedSteps/Math.max(1,playerMoveSteps)),
     meanSpawnGap:spawnGaps.length?round2(spawnGaps.reduce((a,b)=>a+b,0)/spawnGaps.length):null,
     maxSpawnGap:spawnGaps.length?round2(Math.max(...spawnGaps)):null};

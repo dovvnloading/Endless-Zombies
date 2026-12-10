@@ -1,6 +1,7 @@
 // ENDLESS ZOMBIES: DEAD SIGNAL browser integration.
 import { DragLook, PointerOwners } from './input-state.js';
 import { assetUrl } from './asset-url.js';
+import { hordeHud, hordeWarningText } from './horde-hud.js';
 const byId = id => document.getElementById(id);
 const hide = (id, hidden=true) => byId(id).classList.toggle('hidden', hidden);
 const clamp = (x,a,b) => Math.min(b,Math.max(a,x));
@@ -31,7 +32,7 @@ let isTouch=matchMedia('(pointer:coarse)').matches,mouseFireHeld=false,aiming=fa
 let flashlightOn=true,menuAudio=false,renderTime=0,stepPhase=0,lookLast=null;
 const keys=new Set(),touch={forward:0,strafe:0};
 const el=Object.fromEntries([
-  'round-value','sector-name','wave-status','health-value','health-bar','stamina-bar','points-value','kill-value',
+  'round-value','sector-name','wave-status','horde-status','horde-announcer','warden-status','health-value','health-bar','stamina-bar','points-value','kill-value',
   'ammo-value','reserve-value','weapon-name','weapon-tier','grenade-value','power-status','interaction','interaction-title',
   'interaction-cost','interact-key','reload-indicator','announcement','hitmarker','score-pop','damage-flash',
   'nv-status','nv-cell','nv-percent','touch-nv','stamina-label',
@@ -136,6 +137,7 @@ function startRun(){
   const unlocked=audio.unlock();
   audio.setPaused(false);audio.setMuted(false);
   actors.reset();weaponView.reset();audio.resetWeaponHandling();sim.start();setMode('playing');resetInput();
+  setText(el['horde-announcer'],'');
   const player=sim.player;
   const startAudio=()=>{
     if(!audio.encounter||sim.player!==player||(mode!=='playing'&&mode!=='paused'))return;
@@ -224,8 +226,21 @@ function onGameEvent(event){
     const d=Math.hypot(event.x-sim.player.x,event.z-sim.player.z);shake=Math.max(shake,settings.reducedMotion?0:Math.max(0,1.3-d*.07));
   }else if(event.type==='wave'){
     audio.encounter?.score.wave(event.round,sim.elapsed);
-    announce(event.encounter||'THE SIGNAL IS GETTING STRONGER',`ROUND ${String(event.round).padStart(2,'0')}`,`${event.count} CONTACTS INBOUND`,3.5);
+    setText(el['horde-announcer'],'');
+    const title = `ROUND ${String(event.round).padStart(2,'0')}`;
+    announce(event.horde?.name || 'THE SIGNAL IS GETTING STRONGER',title,
+      event.horde ? `${event.count} CONTACTS · ${event.horde.hint}` : `${event.count} CONTACTS INBOUND`,3.5);
+  }else if(event.type==='hordewarning'){
+    setText(el['horde-announcer'],hordeWarningText(event.horde,event.reason));
+  }else if(['wardensignal','wardenjam','wardenrally','wardendown'].includes(event.type)){
+    const message={wardensignal:'WARDEN SIGNAL · HIT OR BREAK SIGHT',
+      wardenjam:event.reason==='vault'?'ARCHIVE · SIGNAL DISRUPTED':'SIGNAL DISRUPTED',
+      wardenrally:'SIGNAL SENT · CONTACTS INBOUND',wardendown:'WARDEN DOWN'}[event.type];
+    setText(el['horde-announcer'],message);
+    if(event.type==='wardenjam'||event.type==='wardendown')scorePopup(message);
+    updateHud();
   }else if(event.type==='roundclear'){
+    setText(el['horde-announcer'],'');
     const reward=event.round===1&&sim.nightVisionUnlocked
       ? `NIGHT VISION EARNED · ${isTouch?'TAP NV':'PRESS N'} TO EQUIP` : 'REARM. REPAIR. GET READY.';
     announce('A MOMENT TO BREATHE','ROUND CLEARED',`+${event.reward} SALVAGE · ${reward}`,3.7);
@@ -276,7 +291,17 @@ function updateHud(){
   const opticsLabel=s.nightVisionUnlocked?'Toggle night vision, battery '+s.cellPercent+' percent':'Toggle night vision';
   if(touchNV.getAttribute('aria-label')!==opticsLabel)touchNV.setAttribute('aria-label',opticsLabel);
   setText(el['round-value'],String(Math.max(1,s.round)).padStart(2,'0'));
-  setText(el['wave-status'],s.phase==='intermission'?`${s.round?'NEXT WAVE':'FIRST CONTACT'} IN ${Math.ceil(s.intermission)}s`:`${s.remaining} ${sim.vault.pulse>0?'CONTACTS':'STILL MOVING'}`);
+  const horde=hordeHud(s.horde,s.nextEncounter),hordeNode=el['horde-status'];
+  setText(el['wave-status'],horde.primary??(s.phase==='intermission'
+    ? `${s.round?'NEXT WAVE':'FIRST CONTACT'} IN ${Math.ceil(s.intermission)}s`
+    : `${s.remaining} ${sim.vault.pulse>0?'CONTACTS':'STILL MOVING'}`));
+  if(hordeNode.hidden!==!horde.secondary)hordeNode.hidden=!horde.secondary;
+  setText(hordeNode,horde.secondary);
+  setData(hordeNode,'phase',horde.phase);
+  const wardenNode=el['warden-status'];
+  if(wardenNode.hidden!==!horde.warden)wardenNode.hidden=!horde.warden;
+  setText(wardenNode,horde.warden||'');
+  setData(wardenNode,'state',horde.wardenState||'');
   setText(el['health-value'],Math.ceil(s.health));setStyle(el['health-bar'],'--level',`${clamp(s.health/s.maxHealth*100,0,100)}%`);
   setStyle(el['stamina-bar'],'--level',`${s.stamina}%`);setText(el['stamina-label'],s.stamina<22?'RECOVERING':s.sprinting?'SPRINTING':isTouch?'PUSH TO SPRINT':'SHIFT TO SPRINT');
   setText(el['points-value'],Math.floor(s.points).toLocaleString('en-US'));setText(el['kill-value'],`${s.kills} ELIMINATED`);
@@ -746,7 +771,10 @@ function frame(now){
       const timing=sorted.length?`${Math.round(1/Math.max(.001,frameTime))} FPS · p95 ${percentile(.95)} ms · p99 ${percentile(.99)} ms · `:'';
       const stats=actors.combatStats(),fx=combatSamples.sort((a,b)=>a-b);
       const fxP95=fx.length?` · combat CPU p95 ${fx[Math.ceil(fx.length*.95)-1].toFixed(2)} ms`:'';
-      debugReadout.textContent=`${timing}${info.calls} draws · ${info.triangles.toLocaleString('en-US')} tris · ${alive} active enemies${fxP95} · ${stats.corpses} bodies · ${stats.fragments}/${stats.fragmentCells} fragments/voxels · ${stats.particles+stats.sparks} particles · ${stats.smoke} puffs · ${stats.contactQueries} contact queries · ${mode.toUpperCase()}`;
+      const directorDebug=sim._director?` · ${sim._director.profile.label} ${sim.waveSlot}/${sim._director.budget}`:'';
+      const tacticsDebug=sim._specials?.debug();
+      const aiDebug=` · routes ${sim._tacticalRoutes.size} · special ${tacticsDebug?.lastSpecial?.kind||'none'}`;
+      debugReadout.textContent=`${timing}${info.calls} draws · ${info.triangles.toLocaleString('en-US')} tris · ${alive} active enemies${fxP95} · ${stats.corpses} bodies · ${stats.fragments}/${stats.fragmentCells} fragments/voxels · ${stats.particles+stats.sparks} particles · ${stats.smoke} puffs · ${stats.contactQueries} contact queries${directorDebug}${aiDebug} · ${mode.toUpperCase()}`;
       frameSamples.length=0;combatSamples.length=0;
       lastDebug=now;
     }

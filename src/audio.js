@@ -577,6 +577,13 @@ export class AudioEngine {
     }
   }
 
+  _eventPan(event) {
+    const player=this.encounter?.player;
+    if (!player || ![player.x,player.z,player.yaw,event.x,event.z].every(Number.isFinite)) return 0;
+    const dx=event.x-player.x,dz=event.z-player.z;
+    return Math.max(-1,Math.min(1,(dx*Math.cos(player.yaw)-dz*Math.sin(player.yaw))/Math.max(1,Math.hypot(dx,dz))));
+  }
+
   event(event = {}) {
     event = event || {};
     this.encounter?.event(event);
@@ -651,6 +658,39 @@ export class AudioEngine {
           this._tone(frequency, { end: frequency * 0.975, type: 'sawtooth', cutoff: 420, volume: 0.055, attack: 0.14, duration: 2.4, delay, wet: 1.3 });
         }
         this._noise({ kind: 'brown', frequency: 700, endFrequency: 95, volume: 0.09, attack: 0.09, duration: 1.5, wet: 1 });
+        break;
+      case 'spawn': {
+        if (!event.closeArrival || !this._limited('closeArrival',.30)) break;
+        const pan=this._eventPan(event);
+        // Brief directional scrape for an unavoidable close surfacing contact.
+        this._noise({kind:'brown',type:'bandpass',frequency:480,endFrequency:180,volume:.085,duration:.23,attack:.025,pan,wet:.24});
+        break;
+      }
+      case 'wardensignal': {
+        if (!this._limited('wardensignal',1)) break;
+        // Rising directional carrier, never a siren/strobe; leaves the
+        // normal attack mix intact. Visual tell/status is always available.
+        const pan=this._eventPan(event);
+        this._tone(145,{end:310,type:'triangle',cutoff:750,volume:.055,duration:1.0,attack:.10,pan,wet:.28});
+        this._noise({kind:'pink',type:'bandpass',frequency:650,endFrequency:1250,volume:.035,duration:.50,attack:.06,pan,wet:.15});
+        break;
+      }
+      case 'wardenjam':
+        this._noise({type:'bandpass',frequency:1600,endFrequency:240,volume:.055,duration:.18,pan:this._eventPan(event),wet:.08});
+        break;
+      case 'wardenrally':
+        this._tone(310,{end:160,type:'triangle',volume:.052,duration:.25,pan:this._eventPan(event),wet:.24});
+        break;
+      case 'wardendown':
+        this._tone(180,{end:65,type:'triangle',volume:.045,duration:.32,pan:this._eventPan(event),wet:.30});
+        break;
+      case 'hordewarning':
+        // Low-level carrier pulse: distinct from creature attack tells and
+        // the round-start sting. The HUD gives the same warning with audio off.
+        if (!this._limited('hordewarning', 1)) break;
+        this._noise({ kind:'pink',type:'bandpass',frequency:890,endFrequency:610,volume:.035,duration:.24,attack:.035,wet:.12 });
+        this._tone(196,{end:185,type:'triangle',cutoff:950,volume:.035,duration:.12,attack:.015,wet:.16});
+        this._tone(233,{end:219,type:'triangle',cutoff:950,volume:.032,duration:.16,delay:.18,attack:.015,wet:.16});
         break;
       case 'roundclear':
         for (const [frequency, delay] of [[146.83, 0], [220, 0.16], [293.66, 0.32]]) {

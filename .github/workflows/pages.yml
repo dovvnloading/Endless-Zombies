@@ -33,6 +33,8 @@ jobs:
         run: node scripts/ai-lab.mjs --compare intelligence --round 13,15,35 --seeds 77,91 --seconds 25 > ai-lab.json
       - name: Extended high-round and long-duration AI lab
         run: node scripts/ai-lab.mjs --compare intelligence --round 60,100 --seeds 123 --seconds 90 > ai-lab-extended.json
+      - name: Compare authored and legacy encounter pacing
+        run: node scripts/ai-lab.mjs --compare authored --round 5,10,15,30 --seeds 77,91 --seconds 45 > ai-lab-authored.json
       - name: Verify staged production build
         run: npm run build
       - name: Upload AI validation report
@@ -43,6 +45,7 @@ jobs:
           path: |
             ai-lab.json
             ai-lab-extended.json
+            ai-lab-authored.json
 
   build:
     name: Prepare Pages artifact

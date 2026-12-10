@@ -29,6 +29,7 @@ test('enemy and combat effects never call the soundtrack director', () => {
     audio.event({type:'damage',health:5});
     audio.event({type:'shoot',weaponId:'pistol'});
     audio.event({type:'hit'});
+    for(const type of ['hordewarning','wardensignal','wardenjam','wardenrally','wardendown'])audio.event({type,enemyId:1,x:0,z:1});
   }
   audio.update(.1,player,[],false);
   audio.event({type:'roundclear',round:1});
