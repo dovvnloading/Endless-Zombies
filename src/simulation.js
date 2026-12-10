@@ -1,5 +1,6 @@
 /* ENDLESS / DEAD SIGNAL — original game systems, AGPL-3.0. */
 import { VAULT } from './vault-layout.js';
+import { InfectedPerception, NOISE_RANGE } from './infected-perception.js';
 import { HordeTactics, WARDEN_SIGNAL_TIME, WARDEN_RANGE } from './horde-tactics.js';
 import { ALIVE_CAP, FIRST_DELAY, SAFE_ARRIVAL_DISTANCE, HordeDirector, createWavePlan, encounterForRound } from './wave-director.js';
 import { describeSurface } from './surface-response.js';
@@ -231,6 +232,7 @@ export class Simulation {
     this.generators = this.world.stations.filter(s => s.type === 'generator' || s.type === 'power');
     this._indexCollision();
     this._buildNavigation();
+    this.perception?.clearRoutes();
     this._resetBarricades();
     if (this.player && this.phase === 'menu') this._placePlayer();
     return this;
@@ -345,6 +347,7 @@ export class Simulation {
     this.waveSlot = 0; this.walkerCount = 0; this.wardrobeOffset = null;
     this.director = null;
     this.tactics = null;
+    this.perception = null;
     this.runDirectorSeed = null;
     this.round = 0; this.kills = 0; this.headshots = 0; this.elapsed = 0;
     this.nightVisionOn = false;
@@ -445,6 +448,8 @@ export class Simulation {
       this._move(this.player, (-Math.sin(yaw) * forward + Math.cos(yaw) * strafe) * scale, (-Math.cos(yaw) * forward - Math.sin(yaw) * strafe) * scale, 0.3);
     }
     this.tactics?.observe(this.player.x-previousX,this.player.z-previousZ,dt);
+    this.perception?.movement(this.player,this.player.x-previousX,this.player.z-previousZ,dt,
+      this.player.sprinting?'sprint':input.aim?'aim':'walk');
     this.player.stamina = clamp(this.player.stamina + (this.player.sprinting ? -24 : 18) * dt, 0, 100);
     if (!this.regenDelay) this.player.health = Math.min(this.player.maxHealth, this.player.health + 9 * dt);
 
@@ -500,6 +505,7 @@ export class Simulation {
     const plan = createWavePlan(this.round,this.runDirectorSeed ?? 0);
     this.director = plan ? new HordeDirector(plan) : null;
     this.tactics = plan ? new HordeTactics(plan.encounter.id) : null;
+    this.perception = plan ? new InfectedPerception() : null;
     this.phase = 'wave'; this.unspawned = plan?.total ?? Math.min(60, 6 + (this.round - 1) * 3);
     this.remaining = this.unspawned; this.spawnTimer = plan ? FIRST_DELAY : 0.6;
     this._emit('wave', { round: this.round, count: this.remaining, ...(plan ? { horde:plan.encounter } : {}) });
@@ -509,6 +515,7 @@ export class Simulation {
     this.phase = 'intermission'; this.intermission = 12;
     this.director = null;
     this.tactics = null;
+    this.perception = null;
     const reward = 100 + this.round * 50;
     this.player.points += reward; this.grenades = Math.min(4, this.grenades + 2);
     this._emit('roundclear', { round: this.round, reward });
@@ -719,6 +726,7 @@ export class Simulation {
   _updateEnemies(dt) {
     this._impactTransfers=[];
     this.tactics?.tick(dt);
+    this.perception?.tick(dt,this.enemies);
     this._flowTimer = Math.max(0, this._flowTimer - dt);
     if (this.enemies.some(enemy => !enemy.dead)) this._ensureFlow();
     this.tactics?.refreshRoles(this.enemies,this.player,(a,b,r)=>this._pathOpen(a,b,r),
@@ -740,6 +748,7 @@ export class Simulation {
       // Hold the stride weight as well as its clock so a raised leg stays raised.
       enemy.listening = this.vault.pulse > 0 && enemy.z < VAULT.join;
       if (enemy.listening) {
+        this.perception?.skip(enemy,'held');
         // The archive is an existing player-controlled counter to the
         // transmission. Do not leave a stale raised-arm signal frozen in time.
         if (enemy.warden) this._interruptWarden(enemy,'vault');
@@ -754,6 +763,7 @@ export class Simulation {
         if(enemy.damagePoseBlend===1){enemy.damagePoseFrom=null;enemy.damageHeightFrom=undefined;}
       }
       if (enemy.arrival > 0) {
+        this.perception?.skip(enemy,'arrival');
         enemy.arrival = Math.max(0, enemy.arrival-dt);
         enemy.y = -(enemy.height+.2)*enemy.arrival/.65;
         continue;
@@ -769,16 +779,18 @@ export class Simulation {
       const crawl=gait?.mode==='crawl'&&enemy.type!=='crawler';
       const reach=crawl?Math.min(profile.reach,1.08):profile.reach;
       if (enemy.action) {
+        this.perception?.skip(enemy,'committed');
         this._advanceCreatureAttack(enemy, dt);
         if (this.phase === 'gameover') break;
         continue;
       }
       // A hit stagger interrupts new ordinary actions, not an already
       // committed creature attack (which has its own targeted interrupts).
-      if (enemy.stagger > 0) continue;
-      enemy.yaw = Math.atan2(this.player.x - enemy.x, this.player.z - enemy.z);
+      if (enemy.stagger > 0) {this.perception?.skip(enemy,'stagger');continue;}
+      if(!this.perception)enemy.yaw = Math.atan2(this.player.x - enemy.x, this.player.z - enemy.z);
       const barrier = this._enemyBarricade(enemy);
       if (barrier) {
+        this.perception?.skip(enemy,'barrier');
         enemy.yaw = Math.atan2(barrier.x - enemy.x, barrier.z - enemy.z);
         if (enemy.attackTimer <= 0) {
           this._breakBarricade(barrier,'enemy',enemy);
@@ -792,6 +804,8 @@ export class Simulation {
       if (this.tactics&&selection?.winner===enemy) {
         const intent=this._specialOpportunity(enemy);
         if (intent&&this.tactics.claimSpecial(enemy,intent.kind,this.enemies,selection)) {
+          enemy.yaw=Math.atan2(this.player.x-enemy.x,this.player.z-enemy.z);
+          this.perception?.sight(enemy,this.player);
           enemy.action=intent.kind;
           if (intent.kind==='signal') {
             this.director.beginSignal(this.waveSlot);
@@ -814,6 +828,7 @@ export class Simulation {
         continue;
       }
       if (toPlayer < reach && this._lineOpen(enemy, this.player, 0.05)) {
+        if(this.perception){enemy.yaw=Math.atan2(this.player.x-enemy.x,this.player.z-enemy.z);this.perception.sight(enemy,this.player);}
         if (enemy.attackTimer <= 0) {
           if(enemy.type==='mutant' && (!damageModel||canUseCreatureSpecial(damageModel,enemy))) {
             if(!enemy.stagger && !this.tactics) {
@@ -830,15 +845,36 @@ export class Simulation {
         continue;
       }
       const direct = this._pathOpen(enemy, this.player, enemy.radius);
-      let target = direct ? this.player :
-        this._attackApproach(enemy, enemy.radius, reach) || this._flowTarget(enemy);
+      let target,visible=true;
+      if(this.perception){
+        // Reuse the direct swept-path query when it proves visibility.
+        // The additional sight ray is only needed for nearby blocked routes.
+        const inRange=toPlayer<=this.perception.visionRange(enemy);
+        visible=inRange&&direct;
+        if(inRange&&!direct){
+          this.perception.sightChecks++;
+          visible=this._lineOpen(enemy,this.player,.05);
+        }
+        const goal=this.perception.plan(enemy,this.player,visible,
+          (a,b)=>this._lineOpen(a,b,.05),(a,b,r)=>this._pathOpen(a,b,r));
+        if(goal.mode==='investigate'){
+          target=this._memoryTarget(enemy,goal.point);
+        }else if(goal.mode==='search'){
+          if(goal.point&&this._pathOpen(enemy,goal.point,enemy.radius))target=goal.point;
+          else {if(goal.point)this.perception.invalidateProbe(enemy);target=enemy;}
+        }else{
+          // Explicit pressure fallback for distant/never-observed contacts
+          // and expired searches. Preserve completion of survival waves.
+          target=direct?this.player:this._attackApproach(enemy,enemy.radius,reach,visible||undefined)||this._flowTarget(enemy);
+        }
+      }else target=direct?this.player:this._attackApproach(enemy,enemy.radius,reach)||this._flowTarget(enemy);
       if (!target) continue;
-      if (direct && this.tactics && enemy.type==='runner') {
+      if (visible && direct && this.tactics && enemy.type==='runner') {
         const intercept=this.tactics.intercept(enemy,this.player,(a,b,r)=>this._pathOpen(a,b,r));
         if (intercept) target=intercept;
       }
       // The hound circles across open ground before lining up its committed jump.
-      if (direct && enemy.type==='k9' && toPlayer>4.6 && toPlayer<10.5) {
+      if (visible && direct && enemy.type==='k9' && toPlayer>4.6 && toPlayer<10.5) {
         const arc=(enemy.id%2?1:-1)*Math.min(2.1,toPlayer*.30)/toPlayer;
         const flank={x:this.player.x+(this.player.z-enemy.z)*arc,z:this.player.z-(this.player.x-enemy.x)*arc};
         if(this._pathOpen(enemy,flank,enemy.radius)) target=flank;
@@ -935,7 +971,7 @@ export class Simulation {
     this.hurtTimer = 0.65; this.regenDelay = 5;
     this._emit('damage', { amount, health: this.player.health, x: source?.x ?? this.player.x, z: source?.z ?? this.player.z });
     if (this.player.health <= 0) {
-      this.phase = 'gameover'; this.reloadTimer = 0; this.director = null; this.tactics = null;
+      this.phase = 'gameover'; this.reloadTimer = 0; this.director = null; this.tactics = null; this.perception = null;
       this._emit('gameover', { round: this.round, kills: this.kills, headshots: this.headshots, elapsed: this.elapsed, points: this.player.points });
     }
     return true;
@@ -953,6 +989,7 @@ export class Simulation {
     if (!direction) return false;
     this._ensureCollisionIndex();
     weapon.ammo--; this.shotCooldown = weapon.interval; this.shotsFired++;
+    this.perception?.sound(this.player,NOISE_RANGE[weapon.id]??NOISE_RANGE.pistol,'shot');
     const spread = aiming ? weapon.aimSpread : weapon.spread;
     const traces = [], shotCache = new Map(); let shotConnected = false;
     for (let pellet = 0; pellet < weapon.pellets; pellet++) {
@@ -1208,6 +1245,7 @@ export class Simulation {
   }
 
   _explode(grenade) {
+    this.perception?.sound(grenade,NOISE_RANGE.blast,'blast');
     this._emit('explosion', { id: grenade.id, x: grenade.x, y: grenade.y, z: grenade.z, radius: 6.2 });
     for (const enemy of this.enemies) {
       if (enemy.dead) {
@@ -1420,12 +1458,12 @@ export class Simulation {
     return true;
   }
 
-  _attackApproach(from, radius, reach) {
+  _attackApproach(from, radius, reach, lineKnown = false) {
     // The player has a smaller footprint than infected. A direct path to
     // their center may be blocked even when a legal melee position exists.
     // In particular, a short-reach species must not stop at a shared flow root.
     const d = distance(from, this.player);
-    if (d < reach || !this._lineOpen(from, this.player, 0.05)) return null;
+    if (d < reach || (!lineKnown && !this._lineOpen(from, this.player, 0.05))) return null;
     const fraction = (d - reach + 0.04) / d;
     const target = {
       x: from.x + (this.player.x - from.x) * fraction,
@@ -1504,7 +1542,7 @@ export class Simulation {
     this._flowPosition = { x: this.player.x, z: this.player.z };
     this._flowTimer = 0.3;
     for (const nav of this._navigation) {
-      const { grid, links, flow, radius, queue, seeds, nextSeeds } = nav;
+      const { grid, flow, radius, seeds, nextSeeds } = nav;
       nextSeeds.length = 0;
       const reach = radius > 0.32 ? 1.55 : 1.25;
       // Seed attack-accessible positions rather than an arbitrary nearest cell
@@ -1535,39 +1573,70 @@ export class Simulation {
       if (seeds.length === nextSeeds.length && nextSeeds.every((seed, i) => seed === seeds[i])) continue;
       nav.seeds = nextSeeds;
       nav.nextSeeds = seeds;
-      flow.fill(-1);
-      let head = 0, tail = 0;
-      for (const seed of nextSeeds) {
-        flow[seed] = 0;
-        queue[tail++] = seed;
-      }
-      while (head < tail) {
-        const current = queue[head++];
-        for (let k = 0; k < NAV_STEPS.length; k++) {
-          if (!(links[current] & (1 << k))) continue;
-          const [dx, dz] = NAV_STEPS[k], next = current + dx + dz * this._gridWidth;
-          if (flow[next] >= 0) continue;
-          flow[next] = flow[current] + 1; queue[tail++] = next;
-        }
+      this._fillFlow(nav,flow,nextSeeds);
+    }
+  }
+
+  _fillFlow(nav,flow,roots){
+    const {links,queue}=nav;
+    flow.fill(-1);
+    let head=0,tail=0;
+    for(const root of roots){flow[root]=0;queue[tail++]=root;}
+    while(head<tail){
+      const current=queue[head++];
+      for(let k=0;k<NAV_STEPS.length;k++){
+        if(!(links[current]&(1<<k)))continue;
+        const [dx,dz]=NAV_STEPS[k],next=current+dx+dz*this._gridWidth;
+        if(flow[next]>=0)continue;
+        flow[next]=flow[current]+1;queue[tail++]=next;
       }
     }
   }
 
-  _flowTarget(enemy) {
-    const nav = this._navigation[enemy.radius > 0.32 ? 1 : 0];
+  _memoryTarget(enemy,point){
+    if(this._pathOpen(enemy,point,enemy.radius))return point;
+    const band=enemy.radius>.32?1:0,nav=this._navigation[band];
+    // Exact sensed coordinates avoid conflating opposite sides of a thin wall
+    // within one navigation cell. Share fields across identical observations.
+    const key=band+':'+point.x+':'+point.z;
+    const flow=this.perception.flowFor(key,()=>{
+      const cell=this._cell(point.x,point.z),x=cell%this._gridWidth,z=Math.floor(cell/this._gridWidth);
+      const roots=[];
+      for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++){
+        const nx=x+dx,nz=z+dz;
+        if(nx<0||nz<0||nx>=this._gridWidth||nz>=this._gridHeight)continue;
+        const i=nz*this._gridWidth+nx;
+        if(!nav.grid[i])continue;
+        const p=this._cellCenter(i),d=distance(p,point);
+        if(d<=1.25)roots.push({i,p,d});
+      }
+      roots.sort((a,b)=>a.d-b.d||a.i-b.i);
+      const root=roots.find(r=>this._lineOpen(r.p,point,.05));
+      if(!root)return null;
+      const field=new Int32Array(nav.grid.length);
+      this._fillFlow(nav,field,[root.i]);
+      return field;
+    });
+    // Bounded wait if the cache is throttled or no remembered route exists.
+    // Local memory expires in finite simulation time; never discard a contact.
+    return (flow&&this._flowTarget(enemy,flow))||enemy;
+  }
+
+  _flowTarget(enemy,field=null) {
+    const nav = this._navigation[enemy.radius > 0.32 ? 1 : 0],values=field||nav.flow;
     const cell = this._cell(enemy.x, enemy.z), x = cell % this._gridWidth, z = Math.floor(cell / this._gridWidth);
     // A finite field value at the cell center is only a valid constraint if
     // the body can actually reach that center. Near rounded corners a body
     // can occupy a cell while being separated from its center by cover.
-    const current = nav.flow[cell] >= 0 && this._pathOpen(enemy, this._cellCenter(cell), enemy.radius)
-      ? nav.flow[cell] : -1;
+    const current = values[cell] >= 0 && this._pathOpen(enemy, this._cellCenter(cell), enemy.radius)
+      ? values[cell] : -1;
     let target = null, best = Infinity;
     // A body can be in a cell whose center is blocked. Reconnect to a nearby
     // reachable center using swept clearance rather than aiming into the solid.
     for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
       const nx = x + dx, nz = z + dz;
       if (nx < 0 || nz < 0 || nx >= this._gridWidth || nz >= this._gridHeight) continue;
-      const next = nz * this._gridWidth + nx, flow = nav.flow[next];
+      const next = nz * this._gridWidth + nx, flow = values[next];
       if (flow < 0 || (current >= 0 && flow > current)) continue;
       const p = this._cellCenter(next);
       if (!this._pathOpen(enemy, p, enemy.radius)) continue;

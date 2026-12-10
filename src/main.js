@@ -774,7 +774,9 @@ function frame(now){
       const directorDebug=sim.director?` · seed ${sim.runDirectorSeed} · ${sim.director.plan.encounter.short} ${sim.waveSlot}/${sim.director.plan.total}`:'';
       const tacticsDebug=sim.tactics?.debug();
       const aiDebug=tacticsDebug?` · AI lanes ${tacticsDebug.roles} · role rays ${tacticsDebug.roleChecks} · special ${tacticsDebug.lastSpecial?.kind||'none'} ${tacticsDebug.specialGap.toFixed(2)}s`:'';
-      debugReadout.textContent=`${timing}${info.calls} draws · ${info.triangles.toLocaleString('en-US')} tris · ${alive} active enemies${fxP95} · ${stats.corpses} bodies · ${stats.fragments}/${stats.fragmentCells} fragments/voxels · ${stats.particles+stats.sparks} particles · ${stats.smoke} puffs · ${stats.contactQueries} contact queries${directorDebug}${aiDebug} · ${mode.toUpperCase()}`;
+      const senses=sim.perception?.debug();
+      const sensesDebug=senses?` · sight ${senses.modes.track} · investigate ${senses.modes.investigate} · search ${senses.modes.search} · sweep ${senses.modes.sweep} · memory fields ${senses.fields} · builds ${senses.totalBuilds}`:'';
+      debugReadout.textContent=`${timing}${info.calls} draws · ${info.triangles.toLocaleString('en-US')} tris · ${alive} active enemies${fxP95} · ${stats.corpses} bodies · ${stats.fragments}/${stats.fragmentCells} fragments/voxels · ${stats.particles+stats.sparks} particles · ${stats.smoke} puffs · ${stats.contactQueries} contact queries${directorDebug}${aiDebug}${sensesDebug} · ${mode.toUpperCase()}`;
       frameSamples.length=0;combatSamples.length=0;
       lastDebug=now;
     }

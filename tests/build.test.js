@@ -101,6 +101,8 @@ test('the complete production release stages the director, HUD and versioned dep
     assert.match(html,/src="\.\/src\/main\.js\?v=[a-f\d]{12}"/);
     assert.match(main,/from ['"]\.\/horde-hud\.js\?v=[a-f\d]{12}['"]/);
     assert.match(simulation,/from ['"]\.\/wave-director\.js\?v=[a-f\d]{12}['"]/);
+    assert.match(simulation,/from ['"]\.\/infected-perception\.js\?v=[a-f\d]{12}['"]/);
+    assert.match(read('src/infected-perception.js'),/export class InfectedPerception/);
     assert.match(read('src/wave-director.js'),/export class HordeDirector/);
     assert.match(read('src/wave-director.js'),/from ['"]\.\/horde-tactics\.js\?v=[a-f\d]{12}['"]/);
     assert.match(read('src/horde-tactics.js'),/export class HordeTactics/);
