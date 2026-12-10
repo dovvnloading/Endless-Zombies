@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "sourceCommit": "0c09fb2d3f2f335af312cb81b66f62581c20586f",
+  "sourceCommit": "ae90197574ed07dc907bf088a0bbcd7242ece1f9",
   "execution": "Isolated JavaScript module loader (headless; not a browser or Node hardware benchmark)",
   "conditions": {
     "rounds": [
@@ -26,7 +26,7 @@
   "summary": {
     "total": 48,
     "invalidPositions": 0,
-    "accountingErrors": 1,
+    "accountingErrors": 0,
     "maxAlive": 30,
     "overall": {
       "fixed": {
@@ -2127,7 +2127,7 @@
       "clearTime": null,
       "budget": 42,
       "spawned": 36,
-      "remaining": 24,
+      "remaining": 23,
       "unspawned": 6,
       "rejected": 0,
       "kills": 19,
@@ -2161,7 +2161,7 @@
         "k9": 4
       },
       "invalidPositions": 0,
-      "accountingErrors": 1,
+      "accountingErrors": 0,
       "steps": 561,
       "displacement": 4.65,
       "travelled": 21.22,
