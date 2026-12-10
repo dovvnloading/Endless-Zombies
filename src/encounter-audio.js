@@ -345,6 +345,9 @@ export class EncounterAudio {
     if (event.type === 'infectedcall') {
       this.vocalize('taunt', {id:event.enemyId,type:event.creature,x:event.x,z:event.z});
     }
+    if (event.type === 'elitetell' || event.type==='elitecall') {
+      this.vocalize('meleeTell',{id:event.enemyId,type:event.creature,x:event.x,z:event.z});
+    }
     if (event.type === 'meleetell') {
       this.vocalize('meleeTell', {id:event.enemyId,type:event.creature,x:event.x,z:event.z});
     }

@@ -219,12 +219,17 @@ function mountBody(world, face, width, height, profile, mount = {}) {
   face.add(mesh);
 }
 
-export function buildProceduralSign(world, title, subtitle, x, y, z, width, height, angle = 0, { style = 'equipment', dynamic = false, mount } = {}) {
+export function buildProceduralSign(world, title, subtitle, x, y, z, width, height, angle = 0, { style = 'equipment', dynamic = false, mount, wearSeed } = {}) {
   const profile = PROFILES[style];
   if (!profile) throw new Error('Unknown procedural sign style: ' + style);
   const graffiti = style === 'graffiti';
   const size = signTextureSize(width, height);
-  const marks = sampleWear(world.random, size.width * DESIGN_HEIGHT / size.height, style);
+  // Existing authored signs keep their original draw order. New decorative
+  // signs may opt into a private deterministic stream instead.
+  let state = wearSeed >>> 0;
+  const wearRandom = wearSeed === undefined ? world.random :
+    () => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296);
+  const marks = sampleWear(wearRandom, size.width * DESIGN_HEIGHT / size.height, style);
   const paint = makePainter(size, style, dynamic, marks);
   function makeCanvas(h = size.height) {
     const canvas = document.createElement('canvas');

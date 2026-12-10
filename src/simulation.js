@@ -1,5 +1,6 @@
 /* ENDLESS / DEAD SIGNAL — original game systems, AGPL-3.0. */
 import { VAULT } from './vault-layout.js';
+import { INTELLIGENCE_ROUND, MAX_CUTOFFS, SIGNAL_TELL, eliteForSlot, cutoffForecast, routeLength, commitmentValid, anticipateSwipe, concealGoal, signalRecipients, receiveSignal } from './advanced-infected.js';
 import { DIRECTOR_ROUND, WaveDirector, encounterPressure } from './wave-director.js';
 import { PERCEPTION_ROUND, NOISE_LIMIT, NOISE_LIFE, NOISE_RADIUS, personalityProfile, canSeePlayer, advanceAwareness, turnToward, movementPace } from './enemy-perception.js';
 import { TACTICAL_ROUND, MAX_TACTICAL_ROUTES, planGridRoute, flankGoal, routeWaypoint, sidestepTarget } from './tactical-navigation.js';
@@ -209,9 +210,9 @@ function baseFloor(box){
 }
 
 export class Simulation {
-  constructor({ random = Math.random, onEvent = () => {}, world = DEFAULT_WORLD, directorEnabled = true, directorSeed = null } = {}) {
+  constructor({ random = Math.random, onEvent = () => {}, world = DEFAULT_WORLD, directorEnabled = true, directorSeed = null, intelligenceEnabled = true } = {}) {
     this.random = random;
-    this.directorEnabled = directorEnabled; this.directorSeed = directorSeed;
+    this.directorEnabled = directorEnabled; this.directorSeed = directorSeed;this.intelligenceEnabled=intelligenceEnabled;
     this.onEvent = onEvent;
     this._serial = 0;
     this.setWorld(world);
@@ -541,7 +542,8 @@ export class Simulation {
 
   _spawnEnemy() {
     const spawnRoll = this.random(), roll = this.random();
-    const type = this._director?this._director.nextType(this.enemies,this.waveSlot):waveSpecies(this.round, this.waveSlot, roll, this.enemies);
+    const elite=this.intelligenceEnabled&&this._director?eliteForSlot(this.round,this.waveSlot,this.enemies,this._director.consecutiveFailures):null;
+    const type = elite?.type||(this._director?this._director.nextType(this.enemies,this.waveSlot):waveSpecies(this.round, this.waveSlot, roll, this.enemies));
     const profile = SPECIES[type], radius = profile.radius;
     // Resolve collision clearance before measuring spawn distance, using the actual enemy radius.
     // Keep distant archive arrivals from diluting the early bunker waves.
@@ -607,6 +609,7 @@ export class Simulation {
       appearanceSeed, phase:this.random()*Math.PI*2, poseTime:this.elapsed, stride:0, motion:0,
       attackTimer:.6+this.random()*.4, attackPose:0, action:null, actionTime:0, specialCooldown:0,
       hitFlash:0, impactTime:0, stagger:0, dead:false, deathTime:0, deathAge:0, wounds:[], woundVersion:0 };
+    if(elite){enemy.variant=elite.variant;enemy.aiPersonality=elite.variant==='stalker'?'stalker':'caller';enemy.eliteCooldown=0;}
     if (type==='shambler') {
       this.wardrobeOffset ??= appearanceSeed>>>0;
       enemy.occupation=(this.wardrobeOffset+this.walkerCount*5)%6;
@@ -697,6 +700,7 @@ export class Simulation {
     const advancedAI = this.round >= ADVANCED_AI_ROUND;
     const tacticalAI = this.round >= TACTICAL_ROUND;
     const sensoryAI = this.round >= PERCEPTION_ROUND;
+    const intelligent=this.intelligenceEnabled&&this.round>=INTELLIGENCE_ROUND;
     if(sensoryAI)this._updatePerception(dt);
     this._attackStartGap = Math.max(0,this._attackStartGap-dt);
     if (advancedAI) {
@@ -729,6 +733,7 @@ export class Simulation {
       // Hold the stride weight as well as its clock so a raised leg stays raised.
       enemy.listening = this.vault.pulse > 0 && enemy.z < VAULT.join;
       if (enemy.listening) continue;
+      if(intelligent)enemy.eliteCooldown=Math.max(0,(enemy.eliteCooldown||0)-dt);
       enemy.poseTime = (enemy.poseTime || 0)+dt;
       if(tacticalAI){
         enemy.aiRecoveryTime=Math.max(0,(enemy.aiRecoveryTime||0)-dt);
@@ -796,6 +801,24 @@ export class Simulation {
         }
         continue;
       }
+      if(intelligent&&sees&&!closeContact&&!enemy.lostParts&&enemy.variant==='warden'&&!enemy.eliteCooldown&&
+        !this.enemies.some(e=>!e.dead&&e.action==='signal')&&this._signalRecipients(enemy).length){
+        enemy.action='signal';enemy.actionTime=SIGNAL_TELL;enemy.actionDuration=SIGNAL_TELL;
+        enemy.signalPoint={x:this.player.x,z:this.player.z};enemy.eliteCooldown=10;
+        sense.pace=0;this._emit('elitetell',{enemyId:enemy.id,creature:enemy.type,variant:enemy.variant,x:enemy.x,z:enemy.z});continue;
+      }
+      if(intelligent&&sees&&!closeContact&&enemy.type==='runner'&&!enemy.lameSide&&!enemy.lostParts&&enemy.attackTimer<=0){
+        const forecast=anticipateSwipe(enemy,reach,MELEE_WINDUP.runner,(a,b,r)=>this._pathOpen(a,b,r));
+        if(forecast){
+          const heading=Math.atan2(forecast.x-enemy.x,forecast.z-enemy.z);
+          if(!turned)face(heading);
+          if(Math.cos(heading-enemy.yaw)>.96&&this._canStartTacticalAttack()){
+            this._attackStartGap=.18;this._attackCursorId=enemy.id;enemy.action='swipe';
+            enemy.actionTime=enemy.actionDuration=MELEE_WINDUP.runner;sense.pace=0;
+            this._emit('meleetell',{enemyId:enemy.id,creature:enemy.type,anticipated:true,x:enemy.x,z:enemy.z});continue;
+          }
+        }
+      }
       const pounceReady=(!sensoryAI||Math.cos(Math.atan2(this.player.x-enemy.x,this.player.z-enemy.z)-enemy.yaw)>.985);
       if (enemy.type==='k9' && sees && facingReady && pounceReady && (!damageModel||canUseCreatureSpecial(damageModel,enemy)) && !enemy.specialCooldown && !enemy.stagger && toPlayer>=2.05 && toPlayer<=(advancedAI?4.30:4.65) &&
           this._pathOpen(enemy,this.player,enemy.radius) &&
@@ -851,7 +874,21 @@ export class Simulation {
       }
       if(tacticalAI){
         const route=this._tacticalRoutes.get(enemy.id);
-        if(route&&route.role!=='investigate'&&sees&&distance(route.player,this.player)<2&&!enemy.aiReplanDelay&&!enemy.lostParts&&!enemy.lameSide){
+        if(intelligent&&route&&['cutoff','conceal'].includes(route.role)){
+          if(!commitmentValid(route,enemy,this._senseTime,sees)){this._tacticalRoutes.delete(enemy.id);}
+          else if(distance(enemy,route.goal)<.4){
+            if(route.role==='conceal'){
+              this._tacticalRoutes.delete(enemy.id);enemy.action='stalkhold';enemy.actionTime=enemy.actionDuration=.75;
+              enemy.eliteCooldown=7;sense.pace=0;enemy.aiStall=0;continue;
+            }
+            const known=sees?this.player:route.origin;
+            if(!turned)face(Math.atan2(known.x-enemy.x,known.z-enemy.z));
+            sense.pace=0;enemy.aiStall=0;continue;
+          }else{
+            const waypoint=routeWaypoint(route,enemy,(a,b,r)=>this._pathOpen(a,b,r));
+            if(waypoint)target=waypoint;else this._tacticalRoutes.delete(enemy.id);
+          }
+        }else if(route&&route.role!=='investigate'&&sees&&distance(route.player,this.player)<2&&!enemy.aiReplanDelay&&!enemy.lostParts&&!enemy.lameSide){
           const waypoint=routeWaypoint(route,enemy,(a,b,r)=>this._pathOpen(a,b,r));
           if(waypoint)target=waypoint;else this._tacticalRoutes.delete(enemy.id);
         }
@@ -935,21 +972,39 @@ export class Simulation {
     this._senseTime+=dt;this._callGap=Math.max(0,this._callGap-dt);
     while(this._noises.length&&this._senseTime-this._noises[0].time>NOISE_LIFE)this._noises.shift();
     const cleanup=this.unspawned===0&&this.enemies.filter(e=>!e.dead).length<=2;
+    const intelligent=this.intelligenceEnabled&&this.round>=INTELLIGENCE_ROUND;
     for(const e of this.enemies){
-      if(e.dead||e.arrival>0||(this.vault.pulse>0&&e.z<VAULT.join))continue;
+      if(e.dead||e.arrival>0)continue;
+      if(this.vault.pulse>0&&e.z<VAULT.join){if(intelligent)e.aiWasFrozen=true;continue;}
+      if(intelligent&&e.aiWasFrozen){
+        e.aiWasFrozen=false;this._tacticalRoutes.delete(e.id);
+        if(e.awareness){e.awareness.lastSeen=null;e.awareness.observedVelocity={x:0,z:0};e.awareness.observations=[];e.awareness.scan=0;}
+      }
       const oldState=e.awareness?.state;
       const acquired=advanceAwareness(e,dt,{player:this.player,powered:this.power,now:this._senseTime,noises:this._noises,
         visionClear:(a,b)=>this._visionClear(a,b),hearingClear:(a,b)=>this._lineOpen(a,b,.04),
-        pathOpen:(a,b,r)=>this._pathOpen(a,b,r),cleanup,
+        pathOpen:(a,b,r)=>this._pathOpen(a,b,r),cleanup,intelligence:intelligent,
         coverNearby:a=>[[1,0],[-1,0],[0,1],[0,-1]].some(([x,z])=>!this._pathOpen(a,{x:a.x+x*.9,z:a.z+z*.9},a.radius))});
       if(oldState&&oldState!==e.awareness.state){e.aiRecoveryTarget=null;e.aiRecoveryTime=0;e.aiStall=0;}
       // A mutant's call is a real sound source, not a broadcast of the
       // player's position. Hearing another call never triggers a call chain.
-      if(acquired&&!e.action&&!e.stagger&&!e.lostParts&&e.type==='mutant'&&e.aiPersonality==='caller'&&!e.awareness.callCooldown&&!this._callGap){
+      if(acquired&&!e.action&&!e.stagger&&!e.lostParts&&e.type==='mutant'&&e.variant!=='warden'&&e.aiPersonality==='caller'&&!e.awareness.callCooldown&&!this._callGap){
         e.awareness.callCooldown=9;e.awareness.callPose=.65;this._callGap=2.5;
         this._emit('infectedcall',{enemyId:e.id,creature:e.type,x:e.x,z:e.z});
       }
     }
+  }
+
+  _signalRecipients(enemy){
+    return signalRecipients(enemy,this.enemies,(a,b)=>!(this.vault.pulse>0&&a.z<VAULT.join)&&
+      (this._lineOpen(a,b,.05)||distance(a,b)<5),this.unspawned===0&&this.enemies.filter(e=>!e.dead).length<=2);
+  }
+
+  aiSnapshot(){
+    return {round:this.round,intelligence:this.intelligenceEnabled&&this.round>=INTELLIGENCE_ROUND,
+      routes:[...this._tacticalRoutes].map(([id,r])=>({id,role:r.role,goal:{...r.goal},expires:r.expires??null})),
+      enemies:this.enemies.filter(e=>!e.dead).map(e=>({id:e.id,type:e.type,variant:e.variant??null,state:e.awareness?.state??null,
+        observations:e.awareness?.observations?.length||0,action:e.action??null}))};
   }
 
   _investigationTarget(enemy){
@@ -990,12 +1045,43 @@ export class Simulation {
     const player={x:this.player.x,z:this.player.z},reserved=[];
     const sensoryAI=this.round>=PERCEPTION_ROUND;
     let attempted=0;
+    const intelligent=this.intelligenceEnabled&&this.round>=INTELLIGENCE_ROUND;
+    let cutoffs=0;
+    if(intelligent){
+      const legal=(a,b,r)=>this._pathOpen(a,b,r);
+      const live=this.enemies.filter(e=>!e.dead&&!e.arrival&&!e.action&&!e.stagger&&!e.lameSide&&!e.lostParts&&!e.aiReplanDelay&&
+        !(this.vault.pulse>0&&e.z<VAULT.join));
+      for(const e of live){
+        const route=prior.get(e.id);
+        if(!route||!['cutoff','conceal'].includes(route.role)||!commitmentValid(route,e,this._senseTime,this._isTracking(e))||
+          reserved.some(p=>distance(p,route.goal)<1.35)||this._tacticalRoutes.size>=MAX_CUTOFFS||
+          (distance(e,route.goal)>=.4&&!routeWaypoint(route,e,legal)))continue;
+        this._tacticalRoutes.set(e.id,route);reserved.push(route.goal);if(route.role==='cutoff')cutoffs++;
+      }
+      const runners=live.filter(e=>e.type==='runner'&&this._isTracking(e)&&!this._tacticalRoutes.has(e.id))
+        .sort((a,b)=>Number(b.variant==='stalker')-Number(a.variant==='stalker')||distance(a,player)-distance(b,player)||a.id-b.id);
+      for(const e of runners){
+        if(this._tacticalRoutes.size>=MAX_CUTOFFS||attempted>=2)break;
+        const forecast=cutoffForecast(e,SPECIES.runner.reach,personalityProfile(e).turn,legal,reserved);
+        if(forecast){
+          attempted++;const points=this._planTacticalRoute(e,forecast.goal);
+          if(points&&routeLength(e,points)<=e.speed*(forecast.horizon+.25)+SPECIES.runner.reach*.45){
+            const r={role:'cutoff',...forecast,points,cursor:0,player:{...forecast.origin},expires:this._senseTime+Math.min(2.8,forecast.horizon+1),sampleClock:e.awareness.lastSeenClock};
+            this._tacticalRoutes.set(e.id,r);reserved.push(r.goal);cutoffs++;continue;
+          }
+        }
+        if(e.variant==='stalker'&&!e.eliteCooldown&&this._tacticalRoutes.size<MAX_CUTOFFS){
+          const goal=concealGoal(e,e.awareness.lastSeen,legal,(a,b)=>!this._lineOpen(a,b,.05),reserved);
+          if(goal){this._tacticalRoutes.set(e.id,{role:'conceal',goal,origin:{...e.awareness.lastSeen},points:[goal],cursor:0,expires:this._senseTime+2.4});reserved.push(goal);e.eliteCooldown=6;}
+        }
+      }
+    }
     if(sensoryAI){
       // Share the same four-search budget with tactical flanking. Preserve
       // successful investigation routes and rotate failed requests fairly.
       const investigators=this.enemies.filter(e=>!e.dead&&!e.arrival&&!e.action&&!e.stagger&&!e.aiReplanDelay&&
         !(this.vault.pulse>0&&e.z<VAULT.join)&&e.awareness?.goal&&
-        ['track','investigate','search'].includes(e.awareness.state)&&
+        !this._tacticalRoutes.has(e.id)&&['track','investigate','search'].includes(e.awareness.state)&&
         !this._pathOpen(e,e.awareness.goal,e.radius)&&
         !this._isTracking(e))
         .sort((a,b)=>a.id-b.id);
@@ -1044,7 +1130,8 @@ export class Simulation {
       reserved.push(goal);this._tacticalRoutes.set(enemy.id,{role,goal,points,cursor:0,player});return true;
     };
     for(const enemy of candidates){
-      if(!this._interceptors.has(enemy.id))continue;
+      if(!this._interceptors.has(enemy.id)||this._tacticalRoutes.has(enemy.id))continue;
+      if(intelligent&&cutoffs>=MAX_CUTOFFS)continue;
       const forecast=interceptTarget(enemy,player,sensoryAI?enemy.awareness.observedVelocity:this._playerVelocity,(a,b,r)=>this._pathOpen(a,b,r),false);
       if(!keep(enemy,'intercept',forecast))assign(enemy,forecast,'intercept');
     }
@@ -1067,7 +1154,17 @@ export class Simulation {
   _advanceCreatureAttack(enemy, dt) {
     const action=enemy.action, stepTime=Math.min(dt,enemy.actionTime);
     enemy.actionTime=Math.max(0,enemy.actionTime-dt);
-    if(action==='coil' && !enemy.actionTime) {
+    if(action==='signal'){
+      if(!enemy.actionTime){
+        const report=enemy.signalPoint;enemy.signalPoint=null;enemy.action='recover';enemy.actionTime=.35;
+        let delivered=0;for(const e of this._signalRecipients(enemy))if(receiveSignal(e,report)){this._tacticalRoutes.delete(e.id);delivered++;}
+        this._emit('elitecall',{enemyId:enemy.id,creature:enemy.type,variant:enemy.variant,x:enemy.x,z:enemy.z,delivered});
+      }
+    }else if(action==='stalkhold'){
+      if(!enemy.actionTime||distance(enemy,this.player)<1.25&&this._lineOpen(enemy,this.player,.05)){
+        enemy.action=null;enemy.actionTime=0;this._emit('elitecall',{enemyId:enemy.id,creature:enemy.type,variant:enemy.variant,x:enemy.x,z:enemy.z,delivered:0});
+      }
+    }else if(action==='coil' && !enemy.actionTime) {
       enemy.action='bound'; enemy.actionTime=POUNCE_TIME;
       this._emit('creaturelunge', { enemyId: enemy.id, creature: 'k9', x: enemy.x, z: enemy.z });
     } else if(action==='bound') {
@@ -1198,6 +1295,13 @@ export class Simulation {
     enemy.health = Math.max(0, enemy.health - amount); enemy.hitFlash = 0.14;
     enemy.stagger = Math.max(enemy.stagger, source === 'shotgun' || source === 'melee' ? 0.2 : 0.06);
     const previous=snapshotDamage(enemy);
+    if(amount>0&&enemy.variant){
+      const route=this._tacticalRoutes.get(enemy.id);if(route&&['cutoff','conceal'].includes(route.role))this._tacticalRoutes.delete(enemy.id);
+      if(enemy.action==='signal'||enemy.action==='stalkhold'){
+        enemy.action='recover';enemy.actionTime=.38;enemy.signalPoint=null;enemy.eliteCooldown=8;
+        this._emit('eliteinterrupt',{enemyId:enemy.id,creature:enemy.type,variant:enemy.variant,x:enemy.x,z:enemy.z});
+      }
+    }
     if (enemy.action === 'swipe' && (source === 'shotgun' || source === 'melee' || headshot)) {
       enemy.action = 'recover'; enemy.actionTime = .38; enemy.attackTimer = .65;
     }

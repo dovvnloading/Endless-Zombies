@@ -1,3 +1,4 @@
+import { appendObservation } from './advanced-infected.js';
 // Infected perception is simulation-side and deterministic. Audio playback,
 // camera settings and cosmetic random draws cannot change these decisions.
 export const PERCEPTION_ROUND=9;
@@ -78,7 +79,7 @@ export function searchPoint(enemy,goal,step,pathOpen){
 // Advance on gameplay time only. Known locations are snapshots, never
 // references to the mutable player object. Unseen enemies use a bounded
 // last-known search; the explicit rally state prevents endless-wave stalls.
-export function advanceAwareness(enemy,dt,{player,powered,now,noises,visionClear,hearingClear,pathOpen,coverNearby,cleanup}){
+export function advanceAwareness(enemy,dt,{player,powered,now,noises,visionClear,hearingClear,pathOpen,coverNearby,cleanup,intelligence=false}){
   enemy.aiPersonality ||= personalityFor(enemy);
   const s=enemy.awareness ||= createAwareness(enemy),trait=personalityProfile(enemy);
   s.clock+=dt;s.blind+=dt;s.scan-=dt;
@@ -103,6 +104,7 @@ export function advanceAwareness(enemy,dt,{player,powered,now,noises,visionClear
     const vz=wasTracking&&s.lastSeen&&age>0?(player.z-s.lastSeen.z)/age:0;
     s.observedVelocity=Math.hypot(vx,vz)<=7?{x:vx,z:vz}:{x:0,z:0};
     s.lastSeen=point(player);s.lastSeenClock=s.clock;
+    if(intelligence)appendObservation(s,player);
     // Visual contact outranks sound. Consume the watermark without tracing
     // every shot through the map for enemies already looking at the player.
     for(const n of noises)s.lastNoise=Math.max(s.lastNoise,n.id);
