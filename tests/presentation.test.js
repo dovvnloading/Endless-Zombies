@@ -6,6 +6,7 @@ import { BunkerWorld, createBunkerLayout } from '../src/world.js';
 import { ActorSystem, WeaponView } from '../src/actors.js';
 import { PointerOwners } from '../src/input-state.js';
 import { GoggleMount } from '../src/goggles.js';
+import { GoggleHardware } from '../src/goggle-hardware.js';
 import { VaultParticles } from '../src/vault-particles.js';
 import { RenderEngine } from '../src/renderer.js';
 
@@ -154,23 +155,21 @@ test('the goggle mount reverses in place and powers the tube only at the eye', (
   mount.setWorn(true);
   assert.equal(mount.advance(.18),false);
   assert.equal(mount.position,0);
-  assert.ok(mount.grip>.9,'the hand takes hold before the mount moves');
   mount.advance(.29);
   const halfway=mount.position;
-  assert.ok(Math.abs(halfway-.5)<1e-8 && mount.grip===1);
+  assert.ok(Math.abs(halfway-.5)<1e-8);
   mount.setWorn(false);
   assert.equal(mount.position,halfway);
   mount.advance(.07);
-  assert.ok(mount.position<halfway && mount.grip===1);
+  assert.ok(mount.position<halfway);
   mount.setWorn(true);
   assert.equal(mount.advance(.38),true);
   assert.equal(mount.infrared,true);
   assert.equal(mount.advance(.2),false);
   assert.equal(mount.position,1);
   mount.setWorn(false);
-  assert.equal(mount.grip,0);
   assert.equal(mount.advance(.16),false);
-  assert.ok(mount.grip>.9 && mount.position===1,'the palm braces the seated mount before pushing');
+  assert.equal(mount.position,1);
   assert.equal(mount.advance(.14),true);
   assert.equal(mount.infrared,false);
   mount.advance(.65);
@@ -178,19 +177,49 @@ test('the goggle mount reverses in place and powers the tube only at the eye', (
   mount.reducedMotion=true;
   mount.setWorn(true);
   assert.equal(mount.position,1);
-  assert.equal(mount.grip,0);
   mount.setWorn(false,true);
   assert.equal(mount.position,0);
 });
 
-test('each weapon releases its support glove for the mount and takes it back afterward', () => {
+test('the goggle overlay renders only mount hardware throughout both directions of travel', () => {
+  const hardware=new GoggleHardware(), mount=new GoggleMount();
+  for(const aspect of [9/16,16/9]){
+    const layout=new THREE.Vector2();
+    hardware.resize(aspect,layout);
+    assert.ok(layout.x>0 && layout.y>0);
+    for(const worn of [true,false]){
+      mount.setWorn(worn);
+      for(let i=0;i<12;i++){
+        mount.advance(.08);
+        hardware.pose(mount);
+        assert.equal(hardware.pieces.length,20);
+        assert.equal(hardware.mesh.count,20);
+        assert.equal(hardware.scene.children.filter(node=>node.isMesh).length,1);
+      }
+    }
+  }
+});
+
+test('night vision no longer changes the weapon pose or hides either glove', () => {
   const view=new WeaponView(new THREE.PerspectiveCamera());
   for(const [weaponId,model] of view.models){
-    view.update(.02,{weaponId,goggleGrip:1,reloading:true,reloadProgress:.35});
-    assert.equal(model.userData.supportHand.visible,false);
-    assert.equal(model.userData.hands.visible,true);
-    view.update(.02,{weaponId,goggleGrip:0});
-    assert.equal(model.userData.supportHand.visible,true);
+    for(const reloading of [false,true]){
+      const state={weaponId,reloading,reloadProgress:.35};
+      view.update(.02,state);
+      const position=view.root.position.clone(), rotation=view.root.rotation.clone();
+      const support=model.userData.supportHand.position.clone();
+      for(const [gogglePosition,goggleGrip] of [[0,1],[.5,1],[1,1],[0,0]]){
+        // Former handling inputs must have no effect, even during reloading.
+        view.update(0,{...state,gogglePosition,goggleGrip});
+        assert.equal(model.userData.supportHand.visible,true);
+        assert.equal(model.userData.hands.visible,true);
+        assert.ok(view.root.position.distanceTo(position)<1e-8);
+        assert.ok(Math.abs(view.root.rotation.x-rotation.x)<1e-8);
+        assert.ok(Math.abs(view.root.rotation.y-rotation.y)<1e-8);
+        assert.ok(Math.abs(view.root.rotation.z-rotation.z)<1e-8);
+        assert.ok(model.userData.supportHand.position.distanceTo(support)<1e-8);
+      }
+    }
   }
 });
 
