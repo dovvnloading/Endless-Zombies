@@ -502,6 +502,20 @@ body[data-mode="paused"] #hud { visibility: hidden; }
   justify-items: center;
   gap: 5px;
 }
+#rupture-status {
+  display:grid; justify-items:center; gap:3px;
+  width:min(90%, 360px); padding:7px 14px;
+  border:1px solid #c88d55; background:#151b18ee; color:#efc397;
+  text-align:center; font:700 12px/1.25 var(--mono);
+  text-shadow:0 1px 3px #000;
+}
+#rupture-status[hidden] { display:none; }
+#rupture-status[data-danger="true"] { color:#ffc39e; border-color:#f18a56; }
+#rupture-detail { font-size:10px; color:var(--paper); }
+@media (max-width:660px), (max-height:480px) {
+  #rupture-status { padding:4px 8px; font-size:11px; gap:1px; }
+  #rupture-detail { font-size:9px; }
+}
 .announcement {
   display: grid;
   justify-items: center;

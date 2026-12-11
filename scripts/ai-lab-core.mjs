@@ -31,7 +31,7 @@ export function runScenario({scenario='camper',seed=77,round=11,seconds=30,direc
   let damage=0,firstContact=null,deathTime=null,clearTime=null,previousPhase=null,sim;
   const spawnGaps=[];let lastSpawn=null;
   let attemptedMotion=0,blockedMotion=0,routeSearches=0,spawnAttempts=0;
-  sim=new Simulation({world,random:seededRandom(seed),directorSeed:seed,directorEnabled,intelligenceEnabled,authoredEncounters,
+  sim=new Simulation({world,random:seededRandom(seed),directorSeed:seed,directorEnabled,intelligenceEnabled,authoredEncounters,rupturesEnabled:false,
     onEvent:e=>{
       if(e.type in counts)counts[e.type]++;
       if(e.type==='spawn'){

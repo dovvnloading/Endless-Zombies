@@ -1,5 +1,6 @@
 /* ENDLESS / DEAD SIGNAL — original game systems, AGPL-3.0. */
 import { VAULT } from './vault-layout.js';
+import { PressureRuptures, hasRuptureEscape, ruptureDamage } from './pressure-rupture.js';
 import { INTELLIGENCE_ROUND, MAX_CUTOFFS, SIGNAL_TELL, eliteForSlot, cutoffForecast, routeLength, commitmentValid, anticipateSwipe, concealGoal, signalRecipients, receiveSignal } from './advanced-infected.js';
 import { DIRECTOR_ROUND, AUTHORED_DIRECTOR_ROUND, WaveDirector, AuthoredWaveDirector, FIRST_DELAY, encounterForRound, encounterPressure } from './wave-director.js';
 import { HordeTactics, WARDEN_SIGNAL_TIME, WARDEN_RANGE } from './horde-tactics.js';
@@ -211,10 +212,11 @@ function baseFloor(box){
 }
 
 export class Simulation {
-  constructor({ random = Math.random, onEvent = () => {}, world = DEFAULT_WORLD, directorEnabled = true, directorSeed = null, intelligenceEnabled = true, authoredEncounters = true } = {}) {
+  constructor({ random = Math.random, onEvent = () => {}, world = DEFAULT_WORLD, directorEnabled = true, directorSeed = null, intelligenceEnabled = true, authoredEncounters = true, rupturesEnabled = true } = {}) {
     this.random = random;
     this.directorEnabled = directorEnabled; this.directorSeed = directorSeed;this.intelligenceEnabled=intelligenceEnabled;this.authoredEncounters=authoredEncounters;
     this.onEvent = onEvent;
+    this.rupturesEnabled=rupturesEnabled;
     this._serial = 0;
     this.setWorld(world);
     this.reset();
@@ -243,6 +245,7 @@ export class Simulation {
       if(e.action==='signal'||e.action==='stalkhold'){e.action=null;e.actionTime=0;e.signalPoint=null;}
     }
     this._resetBarricades();
+    this._ruptures?.clear();
     if (this.player && this.phase === 'menu') this._placePlayer();
     return this;
   }
@@ -354,6 +357,7 @@ export class Simulation {
     this.weapons = WEAPONS.map((w, i) => ({ ...w, owned: i === 0, ammo: w.magSize, reserve: w.reserve, upgraded: false }));
     this.enemies = []; this.projectiles = []; this.pickups = [];
     this._director=null;this._specials=null;this._runDirectorSeed=this.directorSeed;
+    this._ruptures=new PressureRuptures(this.rupturesEnabled);
     this.waveSlot = 0; this.walkerCount = 0; this.wardrobeOffset = null;
     this._playerVelocity = {x:0,z:0}; this._interceptors = new Set(); this._roleTimer = 0;
     this._tacticalRoutes = new Map(); this._attackStartGap = 0;this._attackCursorId=null;
@@ -373,6 +377,7 @@ export class Simulation {
   }
 
   get weapon() { return this.weapons[this.player.weaponIndex]; }
+  get ruptureZone(){return this.phase==='wave'&&this._ruptures.warning?{...this._ruptures.warning}:null;}
   get nightVisionUnlocked() { return this.kills >= NIGHT_VISION_KILLS; }
   get atCharger() {
     return this.power && this.generators.some(s => distance(s, this.player) <= 2.5 && this._lineOpen(this.player, s));
@@ -520,6 +525,10 @@ export class Simulation {
     this._updatePickups(dt);
     this._syncRemaining();
     if (this.phase === 'wave' && this.remaining === 0) this._clearWave();
+    else if(this.phase==='wave'){
+      this._advanceRuptures(dt);
+      if(this.phase==='wave'&&this.remaining===0)this._clearWave();
+    }
   }
 
   _syncRemaining() {
@@ -528,6 +537,7 @@ export class Simulation {
 
   _nextWave() {
     this.round++;
+    this._ruptures.beginWave(this.round);
     this.waveSlot = 0;
     this._interceptors.clear(); this._roleTimer = 0;
     this._tacticalRoutes.clear(); this._attackStartGap = 0;this._attackCursorId=null;
@@ -545,10 +555,45 @@ export class Simulation {
   }
 
   _clearWave() {
+    this._ruptures.clear();
     this.phase = 'intermission'; this.intermission = 12;
     const reward = 100 + this.round * 50;
     this.player.points += reward; this.grenades = Math.min(4, this.grenades + 2);
     this._emit('roundclear', { round: this.round, reward });
+  }
+
+  _rupturePlayerDamage(zone){
+    const target={x:this.player.x,y:this.player.y*.65,z:this.player.z};
+    return ruptureDamage(zone,target,42,(a,b)=>this._blastClear(a,b));
+  }
+
+  _advanceRuptures(dt){
+    // Do not interrupt the archive's earned five-second respite.
+    if(this.vault.pulse>0){this._ruptures.cancelWarning();return;}
+    const action=this._ruptures.advance(dt,this.player,()=>{
+      const active=this.enemies.filter(e=>!e.dead&&!(e.arrival>0));
+      return active.length>=3&&active.some(e=>distance(e,this.player)<10&&this._lineOpen(e,this.player,.05))&&
+        hasRuptureEscape(this.player,(a,b,r)=>this._pathOpen(a,b,r));
+    });
+    if(!action)return;
+    const {type,zone}=action;
+    if(type!=='burst'){this._emit(type==='warning'?'rupturewarning':'ruptureurgent',zone);return;}
+    // The danger zone is fixed; re-evaluate exposure at impact, not at warning.
+    this._emit('explosion',{id:++this._serial,...zone,source:'rupture'});
+    const previousKills=this.kills,previousPoints=this.player.points;
+    for(const enemy of this.enemies){
+      if(enemy.dead||enemy.arrival>0)continue;
+      const target={x:enemy.x,y:Math.max(.15,(enemy.y||0)+stanceHeight(enemy)*.55),z:enemy.z};
+      const amount=ruptureDamage(zone,target,110,(a,b)=>this._blastClear(a,b));
+      if(amount)this._damageEnemy(enemy,amount,{position:target,
+        direction:this._normal({x:target.x-zone.x,y:target.y-zone.y,z:target.z-zone.z})||{x:0,y:1,z:0},
+        source:'rupture'});
+    }
+    const harm=this._rupturePlayerDamage(zone);
+    if(harm)this._hurt(harm,zone);
+    this._syncRemaining();
+    if(this.phase==='wave')this._emit('ruptureburst',{...zone,
+      kills:this.kills-previousKills,reward:this.player.points-previousPoints});
   }
 
   _spawnEnemy(scheduled=false) {
@@ -1299,6 +1344,7 @@ export class Simulation {
     this._emit('damage', { amount, health: this.player.health, x: source?.x ?? this.player.x, z: source?.z ?? this.player.z });
     if (this.player.health <= 0) {
       this.phase = 'gameover'; this.reloadTimer = 0;
+      this._ruptures.clear();
       // The fatal tick exits before ordinary end-of-step accounting.
       this._syncRemaining();
       this._emit('gameover', { round: this.round, kills: this.kills, headshots: this.headshots, elapsed: this.elapsed, points: this.player.points });
@@ -1724,9 +1770,10 @@ export class Simulation {
   }
 
   snapshot() {
-    const weapon = this.weapon, station = this.nearestStation();
+    const weapon = this.weapon, station = this.nearestStation(), rupture=this.ruptureZone;
     return {
       phase: this.phase, paused: this.paused, round: this.round, remaining: this.remaining, intermission: this.intermission,
+      rupture:rupture?{...rupture,danger:this._rupturePlayerDamage(rupture)>0}:null,
       director: this.phase==='wave'?this._director?.snapshot()??null:null,
       horde:this.phase==='wave'&&this._director instanceof AuthoredWaveDirector?this._director.view(this.waveSlot,this.spawnTimer,this.enemies.filter(e=>!e.dead).length):null,
       nextEncounter:this.phase==='intermission'&&this.directorEnabled&&this.authoredEncounters?encounterForRound(this.round+1,this._runDirectorSeed??0):null,

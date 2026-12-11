@@ -22,6 +22,8 @@ The rounds escalate: more of them, harder to kill and quicker on their feet. Eve
 
 From round five, the **Horde Director** sends authored encounters instead of a constant stream. **The Hunt** brings fast infected; **The Breach** sends mixed heavy assault groups; **Dead Frequency** leaves longer, uneasy lulls before its next surge. Rounds 5–7 introduce each encounter, then a seeded, non-repeating deck varies their order and squad arrangements from run to run. Every tenth round triggers **Containment Failure**: an ochre-armored Warden can summon the next planned group sooner. Interrupt its raised-arm signal with damage, break line of sight, or use the Listening Vault playback when it is in the archive. Watch for runners cutting off your direction of travel and listen for staggered creature tells. Watch the instrument for the active-contact count, incoming groups and countdowns. A lull is not a cleared round.
 
+From round six, **Pressure Ruptures** can mark unstable bunker floor during active combat. An amber ring and a 3.4-second countdown warn you before the line bursts. Get outside the marked radius or put solid cover between you and the rupture; you can also lure infected into the blast. Ruptures are limited per round and do not add contacts.
+
 <br>
 
 <img src="docs/media/card-the-dark.png" width="100%" alt="02. Torch, night vision, generator: The dark has teeth">
