@@ -2,6 +2,7 @@
 import { DragLook, PointerOwners } from './input-state.js';
 import { assetUrl } from './asset-url.js';
 import { hordeHud, hordeWarningText } from './horde-hud.js';
+import { createRuptureMarker, syncRuptureMarker, ruptureHud } from './rupture-view.js';
 const byId = id => document.getElementById(id);
 const hide = (id, hidden=true) => byId(id).classList.toggle('hidden', hidden);
 const clamp = (x,a,b) => Math.min(b,Math.max(a,x));
@@ -23,7 +24,7 @@ for(const [k,min,max] of [['brightness',.7,1.8],['volume',0,1],['musicVolume',0,
 let records=readSaved('dead-signal-record',{round:0,kills:0,time:0});
 if(!records||typeof records!=='object')records={round:0,kills:0,time:0};
 for(const k of ['round','kills','time'])records[k]=Number.isFinite(Number(records[k]))?Math.max(0,Number(records[k])):0;
-let engine,world,actors,weaponView,audio,sim,THREE,flashlight,flashTarget;
+let engine,world,actors,weaponView,audio,sim,THREE,flashlight,flashTarget,ruptureMarker;
 let mode='menu',ready=false,yaw=0,pitch=0,frameTime=0,last=performance.now(),hudTimer=0;
 let frameRequest=0,graphicsLost=false,settingsSave=0;
 let graphicsGeneration=0,graphicsRecovery;
@@ -35,7 +36,7 @@ const el=Object.fromEntries([
   'round-value','sector-name','wave-status','horde-status','horde-announcer','warden-status','health-value','health-bar','stamina-bar','points-value','kill-value',
   'ammo-value','reserve-value','weapon-name','weapon-tier','grenade-value','power-status','interaction','interaction-title',
   'interaction-cost','interact-key','reload-indicator','announcement','hitmarker','score-pop','damage-flash',
-  'nv-status','nv-cell','nv-percent','touch-nv','stamina-label',
+  'nv-status','nv-cell','nv-percent','touch-nv','stamina-label','rupture-status','rupture-title','rupture-detail','rupture-announcer',
 ].map(id=>[id,byId(id)]));
 const reloadFill=el['reload-indicator'].querySelector('i');
 function showRecords(){byId('best-round').textContent=records.round?String(records.round).padStart(2,'0'):'—';byId('best-kills').textContent=records.round?`${records.kills} ELIMINATED · ${formatTime(records.time)}`:'NO SIGNAL RECORDED';}
@@ -137,7 +138,8 @@ function startRun(){
   const unlocked=audio.unlock();
   audio.setPaused(false);audio.setMuted(false);
   actors.reset();weaponView.reset();audio.resetWeaponHandling();sim.start();setMode('playing');resetInput();
-  setText(el['horde-announcer'],'');
+  setText(el['horde-announcer'],'');setText(el['rupture-announcer'],'');
+  syncRuptureMarker(ruptureMarker,null);
   const player=sim.player;
   const startAudio=()=>{
     if(!audio.encounter||sim.player!==player||(mode!=='playing'&&mode!=='paused'))return;
@@ -230,6 +232,9 @@ function onGameEvent(event){
     const title = `ROUND ${String(event.round).padStart(2,'0')}`;
     announce(event.horde?.name || 'THE SIGNAL IS GETTING STRONGER',title,
       event.horde ? `${event.count} CONTACTS · ${event.horde.hint}` : `${event.count} CONTACTS INBOUND`,3.5);
+  }else if(event.type==='rupturewarning'){
+    setText(el['rupture-announcer'],'Pressure rupture in '+event.seconds+' seconds. Move out of the marked zone.');
+    updateHud();
   }else if(event.type==='hordewarning'){
     setText(el['horde-announcer'],hordeWarningText(event.horde,event.reason));
   }else if(['wardensignal','wardenjam','wardenrally','wardendown'].includes(event.type)){
@@ -266,6 +271,12 @@ function onGameEvent(event){
 function updateHud(){
   if(!sim)return;
   const s=sim.snapshot();
+  const rupture=ruptureHud(s.rupture);
+  el['rupture-status'].hidden=!s.rupture;
+  setText(el['rupture-title'],rupture.title);
+  setText(el['rupture-detail'],rupture.detail);
+  setData(el['rupture-status'],'danger',rupture.danger);
+  if(!s.rupture)setText(el['rupture-announcer'],'');
   const sector=world.locationLabel(sim.player.z,sim.vault);
   if(el['sector-name'].textContent!==sector){
     el['sector-name'].textContent=sector;
@@ -753,6 +764,7 @@ function frame(now){
     const redraw=mode==='playing'||!engine.frameReady;
     if(redraw){
       world.syncBarricades(sim.barricades);
+      syncRuptureMarker(ruptureMarker,sim.phase==='wave'?sim._ruptures.warning:null);
       world.update(visualDt,renderTime,sim.power,settings.reducedMotion,engine.camera.position.z,sim.vault);
       const measure=debugReadout&&mode==='playing',combatStart=measure?performance.now():0;
       actors.update(visualDt,{enemies:sim.enemies,projectiles:sim.projectiles,pickups:sim.pickups,player:sim.player,time:renderTime},engine.camera);
@@ -809,6 +821,7 @@ async function boot(){
     byId('load-status').textContent='Constructing Kaltvar research bunker…';
     const texturesReady=new Promise(resolve=>{THREE.DefaultLoadingManager.onLoad=resolve;});
     world=new BunkerWorld(engine.scene,{quality:settings.quality,gore:settings.gore});
+    ruptureMarker=createRuptureMarker(THREE,engine.scene);
     audio=new AudioEngine();sim=new Simulation({onEvent:onGameEvent,world:world.collision});
     actors=new ActorSystem(engine.scene,{quality:settings.quality,gore:settings.gore,simulation:sim,onContact:event=>audio?.event(event)});weaponView=new WeaponView(engine.camera,engine.viewScene);
     shotDirection=new THREE.Vector3();shotOrigin=new THREE.Vector3();

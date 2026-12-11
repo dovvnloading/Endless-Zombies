@@ -684,6 +684,13 @@ export class AudioEngine {
       case 'wardendown':
         this._tone(180,{end:65,type:'triangle',volume:.045,duration:.32,pan:this._eventPan(event),wet:.30});
         break;
+      case 'rupturewarning':
+        this._tone(330,{end:260,type:'triangle',cutoff:1000,volume:.075,duration:.24,attack:.02,wet:.2});
+        this._tone(440,{end:330,type:'triangle',cutoff:1200,volume:.065,duration:.28,delay:.28,attack:.02,wet:.2});
+        break;
+      case 'ruptureurgent':
+        this._tone(660,{end:440,type:'triangle',cutoff:1400,volume:.085,duration:.2,attack:.015,wet:.12});
+        break;
       case 'hordewarning':
         // Low-level carrier pulse: distinct from creature attack tells and
         // the round-start sting. The HUD gives the same warning with audio off.
