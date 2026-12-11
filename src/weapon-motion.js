@@ -9,8 +9,8 @@ const PROFILES = Object.freeze({
     recoil: Object.freeze({ pitch: .105, kick: .068, roll: -.018, duration: .30 }) }),
   smg: Object.freeze({ aimHeight: -.145, switchDuration: .24,
     recoil: Object.freeze({ pitch: .052, kick: .042, roll: .012, duration: .20 }) }),
-  shotgun: Object.freeze({ aimHeight: -.11, switchDuration: .24,
-    recoil: Object.freeze({ pitch: .175, kick: .115, roll: -.027, duration: .82 }) }),
+  shotgun: Object.freeze({ aimHeight: -.115, switchDuration: .32,
+    recoil: Object.freeze({ pitch: .192, kick: .124, roll: -.034, duration: .82 }) }),
 });
 
 export function getWeaponProfile(id) { return PROFILES[id] || PROFILES.pistol; }
@@ -26,10 +26,25 @@ function curve(age, keys) {
   return keys.at(-1)[1];
 }
 
+// Shared presentation timing for viewmodel and audio. The simulation never
+// reads these values; authoritative shot/reload durations remain unchanged.
+export const TRENCH_TIMING = Object.freeze({
+  pumpStart:.30, eject:.385, pumpBack:.405, pumpReturn:.47, pumpLock:.54,
+  shellStart:.24, shellEnd:.76, shellContact:.72, reloadPump:.86,
+});
+export function trenchReloadCues(rounds=6) {
+  const count=clamp(Math.floor(finite(rounds,6)),1,10);
+  const t=TRENCH_TIMING;
+  return Array.from({length:count},(_,i)=>({
+    progress:t.shellStart+(i+t.shellContact)*(t.shellEnd-t.shellStart)/count,
+    type:'shell',
+  })).concat({progress:t.reloadPump,type:'pump'});
+}
+
 const SHOT_KEYS = {
   pistol: [[0, .48], [.018, 1], [.065, .56], [.15, .13], [.22, -.035], [.30, 0]],
   smg: [[0, .60], [.012, 1], [.045, .48], [.095, .08], [.15, -.025], [.20, 0]],
-  shotgun: [[0, .42], [.032, 1], [.11, .67], [.24, .15], [.34, -.045], [.45, 0]],
+  shotgun: [[0, .55], [.025, 1], [.085, .83], [.16, .39], [.25, .08], [.34, -.055], [.46, 0]],
 };
 const SHOT_FIELDS = ['pitch', 'kick', 'roll', 'slide', 'bolt', 'pump'];
 const NEUTRAL_SHOT = Object.freeze(Object.fromEntries(SHOT_FIELDS.map(key => [key, 0])));
@@ -48,10 +63,14 @@ export function sampleShotPose(id, age) {
   if (id === 'pistol') pose.slide = curve(age, [[0, .025], [.018, .072], [.055, .026], [.085, 0]]);
   if (id === 'smg') pose.bolt = curve(age, [[0, .012], [.022, .06], [.065, 0]]);
   if (id === 'shotgun') {
-    // Rearward stroke and forward lock follow the existing .31/.48 s foley.
-    pose.pump = curve(age, [[0, 0], [.29, 0], [.39, .135], [.44, .135], [.53, 0], [.59, 0]]);
-    pose.bolt = pose.pump * .55;
-    pose.roll += curve(age, [[0, 0], [.27, 0], [.38, -.025], [.54, 0]]);
+    const t=TRENCH_TIMING;
+    pose.pump=curve(age,[[0,0],[t.pumpStart,0],[t.pumpBack,.135],
+      [t.pumpReturn,.135],[t.pumpLock,0],[.61,0]]);
+    pose.bolt=pose.pump*.55;
+    pose.roll+=curve(age,[[0,0],[.27,0],[t.pumpBack,-.031],
+      [t.pumpReturn,-.016],[.60,.007],[.72,0]]);
+    pose.pitch+=curve(age,[[0,0],[.28,0],[t.pumpBack,.023],
+      [t.pumpLock,-.012],[.72,0]]);
   }
   return pose;
 }
@@ -116,12 +135,15 @@ const RELOAD_KEYS = {
   ],
   shotgun: [
     [0, {}],
-    [.18, { x: -.07, y: -.045, z: .06, pitch: .12, yaw: .55, roll: -.75 }],
-    [.24, { x: -.07, y: -.045, z: .06, pitch: .12, yaw: .55, roll: -.75 }],
-    [.76, { x: -.07, y: -.045, z: .06, pitch: .12, yaw: .55, roll: -.75 }],
-    [.81, { x: -.025, y: -.02, z: .025, pitch: .05, yaw: .18, roll: -.22 }],
-    [.86, { x: -.02, y: -.02, z: .025, pitch: .045, yaw: .05, roll: -.10, pump: .135, bolt: .074, handZ: .135 }],
-    [.93, { y: -.012, pitch: .025 }],
+    [.12, { x:-.055,y:-.025,z:.035,pitch:.095,yaw:.26,roll:-.42 }],
+    [.18, { x:-.075,y:-.040,z:.045,pitch:.13,yaw:.46,roll:-.69 }],
+    [.24, { x:-.075,y:-.040,z:.045,pitch:.13,yaw:.46,roll:-.69 }],
+    [.76, { x:-.075,y:-.040,z:.045,pitch:.13,yaw:.46,roll:-.69 }],
+    [.81, { x:-.035,y:-.025,z:.025,pitch:.055,yaw:.14,roll:-.24 }],
+    [.86, { x:-.025,y:-.023,z:.025,pitch:.045,yaw:.065,roll:-.12,
+      pump:.135,bolt:.07425,handZ:.135 }],
+    [.91, { x:-.018,y:-.018,z:.012,pitch:-.018,roll:.035 }],
+    [.95, { y:-.008,pitch:.012 }],
     [1, {}],
   ],
 };
@@ -141,22 +163,32 @@ export function sampleReloadPose(id, progress, { rounds = 6 } = {}) {
   // Bring the working mechanism into view. Tilting a hip-held gun alone
   // hides its magazine and loading hand below the viewport.
   const presentation = curve(p, [[0, 0], [.18, 1], [.78, 1], [1, 0]]);
-  pose.y += presentation * (id === 'shotgun' ? .18 : .26);
-  pose.z -= presentation * (id === 'shotgun' ? .20 : .28);
+  pose.y += presentation * (id === 'shotgun' ? .205 : .26);
+  pose.z -= presentation * (id === 'shotgun' ? .24 : .28);
   if (id === 'shotgun' && p >= .18 && p < .81) {
-    const count = clamp(Math.floor(finite(rounds, 6)), 1, 10);
-    // One hand-to-port movement per shell actually being loaded. Ammunition
-    // still commits atomically at the simulation's existing completion time.
-    const loading = clamp((p - .24) / .52, 0, 1);
-    const cycle = loading === 1 ? 1 : (loading * count) % 1;
-    const work = smooth((p - .18) / .06) * (1 - smooth((p - .76) / .05));
-    const insert = curve(cycle, [[0, 0], [.18, 0], [.62, 1], [.76, 1], [1, 0]]);
-    pose.handX = work * .03;
-    pose.handY = work * (-.18 + insert * .12);
-    pose.handZ = work * (.20 + insert * .12);
-    pose.handPitch = work * (-.15 + insert * .19);
-    pose.handRoll = work * -.15;
-    pose.shellVisible = p >= .24 && p < .76 && cycle > .12 && cycle < .72;
+    const count=clamp(Math.floor(finite(rounds,6)),1,10), t=TRENCH_TIMING;
+    const loading=clamp((p-t.shellStart)/(t.shellEnd-t.shellStart),0,1);
+    const cycle=loading===1?1:(loading*count)%1;
+    const work=smooth((p-.18)/.06)*(1-smooth((p-t.shellEnd)/.05));
+    // Pickup, presentation, seated contact, and hand retreat are one continuous
+    // cycle. The shell disappears only once it reaches the loading gesture.
+    const insert=curve(cycle,[[0,0],[.17,0],[.57,1],[t.shellContact,1],[.92,0],[1,0]]);
+    pose.handX=work*(.015+.02*insert);
+    pose.handY=work*(-.185+.145*insert);
+    pose.handZ=work*(.185+.185*insert);
+    pose.handPitch=work*(-.075+.10*insert);
+    pose.handRoll=work*(-.11+.07*insert);
+    pose.shellVisible=p>=t.shellStart&&p<t.shellEnd&&cycle>=.12&&cycle<t.shellContact;
   }
   return pose;
+}
+
+
+// A spent shell is a bounded visual effect sampled from the shot clock. No
+// projectile, collision or ammunition state is produced by this function.
+export function sampleTrenchEjecta(age) {
+  const t=finite(age,-1), a=clamp(t-TRENCH_TIMING.eject,0,.28);
+  return {visible:t>=TRENCH_TIMING.eject&&t<TRENCH_TIMING.eject+.28,
+    x:.073+a*.86,y:.027+a*.93-3.8*a*a,z:-.12+a*.38,
+    pitch:a*16,yaw:a*12,roll:a*24};
 }

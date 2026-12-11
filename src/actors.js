@@ -1,6 +1,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { createInfectedActor, poseInfectedActor, finishInfectedPose, syncInfectedSurface, syncInfectedHeadScale, loadInfectedSurfaces, infectedFloorOffset } from './infected-mesh.js';
-import { getWeaponProfile, sampleReloadPose, sampleShotPose, ShotMotion } from './weapon-motion.js';
+import { getWeaponProfile, sampleReloadPose, sampleShotPose, ShotMotion, sampleTrenchEjecta } from './weapon-motion.js';
+import { buildTrenchShotgun, disposeTrenchShotgun } from './trench-shotgun.js';
 import { sprayFrame, sampleSpray, integrateDroplet, depositShape } from './impact-spray.js';
 import { VoxelFragments } from './voxel-fragments.js';
 import { deathFallProgress, deathOrientation } from './impact-physics.js';
@@ -1071,6 +1072,7 @@ export class ActorSystem {
 }
 
 function buildWeapon(id, materials, mounted = false) {
+  if (id === 'shotgun') return buildTrenchShotgun(mounted ? materials.voxel : null);
   const rand = seeded(`weapon:${id}`), group = new THREE.Group(), anchor = new THREE.Object3D();
   const steel = [0x343d40, 0x414b4d, 0x2a3437, 0x525b5a], wood = [0x50372a, 0x604331, 0x473025, 0x75503a], glove = [0x3c4239, 0x4b4d3f, 0x565543];
   const parts = Object.fromEntries(['body', 'hands', 'support', 'slide', 'magazine', 'pump', 'bolt', 'shell'].map(name => [name, []]));
@@ -1122,34 +1124,6 @@ function buildWeapon(id, materials, mounted = false) {
       add(0, -.235, .035, .085, .014, .107, 0x282f2d);
       for (const side of [-1, 1]) for (let i = 0; i < 5; i++) add(side * .033, -.045 - i * .034, .04, .003, .011, .012, 0x111a1a);
       add(0, .011, .035, .045, .012, .065, 0x9d8e63);
-    });
-  } else if (id === 'shotgun') {
-    grid([0, 0, -.15], [.115, .14, .30]);
-    grid([0, -.04, .13], [.12, .17, .30], wood);
-    barrel(0, .06, -.27, -.96, .035, 0x505756);
-    barrel(0, -.025, -.24, -.85, .027, 0x3c4544); muzzleZ = -.97; muzzleY = .06;
-    part('pump', () => {
-      grid([0, .005, -.48], [.105, .105, .24], wood);
-      for (let i = 0; i < 8; i++) add(0, .008, -.39 - i * .026, .112, .112, .008, 0x352a21);
-      for (const side of [-1, 1]) add(side * .048, -.025, -.30, .009, .018, .34, 0x68716a);
-      add(0, .005, -.606, .109, .11, .009, 0x786045);
-    });
-    add(0, .11, -.87, .015, .026, .025, 0xb4ad91);
-    add(0, .09, -.11, .12, .025, .13, 0x535c58);
-    add(.061, .025, -.12, .008, .065, .119, 0x080c0d);
-    add(0, -.073, -.12, .068, .008, .105, 0x111816);
-    for (const side of [-1, 1]) add(side * .063, -.01, -.04, .008, .014, .014, 0x979781);
-    part('bolt', () => {
-      add(.067, .028, -.137, .012, .042, .076, 0x7d8278);
-      add(.075, .024, -.11, .007, .026, .023, 0x555e58);
-    });
-    part('shell', () => {
-      // Authored in the support hand's coordinates; the reload pose carries it
-      // into the loading port. It never appears as a free-floating effect.
-      add(-.025, -.025, -.47, .042, .042, .09, 0x8c3024);
-      add(-.025, -.025, -.42, .044, .044, .019, 0xb09a5c);
-      add(-.025, -.025, -.408, .048, .048, .005, 0xd1b575);
-      add(-.025, -.025, -.517, .035, .035, .004, 0x3f211a);
     });
   } else {
     grid([0, .028, -.19], [.125, .15, .39]);
@@ -1208,7 +1182,7 @@ function buildWeapon(id, materials, mounted = false) {
       grid([-.17, -.28, .24], [.15, .15, .28], [0x3e4438, 0x313b33], .05);
       for (let i = 0; i < 3; i++) add(-.109, -.164 - i * .028, .009, .032, .021, .084, glove[i]);
     } else {
-      const z = id === 'shotgun' ? -.47 : -.30;
+      const z = -.30;
       grid([-.033, -.10, z], [.17, .11, .18], glove, .04);
       for (let i = 0; i < 4; i++) add(-.087, -.05, z - .06 + i * .032, .04, .085, .024, glove[i % 3]);
       grid([-.17, -.24, z + .16], [.16, .16, .32], [0x394239, 0x424a3c, 0x303a32], .05);
@@ -1262,9 +1236,9 @@ export class WeaponView {
     this.fill = new THREE.HemisphereLight(0xd4d9d9, 0x333c39, .95); this.lightingRig.add(this.fill);
     this.key = new THREE.DirectionalLight(0xd8e0df, 2.15); this.key.position.set(-.8, .9, .45);
     this.key.target.position.set(0, -.16, -.65); this.lightingRig.add(this.key, this.key.target);
-    this.flashMaterial = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, toneMapped: false, uniforms: { uAlpha: { value: 0 }, uSeed: { value: 0 } },
+    this.flashMaterial = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, toneMapped: false, uniforms: { uAlpha: { value: 0 }, uSeed: { value: 0 }, uTrench: { value: 0 } },
       vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-      fragmentShader: 'varying vec2 vUv;uniform float uAlpha;uniform float uSeed;void main(){vec2 p=vUv*2.-1.;float a=atan(p.y,p.x);float r=length(p);float ray=.48+.18*sin(a*6.+uSeed)+.15*sin(a*11.-uSeed);float f=1.-smoothstep(ray*.25,ray,r);float core=1.-smoothstep(0.,.19,r);vec3 c=mix(vec3(5.,1.05,.08),vec3(7.,5.,2.7),core);gl_FragColor=vec4(c,f*uAlpha);}' });
+      fragmentShader: 'varying vec2 vUv;uniform float uAlpha;uniform float uSeed;uniform float uTrench;void main(){vec2 p=vUv*2.-1.;p.y*=mix(1.,1.18,uTrench);float a=atan(p.y,p.x);float r=length(p);float ray=mix(.48+.18*sin(a*6.+uSeed)+.15*sin(a*11.-uSeed),.55+.18*sin(a*5.+uSeed)+.11*sin(a*13.-uSeed),uTrench);float f=1.-smoothstep(ray*.25,ray,r);float core=1.-smoothstep(0.,mix(.19,.23,uTrench),r);vec3 c=mix(vec3(5.,1.05,.08),vec3(7.,5.,2.7),core);gl_FragColor=vec4(c,f*uAlpha);}' });
     this.flash = new THREE.Mesh(new THREE.PlaneGeometry(.43, .43), this.flashMaterial); this.flash.visible = false; this.root.add(this.flash);
     this.root.traverse(object => object.layers.set(1)); this.lightingRig.traverse(object => object.layers.set(1));
     this.light.layers.set(0); // Muzzle light illuminates the bunker, not the viewmodel.
@@ -1281,6 +1255,11 @@ export class WeaponView {
     }
     model.userData.shell.visible = false;
     model.userData.supportHand.visible = true;
+    if (model.userData.ejecta) {
+      model.userData.ejecta.visible = false;
+      model.userData.ejecta.position.set(0, 0, 0);
+      model.userData.ejecta.rotation.set(0, 0, 0);
+    }
   }
   setReducedMotion(value) {
     this.reducedMotion = !!value;
@@ -1320,7 +1299,7 @@ export class WeaponView {
       this.drawTime = 0;
       this.recoil = this.reducedMotion ? 0 : this.current === 'shotgun' ? 1.5 : 1;
       if (!this.reducedMotion) this.shotMotion.fire(this.current);
-      this.muzzleTime = this.reducedMotion ? 0 : .045; this.flashFresh = !this.reducedMotion;
+      this.muzzleTime = this.reducedMotion ? 0 : this.current === 'shotgun' ? .052 : .045; this.flashFresh = !this.reducedMotion;
       this.flashMaterial.uniforms.uSeed.value = Math.random() * 20; this.flash.rotation.z = Math.random() * 6.28;
     } else if (event.type === 'reload') {
       this._selectWeapon(event.weapon); this.shotMotion.reset(); this.recoil = this.drawTime = 0;
@@ -1401,13 +1380,25 @@ export class WeaponView {
     rig.supportHand.position.set(reload.handX, reload.handY, reload.handZ + (reloading ? 0 : shot.pump * motion));
     rig.supportHand.rotation.set(reload.handPitch, 0, reload.handRoll); rig.shell.visible = reload.shellVisible;
 
+    if (weaponId === 'shotgun') {
+      // Ejection occurs on the rearward pump stroke, not on the firing frame.
+      const ejecta = sampleTrenchEjecta(this.shotMotion.shots.at(-1)?.age);
+      rig.ejecta.visible = !!motion && !reloading && ejecta.visible;
+      if (rig.ejecta.visible) {
+        rig.ejecta.position.set(ejecta.x, ejecta.y, ejecta.z);
+        rig.ejecta.rotation.set(ejecta.pitch, ejecta.yaw, ejecta.roll);
+      }
+    }
+
     this.flash.position.set(0, rig.muzzleY, rig.muzzleZ - .02);
     this.root.updateMatrix();
     this.light.position.copy(this.flash.position).applyMatrix4(this.root.matrix);
     this.flash.visible = !!motion && this.muzzleTime > 0;
-    this.flashMaterial.uniforms.uAlpha.value = this.muzzleTime / .045;
-    this.light.intensity = motion && this.muzzleTime > 0 ? 12 * this.muzzleTime / .045 : 0;
-    this.flash.scale.setScalar((weaponId === 'shotgun' ? 1.2 : weaponId === 'smg' ? .68 : .82) * (1 - this.aim * .22));
+    const flashDuration = weaponId === 'shotgun' ? .052 : .045;
+    this.flashMaterial.uniforms.uTrench.value = weaponId === 'shotgun' ? 1 : 0;
+    this.flashMaterial.uniforms.uAlpha.value = this.muzzleTime / flashDuration;
+    this.light.intensity = motion && this.muzzleTime > 0 ? (weaponId === 'shotgun' ? 14 : 12) * this.muzzleTime / flashDuration : 0;
+    this.flash.scale.setScalar((weaponId === 'shotgun' ? 1.28 : weaponId === 'smg' ? .68 : .82) * (1 - this.aim * .22));
   }
   dispose() {
     this.viewScene.remove(this.root, this.lightingRig);this.camera.remove(this.light);
@@ -1415,7 +1406,10 @@ export class WeaponView {
     this.camera.layers.mask = this.previousCameraLayerMask;
     // Articulated parts share CUBE with enemies and effects; release instance
     // buffers without disposing that shared geometry.
-    for (const model of this.models.values()) for (const mesh of model.userData.instanceMeshes) mesh.dispose();
+    for (const [id, model] of this.models) {
+      if (id === 'shotgun') disposeTrenchShotgun(model);
+      else for (const mesh of model.userData.instanceMeshes) mesh.dispose();
+    }
     for (const material of Object.values(this.materials)) material.dispose();
     this.flash.geometry.dispose(); this.flashMaterial.dispose();
   }
