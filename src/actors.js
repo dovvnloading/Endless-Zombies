@@ -1383,13 +1383,12 @@ export class WeaponView {
     const draw = drawProgress * drawProgress * (3 - 2 * drawProgress);
     const melee = this.meleeTime > 0 ? Math.sin((1 - this.meleeTime / .33) * Math.PI) : 0;
 
-    const goggleDip=motion*Math.sin(Math.PI*(state.gogglePosition||0));
     this.root.position.set(
       THREE.MathUtils.lerp(.245, 0, this.aim) + Math.sin(this.movePhase) * bob + this.swayX * sway + reload.x + melee * .13,
-      THREE.MathUtils.lerp(-.255, profile.aimHeight, this.aim) + Math.sin(this.movePhase * 2) * bob * .55 + breath + this.swayY * sway + reload.y - this.sprint * .045 - draw * .19 - goggleDip * .07,
+      THREE.MathUtils.lerp(-.255, profile.aimHeight, this.aim) + Math.sin(this.movePhase * 2) * bob * .55 + breath + this.swayY * sway + reload.y - this.sprint * .045 - draw * .19,
       -.37 + shot.kick * recoilScale + reload.z + draw * .09 - melee * .25);
     this.root.rotation.set(
-      shot.pitch * recoilScale + reload.pitch - this.sprint * .17 - draw * .32 - this.swayY * sway - goggleDip * .14,
+      shot.pitch * recoilScale + reload.pitch - this.sprint * .17 - draw * .32 - this.swayY * sway,
       hip * -.035 + reload.yaw + this.swayX * sway - melee * .5,
       hip * -.035 + shot.roll * recoilScale + reload.roll + this.sprint * .08 + draw * .16 - this.swayX * sway + melee * .45);
 
@@ -1398,7 +1397,7 @@ export class WeaponView {
     rig.bolt.position.z = Math.max(reload.bolt, shot.bolt * motion);
     rig.pump.position.z = Math.max(reload.pump, shot.pump * motion);
     rig.magazine.position.set(0, reload.magazineY, reload.magazineZ); rig.magazine.rotation.z = reload.magazineRoll;
-    rig.supportHand.visible = !(state.goggleGrip > .001);
+    rig.supportHand.visible = true;
     rig.supportHand.position.set(reload.handX, reload.handY, reload.handZ + (reloading ? 0 : shot.pump * motion));
     rig.supportHand.rotation.set(reload.handPitch, 0, reload.handRoll); rig.shell.visible = reload.shellVisible;
 

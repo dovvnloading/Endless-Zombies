@@ -1,6 +1,6 @@
 import * as THREE from '../vendor/three.module.js';
 import { GoggleMount, goggleOptics } from './goggles.js';
-import { GoggleHand } from './goggle-hand.js';
+import { GoggleHardware } from './goggle-hardware.js';
 
 const vertex = `varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}`;
 const deferResolve = {deferTargetResolve:true};
@@ -106,7 +106,7 @@ export class RenderEngine {
     this.blurMaterial=new THREE.ShaderMaterial({vertexShader:vertex,fragmentShader:blur,depthTest:false,depthWrite:false,uniforms:{source:{value:null},stepSize:{value:new THREE.Vector2()},threshold:{value:.9}}});
     this.finalMaterial=new THREE.ShaderMaterial({vertexShader:vertex,fragmentShader:composite,depthTest:false,depthWrite:false,uniforms:{source:{value:this.sceneTarget.texture},bloom:{value:this.bloomB.texture},time:{value:0},exposure:{value:brightness*1.1},hurt:{value:0},grain:{value:.022},bloomStrength:{value:.22}}});
     this.goggles=new GoggleMount();
-    this.goggleHand=new GoggleHand();
+    this.goggleHardware=new GoggleHardware();
     Object.assign(this.finalMaterial.uniforms,{mountPosition:{value:0},viewAspect:{value:1},lensLayout:{value:new THREE.Vector2()},steadyOptics:{value:false}});
     this.quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),this.finalMaterial);this.quad.frustumCulled=false;this.postScene.add(this.quad);
     this.readLimits();
@@ -141,7 +141,7 @@ export class RenderEngine {
     this.sizeKey=key;
     this.camera.aspect=w/h;this.camera.updateProjectionMatrix();
     this.finalMaterial.uniforms.viewAspect.value=w/h;
-    this.goggleHand.resize(w/h,this.finalMaterial.uniforms.lensLayout.value);
+    this.goggleHardware.resize(w/h,this.finalMaterial.uniforms.lensLayout.value);
     this.frameReady=false;
     return true;
   }
@@ -278,6 +278,6 @@ export class RenderEngine {
     this.finalMaterial.uniforms.mountPosition.value=this.goggles.position;
     this.quad.material=this.finalMaterial;this.finalMaterial.uniforms.time.value=time;this.finalMaterial.uniforms.hurt.value=damage;
     r.setRenderTarget(null);r.render(this.postScene,this.postCamera);
-    this.goggleHand.draw(r,this.goggles);
+    this.goggleHardware.draw(r,this.goggles);
   }
 }

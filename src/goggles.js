@@ -1,22 +1,18 @@
 // Position follows the flip-down mount. Reversing it midway retraces the
 // remaining travel. The infrared contact closes just before the rubber seats.
 const clamp01 = value => Math.max(0, Math.min(1, value));
-const smooth = t => t * t * (3 - 2 * t);
 export const mountLift = .94;
 
 export class GoggleMount {
   progress = 0;
-  push = 0;
   worn = false;
   reducedMotion = false;
 
   get position() { return clamp01((this.progress - .22) / .56); }
-  get grip() { return smooth(clamp01(this.progress / .22)) * smooth(clamp01((1 - this.progress) / .22)); }
   get infrared() { return this.position >= .87; }
 
   setWorn(worn, snap = false) {
     this.worn = worn;
-    if (this.progress === 0 || this.progress === 1) this.push = worn ? 0 : 1;
     if (snap || this.reducedMotion) this.progress = worn ? 1 : 0;
   }
 
@@ -24,7 +20,6 @@ export class GoggleMount {
     const previous = this.infrared;
     const travel = this.worn ? dt / .94 : -dt / .82;
     this.progress = clamp01(this.progress + travel);
-    this.push += ((this.worn ? 0 : 1) - this.push) * (1 - Math.exp(-dt * 18));
     return previous !== this.infrared;
   }
 }

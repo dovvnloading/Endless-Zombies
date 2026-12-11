@@ -732,7 +732,7 @@ function frame(now){
         if(((mouseFireHeld||keys.has('Space'))&&sim.weapon.automatic)||pointers.held('touch-fire'))shoot();
         world.prepareNextDistantSurface(engine.renderer,sim.player.z);
         document.body.classList.toggle('aiming',aiming&&!sim.reloadTimer);
-        const handling={weaponId:sim.weapon.id,ammo:sim.weapon.ammo,aiming,moving:sim.player.moving,sprinting:sim.player.sprinting,gogglePosition:engine.goggles.position,goggleGrip:engine.goggles.grip,
+        const handling={weaponId:sim.weapon.id,ammo:sim.weapon.ammo,aiming,moving:sim.player.moving,sprinting:sim.player.sprinting,
           reloading:sim.reloadTimer>0,reloadProgress:sim.reloadTimer?1-sim.reloadTimer/sim.reloadDuration:0,
           reloadRounds,yaw,pitch,time:renderTime};
         weaponView.update(dt,handling);audio.updateWeapon(handling);
