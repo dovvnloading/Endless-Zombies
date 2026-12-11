@@ -360,7 +360,23 @@ export class AudioEngine {
   _weaponCue(type, weaponId) {
     const mechanical = { remove: 'mag-out', seat: 'mag-seat', action: 'bolt-travel', shell: 'shell-feed', pump: 'pump-slide' };
     this.encounter?.play(mechanical[type], type === 'shell' ? .19 : .26, null, .055, false, weaponId === 'smg' ? .88 : 1);
-    const weight = weaponId === 'smg' ? 0.82 : 1;
+    if (weaponId === 'smg') {
+      // Lower, heavier close-up hand contacts under the recorded foley.
+      // These events are synchronous with the animation phase cursor.
+      if (type === 'remove') {
+        this._noise({kind:'pink',type:'bandpass',frequency:920,endFrequency:410,volume:.046,duration:.085,pan:-.17,wet:.05});
+        this._tone(210,{end:92,type:'triangle',volume:.035,duration:.055,wet:.06});
+      } else if (type === 'seat') {
+        this._noise({type:'bandpass',frequency:1480,endFrequency:710,volume:.065,duration:.052,pan:-.12,wet:.08});
+        this._tone(285,{end:118,type:'triangle',volume:.047,duration:.068,wet:.065});
+        this._noise({kind:'brown',frequency:240,endFrequency:90,volume:.028,duration:.063,wet:.04});
+      } else if (type === 'action') {
+        this._noise({type:'bandpass',frequency:1840,endFrequency:650,volume:.055,duration:.078,pan:.12,wet:.065});
+        this._tone(490,{end:147,type:'triangle',volume:.042,duration:.051,pan:.12,wet:.06});
+      }
+      return;
+    }
+    const weight = 1;
     if (type === 'remove') {
       this._noise({ kind: 'pink', type: 'bandpass', frequency: 1150 * weight, endFrequency: 540, volume: 0.043, duration: 0.065, pan: -0.12, wet: 0.06 });
       this._tone(270 * weight, { end: 115, type: 'triangle', volume: 0.025, duration: 0.045, wet: 0.06 });
@@ -479,6 +495,17 @@ export class AudioEngine {
     const shotgun = /shotgun|trench|m1897/.test(id);
     const smg = /smg|mp40|mp-40|submachine/.test(id);
     const pitch = randomBetween(0.94, 1.06);
+    if (smg) {
+      // Short envelopes retain a distinct pulse under the recorded report
+      // without stacking long synthetic tails during sustained automatic fire.
+      this._noise({type:'highpass',frequency:4700,endFrequency:2050,volume:.108,duration:.023,wet:.18,rate:pitch});
+      this._noise({frequency:3200,endFrequency:740,volume:.195,duration:.074,wet:.47,rate:pitch});
+      this._noise({kind:'brown',frequency:290,endFrequency:85,volume:.135,duration:.105,wet:.36});
+      this._tone(126*pitch,{end:54,volume:.105,duration:.073,wet:.23});
+      this._noise({type:'bandpass',frequency:1880,endFrequency:810,volume:.049,duration:.039,delay:.026,pan:.19,wet:.09});
+      this._tone(randomBetween(2650,3250),{end:1850,type:'triangle',volume:.013,duration:.057,delay:.12,pan:.51,wet:.45});
+      return;
+    }
     this._noise({ volume: shotgun ? 0.46 : smg ? 0.27 : 0.33, duration: shotgun ? 0.31 : 0.13, frequency: shotgun ? 4800 : 5900, endFrequency: 680, wet: 0.65, rate: pitch });
     this._noise({ kind: 'brown', volume: shotgun ? 0.36 : 0.2, duration: shotgun ? 0.45 : 0.21, frequency: 350, endFrequency: 90, wet: 0.5 });
     this._tone((shotgun ? 102 : 155) * pitch, { end: 43, volume: shotgun ? 0.35 : 0.23, duration: shotgun ? 0.25 : 0.12, wet: 0.3 });
