@@ -5,8 +5,8 @@ const finite = (n, fallback = 0) => Number.isFinite(n) ? n : fallback;
 const smooth = n => { n = clamp(n, 0, 1); return n * n * (3 - 2 * n); };
 
 const PROFILES = Object.freeze({
-  pistol: Object.freeze({ aimHeight: -.132, switchDuration: .24,
-    recoil: Object.freeze({ pitch: .105, kick: .068, roll: -.018, duration: .30 }) }),
+  pistol: Object.freeze({ aimHeight: -.136, switchDuration: .28,
+    recoil: Object.freeze({ pitch: .126, kick: .078, roll: -.023, duration: .25 }) }),
   smg: Object.freeze({ aimHeight: -.145, switchDuration: .24,
     recoil: Object.freeze({ pitch: .052, kick: .042, roll: .012, duration: .20 }) }),
   shotgun: Object.freeze({ aimHeight: -.11, switchDuration: .24,
@@ -27,7 +27,7 @@ function curve(age, keys) {
 }
 
 const SHOT_KEYS = {
-  pistol: [[0, .48], [.018, 1], [.065, .56], [.15, .13], [.22, -.035], [.30, 0]],
+  pistol: [[0, .55], [.016, 1], [.046, .78], [.085, .36], [.142, .08], [.19, -.045], [.25, 0]],
   smg: [[0, .60], [.012, 1], [.045, .48], [.095, .08], [.15, -.025], [.20, 0]],
   shotgun: [[0, .42], [.032, 1], [.11, .67], [.24, .15], [.34, -.045], [.45, 0]],
 };
@@ -45,7 +45,11 @@ export function sampleShotPose(id, age) {
   pose.pitch = response * profile.pitch;
   pose.kick = Math.max(0, response) * profile.kick;
   pose.roll = response * profile.roll;
-  if (id === 'pistol') pose.slide = curve(age, [[0, .025], [.018, .072], [.055, .026], [.085, 0]]);
+  if (id === 'pistol') {
+    // Sharp initial snap, momentary rearward hold, then a short return to ready.
+    pose.slide = curve(age, [[0, .024], [.016, .072], [.038, .072], [.062, .018], [.079, 0]]);
+    pose.roll += curve(age, [[0, 0], [.06, -.008], [.14, .004], [.22, 0]]);
+  }
   if (id === 'smg') pose.bolt = curve(age, [[0, .012], [.022, .06], [.065, 0]]);
   if (id === 'shotgun') {
     // Rearward stroke and forward lock follow the existing .31/.48 s foley.
@@ -92,14 +96,32 @@ const NEUTRAL_RELOAD = Object.freeze({ ...Object.fromEntries(POSE_FIELDS.map(key
 const RELOAD_KEYS = {
   pistol: [
     [0, {}],
-    [.14, { x: -.035, y: -.025, z: .035, pitch: .20, yaw: -.12, roll: -.38 }],
-    [.24, { x: -.035, y: -.025, z: .035, pitch: .22, yaw: -.12, roll: -.42, magazineY: -.035, handX: .055, handY: -.06, handZ: .015 }],
-    [.39, { x: -.035, y: -.025, z: .035, pitch: .22, yaw: -.12, roll: -.42, magazineY: -.34, magazineZ: .055, magazineRoll: -.08, handX: .055, handY: -.34, handZ: .055, handRoll: -.08 }],
-    [.51, { x: -.035, y: -.025, z: .035, pitch: .22, yaw: -.12, roll: -.42, magazineY: -.34, magazineZ: .055, magazineRoll: -.08, handX: .055, handY: -.34, handZ: .055, handRoll: -.08 }],
-    [.66, { x: -.035, y: -.015, z: .03, pitch: .18, yaw: -.12, roll: -.38, handX: .055, handY: -.025, handZ: .015 }],
-    [.72, { x: -.035, y: -.01, z: .025, pitch: .16, yaw: -.10, roll: -.32, handX: .055, handY: .005, handZ: -.025 }],
-    [.83, { x: -.02, y: -.012, z: .025, pitch: .12, yaw: -.06, roll: -.19, handX: .055, handY: .27, handZ: .16, handPitch: .65, slide: .065 }],
-    [.89, { x: -.015, y: -.02, z: .012, pitch: .05, roll: -.08 }],
+    [.12, { x: -.045, y: -.030, z: .025, pitch: .13, yaw: -.16, roll: -.32,
+      handX: .025, handY: -.04, handZ: .03 }],
+    [.24, { x: -.045, y: -.018, z: .020, pitch: .18, yaw: -.13, roll: -.40,
+      magazineY: -.035, handX: .065, handY: -.065, handZ: .025 }],
+    [.39, { x: -.045, y: -.012, z: .015, pitch: .18, yaw: -.13, roll: -.40,
+      magazineY: -.30, magazineZ: .025, magazineRoll: -.06,
+      handX: .065, handY: -.285, handZ: .025, handRoll: -.06 }],
+    [.48, { x: -.045, y: -.012, z: .015, pitch: .18, yaw: -.13, roll: -.40,
+      magazineY: -.57, magazineZ: .10, magazineRoll: -.15,
+      handX: .065, handY: -.555, handZ: .10, handRoll: -.15 }],
+    [.53, { x: -.045, y: -.012, z: .015, pitch: .18, yaw: -.13, roll: -.40,
+      magazineY: -.57, magazineZ: .10, magazineRoll: -.15,
+      handX: .065, handY: -.555, handZ: .10, handRoll: -.15 }],
+    [.60, { x: -.045, y: -.01, z: .015, pitch: .16, yaw: -.13, roll: -.38,
+      magazineY: -.15, magazineZ: .015, magazineRoll: -.025,
+      handX: .065, handY: -.135, handZ: .015, handRoll: -.025 }],
+    [.66, { x: -.045, y: -.005, z: .012, pitch: .12, yaw: -.10, roll: -.32,
+      handX: .065, handY: .018, handZ: .010 }],
+    [.71, { x: -.035, y: -.014, z: .012, pitch: .10, yaw: -.09, roll: -.24,
+      handX: .045, handY: .045, handZ: -.03 }],
+    [.78, { x: -.025, y: -.015, z: .020, pitch: .08, yaw: -.06, roll: -.18,
+      handX: .065, handY: .235, handZ: .085, handPitch: .55, handRoll: -.23, slide: .030 }],
+    [.83, { x: -.025, y: -.015, z: .025, pitch: .12, yaw: -.06, roll: -.17,
+      handX: .065, handY: .245, handZ: .142, handPitch: .65, handRoll: -.25, slide: .072 }],
+    [.88, { x: -.018, y: -.016, z: .010, pitch: .045, yaw: -.025, roll: -.06,
+      handX: .025, handY: .06, handZ: .035 }],
     [1, {}],
   ],
   smg: [
@@ -159,4 +181,15 @@ export function sampleReloadPose(id, progress, { rounds = 6 } = {}) {
     pose.shellVisible = p >= .24 && p < .76 && cycle > .12 && cycle < .72;
   }
   return pose;
+}
+
+// The spent magazine is exchanged at the bottom of its off-screen travel.
+// The new magazine rises along the same hand path; no ammunition is committed
+// here. A canceled reload always returns to the authoritative ready state.
+export function pistolReloadDetails(progress, ammo = 0) {
+  const p = clamp(finite(progress), 0, 1);
+  return {
+    magazineVisible: p < .48 || p >= .53,
+    cartridgeVisible: (p > .24 && p < .48 && ammo > 0) || (p >= .53 && p < .66),
+  };
 }
