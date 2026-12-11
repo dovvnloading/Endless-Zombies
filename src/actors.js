@@ -1,6 +1,8 @@
 import * as THREE from '../vendor/three.module.js';
 import { createInfectedActor, poseInfectedActor, finishInfectedPose, syncInfectedSurface, syncInfectedHeadScale, loadInfectedSurfaces, infectedFloorOffset } from './infected-mesh.js';
 import { getWeaponProfile, sampleReloadPose, sampleShotPose, ShotMotion } from './weapon-motion.js';
+import { MeleeMotion } from './melee-motion.js';
+import { buildMeleeView, poseMeleeView, disposeMeleeView } from './melee-view.js';
 import { sprayFrame, sampleSpray, integrateDroplet, depositShape } from './impact-spray.js';
 import { VoxelFragments } from './voxel-fragments.js';
 import { deathFallProgress, deathOrientation } from './impact-physics.js';
@@ -1252,7 +1254,8 @@ export class WeaponView {
     this.previousCameraLayerMask = camera.layers.mask; camera.layers.enable(1); camera.userData.viewModelRoot = this.root;
     this.materials = { voxel: new THREE.MeshStandardMaterial({ roughness: .47, metalness: .44 }), steel: new THREE.MeshStandardMaterial({ color: 0x424c50, roughness: .4, metalness: .75 }), hands: new THREE.MeshStandardMaterial({ roughness: .94, metalness: .015 }) };
     this.models = new Map(); for (const id of ['pistol', 'smg', 'shotgun']) { const model = buildWeapon(id, this.materials); model.visible = id === 'pistol'; this.models.set(id, model); this.root.add(model); }
-    this.current = 'pistol'; this.recoil = 0; this.muzzleTime = 0; this.aim = 0; this.reloadTime = 0; this.reloadDuration = 1.8; this.movePhase = 0; this.meleeTime = 0; this.reducedMotion = false;
+    this.current = 'pistol'; this.recoil = 0; this.muzzleTime = 0; this.aim = 0; this.reloadTime = 0; this.reloadDuration = 1.8; this.movePhase = 0; this.reducedMotion = false;
+    this.meleeMotion = new MeleeMotion(); this.meleeView = buildMeleeView(); viewScene.add(this.meleeView);
     this.shotMotion = new ShotMotion(); this.flashFresh = false; this.drawTime = 0; this.sprint = 0; this.moveWeight = 0;
     this.swayX = 0; this.swayY = 0; this.lastLook = null; this.currentAmmo = 8; this.lastState = {};
     this.light = new THREE.PointLight(0xffc472, 0, 7.5, 2); camera.add(this.light);
@@ -1273,7 +1276,12 @@ export class WeaponView {
     this.root.visible = !!value;
     this.lightingRig.visible = !!value;
     // A dark muzzle keeps the same world light layout in menus and gameplay.
-    if (!value) this.light.intensity = 0;
+    if (!value) { this.light.intensity = 0; this._clearMelee(); }
+  }
+  _clearMelee() {
+    this.meleeMotion.reset(); poseMeleeView(this.meleeView, this.meleeMotion.update(0), false);
+    const model = this.models.get(this.current);
+    if (model) model.userData.supportHand.visible = true;
   }
   _resetParts(model) {
     for (const name of ['slide', 'magazine', 'supportHand', 'pump', 'bolt', 'shell']) {
@@ -1285,7 +1293,8 @@ export class WeaponView {
   setReducedMotion(value) {
     this.reducedMotion = !!value;
     if (value) {
-      this.recoil = this.muzzleTime = this.meleeTime = this.drawTime = this.sprint = this.moveWeight = this.swayX = this.swayY = 0;
+      this.recoil = this.muzzleTime = this.drawTime = this.sprint = this.moveWeight = this.swayX = this.swayY = 0;
+      this._clearMelee();
       this.shotMotion.reset(); this.flashFresh = false; this.lastLook = null;
       this.light.intensity = 0; this.flash.visible = false; this.flashMaterial.uniforms.uAlpha.value = 0;
       for (const model of this.models.values()) this._resetParts(model);
@@ -1293,7 +1302,8 @@ export class WeaponView {
     }
   }
   reset() {
-    this.recoil = this.muzzleTime = this.aim = this.reloadTime = this.movePhase = this.meleeTime = 0;
+    this.recoil = this.muzzleTime = this.aim = this.reloadTime = this.movePhase = 0;
+    this._clearMelee();
     this.drawTime = this.sprint = this.moveWeight = this.swayX = this.swayY = 0;
     this.shotMotion.reset(); this.flashFresh = false; this.lastLook = null; this.currentAmmo = 8; this.reloadDuration = 1.8;
     for (const [id, model] of this.models) { model.visible = id === 'pistol'; this._resetParts(model); }
@@ -1305,7 +1315,8 @@ export class WeaponView {
     const previous = this.models.get(this.current);
     previous.visible = false; this._resetParts(previous);
     this.current = id; this.models.get(id).visible = true; this._resetParts(this.models.get(id));
-    this.reloadTime = this.aim = this.muzzleTime = this.recoil = this.meleeTime = 0;
+    this.reloadTime = this.aim = this.muzzleTime = this.recoil = 0;
+    this._clearMelee();
     this.shotMotion.reset(); this.flashFresh = false; this.currentAmmo = undefined;
     this.drawTime = this.reducedMotion ? 0 : getWeaponProfile(id).switchDuration;
     this.swayX = this.swayY = 0; this.lastLook = null;
@@ -1317,19 +1328,22 @@ export class WeaponView {
       this._selectWeapon(event.weaponId || event.weapon);
       if (Number.isFinite(event.ammo)) this.currentAmmo = event.ammo;
       // Firing wins over a same-frame draw whenever the simulation allows it.
-      this.drawTime = 0;
+      this.drawTime = 0; this._clearMelee();
       this.recoil = this.reducedMotion ? 0 : this.current === 'shotgun' ? 1.5 : 1;
       if (!this.reducedMotion) this.shotMotion.fire(this.current);
       this.muzzleTime = this.reducedMotion ? 0 : .045; this.flashFresh = !this.reducedMotion;
       this.flashMaterial.uniforms.uSeed.value = Math.random() * 20; this.flash.rotation.z = Math.random() * 6.28;
     } else if (event.type === 'reload') {
-      this._selectWeapon(event.weapon); this.shotMotion.reset(); this.recoil = this.drawTime = 0;
+      this._selectWeapon(event.weapon); this._clearMelee(); this.shotMotion.reset(); this.recoil = this.drawTime = 0;
       this.reloadDuration = Number.isFinite(event.duration) && event.duration > 0 ? event.duration : 1.8;
       this.reloadTime = this.reloadDuration;
     } else if (event.type === 'reloaded') {
       this.reloadTime = 0;
       if (Number.isFinite(event.ammo)) this.currentAmmo = event.ammo;
-    } else if (event.type === 'melee') this.meleeTime = this.reducedMotion ? 0 : .33;
+    } else if (event.type === 'melee') {
+      // A confirmed gunshot wins if both actions arrive in the same frame.
+      if (!this.reducedMotion && this.root.visible && !this.flashFresh) this.meleeMotion.start(event.hit);
+    } else if (event.type === 'gameover' || event.type === 'grenade') this._clearMelee();
   }
   update(dt, state = {}) {
     const { aiming = false, moving = false, sprinting = false, reloading = false, reloadProgress,
@@ -1347,7 +1361,10 @@ export class WeaponView {
     if (this.flashFresh) this.flashFresh = false;
     else this.muzzleTime = Math.max(0, this.muzzleTime - dt);
     this.reloadTime = Math.max(0, this.reloadTime - dt);
-    this.meleeTime = Math.max(0, this.meleeTime - dt); this.drawTime = Math.max(0, this.drawTime - dt);
+    this.drawTime = Math.max(0, this.drawTime - dt);
+    const melee = this.meleeMotion.update(dt);
+    poseMeleeView(this.meleeView, melee, !!motion && this.root.visible);
+    const stow = this.meleeView.visible ? melee.stow : 0;
     this.sprint = motion * damp(this.sprint, sprinting ? 1 : 0, 10, dt);
     this.moveWeight = motion * damp(this.moveWeight, moving ? 1 : 0, 10, dt);
     this.movePhase += dt * (8 + this.sprint * 4);
@@ -1381,23 +1398,22 @@ export class WeaponView {
     }
     const drawProgress = this.drawTime / profile.switchDuration;
     const draw = drawProgress * drawProgress * (3 - 2 * drawProgress);
-    const melee = this.meleeTime > 0 ? Math.sin((1 - this.meleeTime / .33) * Math.PI) : 0;
 
     this.root.position.set(
-      THREE.MathUtils.lerp(.245, 0, this.aim) + Math.sin(this.movePhase) * bob + this.swayX * sway + reload.x + melee * .13,
-      THREE.MathUtils.lerp(-.255, profile.aimHeight, this.aim) + Math.sin(this.movePhase * 2) * bob * .55 + breath + this.swayY * sway + reload.y - this.sprint * .045 - draw * .19,
-      -.37 + shot.kick * recoilScale + reload.z + draw * .09 - melee * .25);
+      THREE.MathUtils.lerp(.245, 0, this.aim) + Math.sin(this.movePhase) * bob + this.swayX * sway + reload.x + stow * .12,
+      THREE.MathUtils.lerp(-.255, profile.aimHeight, this.aim) + Math.sin(this.movePhase * 2) * bob * .55 + breath + this.swayY * sway + reload.y - this.sprint * .045 - draw * .19 - stow * .30,
+      -.37 + shot.kick * recoilScale + reload.z + draw * .09 + stow * .045);
     this.root.rotation.set(
-      shot.pitch * recoilScale + reload.pitch - this.sprint * .17 - draw * .32 - this.swayY * sway,
-      hip * -.035 + reload.yaw + this.swayX * sway - melee * .5,
-      hip * -.035 + shot.roll * recoilScale + reload.roll + this.sprint * .08 + draw * .16 - this.swayX * sway + melee * .45);
+      shot.pitch * recoilScale + reload.pitch - this.sprint * .17 - draw * .32 - this.swayY * sway - stow * .19,
+      hip * -.035 + reload.yaw + this.swayX * sway - stow * .13,
+      hip * -.035 + shot.roll * recoilScale + reload.roll + this.sprint * .08 + draw * .16 - this.swayX * sway + stow * .12);
 
     const emptyPistol = weaponId === 'pistol' && this.currentAmmo === 0 && (!reloading || progress < .83);
     rig.slide.position.z = Math.max(emptyPistol ? .072 : 0, reload.slide, shot.slide * motion);
     rig.bolt.position.z = Math.max(reload.bolt, shot.bolt * motion);
     rig.pump.position.z = Math.max(reload.pump, shot.pump * motion);
     rig.magazine.position.set(0, reload.magazineY, reload.magazineZ); rig.magazine.rotation.z = reload.magazineRoll;
-    rig.supportHand.visible = true;
+    rig.supportHand.visible = !this.meleeView.visible;
     rig.supportHand.position.set(reload.handX, reload.handY, reload.handZ + (reloading ? 0 : shot.pump * motion));
     rig.supportHand.rotation.set(reload.handPitch, 0, reload.handRoll); rig.shell.visible = reload.shellVisible;
 
@@ -1410,7 +1426,8 @@ export class WeaponView {
     this.flash.scale.setScalar((weaponId === 'shotgun' ? 1.2 : weaponId === 'smg' ? .68 : .82) * (1 - this.aim * .22));
   }
   dispose() {
-    this.viewScene.remove(this.root, this.lightingRig);this.camera.remove(this.light);
+    this.viewScene.remove(this.root, this.lightingRig, this.meleeView);this.camera.remove(this.light);
+    disposeMeleeView(this.meleeView);
     if (this.camera.userData.viewModelRoot === this.root) delete this.camera.userData.viewModelRoot;
     this.camera.layers.mask = this.previousCameraLayerMask;
     // Articulated parts share CUBE with enemies and effects; release instance

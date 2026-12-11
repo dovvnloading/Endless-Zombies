@@ -724,7 +724,15 @@ export class AudioEngine {
         break;
       case 'melee':
         if (!this._limited('melee', 0.2)) break;
-        this._noise({ kind: 'pink', type: 'bandpass', frequency: 1250, endFrequency: 420, volume: 0.13, attack: 0.02, duration: 0.17, pan: -0.12, wet: 0.12 });
+        // Close cloth and air layers share the confirmed melee event. A hit
+        // gets a short muted contact accent under the existing recording;
+        // a miss gets only the longer passing-air gesture.
+        this._noise({kind:'pink',type:'bandpass',frequency:870,endFrequency:390,volume:.045,duration:.073,pan:-.21,wet:.06});
+        this._noise({kind:'pink',type:'highpass',frequency:2350,endFrequency:640,volume:event.hit?.069:.105,attack:.008,duration:event.hit?.095:.15,pan:.04,wet:.11});
+        if(event.hit){
+          this._noise({kind:'brown',frequency:410,endFrequency:110,volume:.065,duration:.08,wet:.12});
+          this._tone(185,{end:85,type:'triangle',volume:.027,duration:.05,wet:.09});
+        }
         break;
       case 'gameover':
         this._tone(92.5, { end: 27.5, type: 'sawtooth', cutoff: 240, volume: 0.08, attack: 0.08, duration: 3.2, wet: 1.4 });
