@@ -70,6 +70,8 @@ test('actual simulation locks the warning, rewards exposed kills, and preserves 
   assert.equal(sim.remaining,pending+1);assert.equal(sim.snapshot().rupture,null);
   assert.equal(events.filter(e=>e.type==='explosion'&&e.source==='rupture').length,1);
   assert.equal(events.filter(e=>e.type==='ruptureurgent').length,1);
+  const burst=events.filter(e=>e.type==='ruptureburst');assert.equal(burst.length,1);
+  assert.equal(burst[0].kills,2);assert.equal(burst[0].reward,140);
 });
 test('standing still takes one hit; protected contacts and player behind solid cover take none',()=>{
   const {sim}=arena();
@@ -97,4 +99,34 @@ test('insufficient contacts, blocked escape and opt-out never arm a rupture',()=
   const {sim}=arena();sim.enemies[0].arrival=.5;sim.update(.04);assert.equal(sim.snapshot().rupture,null);
   const blocked=arena().sim;blocked._pathOpen=()=>false;blocked.update(.04);assert.equal(blocked.snapshot().rupture,null);
   const disabled=arena({enabled:false}).sim;advance(disabled,20);assert.equal(disabled.snapshot().rupture,null);
+});
+
+test('natural scheduler timing and real aimed movement provide sufficient escape time',()=>{
+  const {sim,events}=arena();
+  sim._ruptures.timer=RUPTURE_FIRST_DELAY;
+  advance(sim,RUPTURE_FIRST_DELAY-.05);
+  assert.equal(sim.snapshot().rupture,null);
+  advance(sim,.08);const zone=sim.snapshot().rupture;assert.ok(zone?.danger);
+  const copy=sim.ruptureZone;copy.x=999;assert.equal(sim.ruptureZone.x,zone.x);
+  // Aiming slows the player to 2.4 m/s; no sprint or stamina is required.
+  for(let t=0;t<1.6;t+=.04)sim.update(.04,{strafe:1,aim:true,yaw:0});
+  assert.ok(sim.player.x>RUPTURE_RADIUS);
+  assert.equal(sim.snapshot().rupture.danger,false);
+  advance(sim,RUPTURE_WARNING);
+  assert.equal(sim.player.health,100);
+  advance(sim,40);
+  assert.equal(events.filter(e=>e.type==='rupturewarning').length,1);
+});
+test('rupture eliminating final contacts clears the wave in the same tick without double rewards',()=>{
+  const {sim,events}=arena();
+  sim.enemies[2].z=-2;sim.unspawned=0;sim._syncRemaining();
+  sim.update(.04);assert.ok(sim.ruptureZone);
+  sim.player.x=4;const before=sim.player.points;
+  advance(sim,RUPTURE_WARNING+.05);
+  assert.equal(sim.kills,3);assert.equal(sim.remaining,0);assert.equal(sim.phase,'intermission');
+  assert.equal(sim.ruptureZone,null);
+  const [burst]=events.filter(e=>e.type==='ruptureburst');
+  assert.equal(burst.kills,3);
+  assert.equal(sim.player.points,before+burst.reward+100+sim.round*50);
+  assert.equal(events.filter(e=>e.type==='roundclear').length,1);
 });

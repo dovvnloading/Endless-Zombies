@@ -377,6 +377,7 @@ export class Simulation {
   }
 
   get weapon() { return this.weapons[this.player.weaponIndex]; }
+  get ruptureZone(){return this.phase==='wave'&&this._ruptures.warning?{...this._ruptures.warning}:null;}
   get nightVisionUnlocked() { return this.kills >= NIGHT_VISION_KILLS; }
   get atCharger() {
     return this.power && this.generators.some(s => distance(s, this.player) <= 2.5 && this._lineOpen(this.player, s));
@@ -579,6 +580,7 @@ export class Simulation {
     if(type!=='burst'){this._emit(type==='warning'?'rupturewarning':'ruptureurgent',zone);return;}
     // The danger zone is fixed; re-evaluate exposure at impact, not at warning.
     this._emit('explosion',{id:++this._serial,...zone,source:'rupture'});
+    const previousKills=this.kills,previousPoints=this.player.points;
     for(const enemy of this.enemies){
       if(enemy.dead||enemy.arrival>0)continue;
       const target={x:enemy.x,y:Math.max(.15,(enemy.y||0)+stanceHeight(enemy)*.55),z:enemy.z};
@@ -590,6 +592,8 @@ export class Simulation {
     const harm=this._rupturePlayerDamage(zone);
     if(harm)this._hurt(harm,zone);
     this._syncRemaining();
+    if(this.phase==='wave')this._emit('ruptureburst',{...zone,
+      kills:this.kills-previousKills,reward:this.player.points-previousPoints});
   }
 
   _spawnEnemy(scheduled=false) {
@@ -1766,10 +1770,10 @@ export class Simulation {
   }
 
   snapshot() {
-    const weapon = this.weapon, station = this.nearestStation();
+    const weapon = this.weapon, station = this.nearestStation(), rupture=this.ruptureZone;
     return {
       phase: this.phase, paused: this.paused, round: this.round, remaining: this.remaining, intermission: this.intermission,
-      rupture:this.phase==='wave'&&this._ruptures.warning?{...this._ruptures.warning,danger:this._rupturePlayerDamage(this._ruptures.warning)>0}:null,
+      rupture:rupture?{...rupture,danger:this._rupturePlayerDamage(rupture)>0}:null,
       director: this.phase==='wave'?this._director?.snapshot()??null:null,
       horde:this.phase==='wave'&&this._director instanceof AuthoredWaveDirector?this._director.view(this.waveSlot,this.spawnTimer,this.enemies.filter(e=>!e.dead).length):null,
       nextEncounter:this.phase==='intermission'&&this.directorEnabled&&this.authoredEncounters?encounterForRound(this.round+1,this._runDirectorSeed??0):null,

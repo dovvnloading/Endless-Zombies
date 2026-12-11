@@ -175,7 +175,7 @@ function resumeRun(){
 function returnToMenu(){
   if(!ready||graphicsLost)return;
   audio.encounter?.stop();
-  recordRun();setMode('menu');resetInput();releasePointer();sim.reset();actors.reset();weaponView.reset();audio.resetWeaponHandling();world.syncBarricades(sim.barricades);world.syncStations(sim.stationStates());
+  recordRun();setMode('menu');resetInput();releasePointer();sim.reset();syncRuptureMarker(ruptureMarker,null);actors.reset();weaponView.reset();audio.resetWeaponHandling();world.syncBarricades(sim.barricades);world.syncStations(sim.stationStates());
   damage=shake=hitTime=scoreTime=announcementTime=0;el.announcement.classList.remove('visible');
   el['damage-flash'].style.opacity='0';
   hide('hud');hide('pause-screen');hide('death-screen');hide('menu',false);hide('menu-shade',false);
@@ -212,9 +212,11 @@ function onGameEvent(event){
   actors?.event(event,engine.camera);weaponView?.event(event);audio?.event(event);
   if(event.type==='shoot')shake=Math.max(shake,settings.reducedMotion?0:event.weaponId==='shotgun'?.48:.18);
   else if(event.type==='hit'){
-    hitTime=.15;el.hitmarker.classList.toggle('headshot',!!event.headshot);
+    if(event.source!=='rupture'){hitTime=.15;el.hitmarker.classList.toggle('headshot',!!event.headshot);}
   }else if(event.type==='kill'){
-    hitTime=.2;el.hitmarker.classList.toggle('headshot',!!event.headshot);scorePopup(`${event.headshot?'HEADSHOT ':''}+${event.reward}`,event.headshot);
+    if(event.source!=='rupture'){
+      hitTime=.2;el.hitmarker.classList.toggle('headshot',!!event.headshot);scorePopup(`${event.headshot?'HEADSHOT ':''}+${event.reward}`,event.headshot);
+    }
   }else if(event.type==='nightvisionearned'){
     announce('FIELD EQUIPMENT','NIGHT VISION EARNED',isTouch?'Tap NV to equip the goggles.':'Press N to equip the goggles.',3.7);
     updateHud();
@@ -234,6 +236,10 @@ function onGameEvent(event){
       event.horde ? `${event.count} CONTACTS · ${event.horde.hint}` : `${event.count} CONTACTS INBOUND`,3.5);
   }else if(event.type==='rupturewarning'){
     setText(el['rupture-announcer'],'Pressure rupture in '+event.seconds+' seconds. Move out of the marked zone.');
+    updateHud();
+  }else if(event.type==='ruptureburst'){
+    syncRuptureMarker(ruptureMarker,null);
+    if(event.reward)scorePopup(event.kills?`RUPTURE · ${event.kills} DOWN · +${event.reward}`:`RUPTURE +${event.reward}`);
     updateHud();
   }else if(event.type==='hordewarning'){
     setText(el['horde-announcer'],hordeWarningText(event.horde,event.reason));
@@ -764,7 +770,7 @@ function frame(now){
     const redraw=mode==='playing'||!engine.frameReady;
     if(redraw){
       world.syncBarricades(sim.barricades);
-      syncRuptureMarker(ruptureMarker,sim.phase==='wave'?sim._ruptures.warning:null);
+      syncRuptureMarker(ruptureMarker,sim.ruptureZone);
       world.update(visualDt,renderTime,sim.power,settings.reducedMotion,engine.camera.position.z,sim.vault);
       const measure=debugReadout&&mode==='playing',combatStart=measure?performance.now():0;
       actors.update(visualDt,{enemies:sim.enemies,projectiles:sim.projectiles,pickups:sim.pickups,player:sim.player,time:renderTime},engine.camera);
