@@ -12,18 +12,22 @@ const gauss=x=>Math.exp(-x*x);
 
 export function bedLinen(w){
   const a=w.receiving;
-  const linen=new THREE.MeshStandardMaterial({color:0xb3aa91,roughness:.98,side:THREE.DoubleSide,
-    map:a.plaster.map,bumpMap:a.cloth.map,bumpScale:.0033,vertexColors:true});
+  const linen=new THREE.MeshStandardMaterial({color:0xb9b6a3,roughness:.98,side:THREE.DoubleSide,
+    map:a.cloth.map,bumpMap:a.cloth.map,bumpScale:.0033,vertexColors:true});
   // Use the fine grain as relief only. Undyed linen picks up cool/mouldy
   // discolouration from the wash, with a faded double selvedge.
   linen.onBeforeCompile=shader=>{
     shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
-      #include <map_fragment>
       vec2 linenUv=vMapUv;
+      vec3 cotton=texture2D(map,vMapUv*vec2(1.17,1.46)).rgb;
+      float wash=smoothstep(.018,.43,cotton.g);
+      float patch=texture2D(map,vMapUv*2.83+.06).g;
+      diffuseColor.rgb*=vec3(.52+.29*wash+.31*patch);
+      diffuseColor.rgb*=mix(vec3(.63,.49,.39),vec3(1.),smoothstep(.0,.26,cotton.g+patch*.27));
       float edge=abs(linenUv.y-.5);
       float stripes=1.-smoothstep(.001,.003+fwidth(edge),min(abs(edge-.449),abs(edge-.459)));
       diffuseColor.rgb*=mix(vec3(1.),vec3(.38,.56,.56),stripes);
-      diffuseColor.rgb*=1.25;
+      diffuseColor.rgb*=.86;
     `);
     shader.vertexShader=shader.vertexShader.replace('#include <uv_vertex>',`
       #include <uv_vertex>
@@ -86,8 +90,8 @@ export function sheetPoint(u,v,i,lift=0){
   const hanging=Math.max(0,(t-.64)/.36);
   const folds=Math.sin(17*x+i+side)+.53*Math.cos(31*x+4*skirt)+.24*Math.sin(49*x-t*6);
   const drop=.307+.084*Math.cos(x*4+i+side)+.105*Math.sin(x*2.5-side)+.04*folds;
-  const edge=.436+.073*Math.sin(rim);
-  const radius=t<.51?t/.51*.436:edge+(.047+.018*folds)*hanging;
+  const edge=half+.073*Math.sin(rim);
+  const radius=t<.51?t/.51*half:edge+(.047+.018*folds)*hanging;
   const q=radius*side;
   const z=q+.015*skirt*folds;
   const line=q+.028*Math.sin(x*5+i);
@@ -96,12 +100,12 @@ export function sheetPoint(u,v,i,lift=0){
   let h=top+.057;
   if(occupied){
     const k=i===2?-.082:.042;
-    const crown=.189*body(-.768,k,.162,.151)+.088*body(-.789,k,.041,.048)+.041*body(-.70,k,.041,.074);
+    const crown=.177*body(-.766,k,.194,.157)+.028*body(-.771,k,.066,.039)+.037*body(-.70,k,.078,.093);
     const torso=.236*body(-.352,0,.376,.302)+.125*body(.072,0,.31,.248);
     const limbs=.129*body(.448,.107,.315,.11)+.143*body(.482,-.091,.32,.115)
-      +.14*body(.839,-.124,.111,.083)+.106*body(.796,.117,.107,.087);
+      +.102*body(.819,-.106,.121,.096)+.088*body(.796,.109,.121,.094);
     const grip=.061*body(-.074,.073,.134,.106)+.092*body(-.211,-.18,.27,.072);
-    const inhale=lift*(.117*body(-.357,0,.252,.295)+.106*body(-.738,k,.213,.151));
+    const inhale=lift*(.117*body(-.357,0,.252,.295)+.035*body(-.738,k,.213,.151));
     h+=slope*(crown+torso+grip+limbs+inhale);
   }else{
     h+=slope*(.066*body(.51,-.11,.216,.42)+.024*body(.34,.11,.11,.27));
@@ -110,9 +114,11 @@ export function sheetPoint(u,v,i,lift=0){
   const crease=.009*Math.cos(28*line-6*x)+.01*fan+.006*Math.cos(62*line+16*x);
   h+=crease*(.34+.66*Math.abs(Math.sin(x*7+i)))+.008*folds;
   h-=.068*(1-Math.cos(rim))+drop*hanging;
+  const ends=ease((Math.abs(x)-.932)/.119);
+  h=h*(1-ends)+(.828-.021*Math.cos(4*line)-.112*skirt)*ends;
   h+=.014*gauss((t-.96)/.027);
   const tint=(.8+.097*folds+.06*fan)*(1-.32*skirt)*(1-.15*gauss((x+.47)/.3));
-  return [x+.014*Math.sin(17*line+3*x)*skirt,h,z,u*1.37,v,tint];
+  return [x+.014*Math.sin(17*line+3*x)*skirt*(1-ends),h,z,u*1.37,v,tint];
 }
 
 function sheets(w,x,z,i){

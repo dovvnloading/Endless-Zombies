@@ -53,7 +53,8 @@ export function assembleDistrict(w){
       for(let i=-1;i<12;i++){
         const l=Math.max(18,18+3*i+phase),r=Math.min(54,21+3*i+phase);
         if(r<=l)continue;
-        w._box((l+r)/2,.027,z+(row+.5)*depth/14,r-l-.012,.022,depth/14-.012,
+        const gap=z===-104?0:.012;
+        w._box((l+r)/2,.027,z+(row+.5)*depth/14,r-l-gap,.022,depth/14-gap,
           w.receiving.pavement,.65+((row+3*i+6)%7)*.04);
       }
     }

@@ -19,11 +19,11 @@ export function curtain(w,x,y,z,width,drop,angle,finish,seed){
     for(let i=0;i<=cols;i++){
       const u=i/cols,phase=seed+u*pleats*Math.PI*2;
       const fold=phase+.47*Math.sin(phase*.51+v*2)+.31*v;
-      const torn=.47*Math.exp(-Math.abs(u-.29)*28)+.29*Math.exp(-Math.abs(u-.77)*26)
-                 +.38*Math.max(0,(u-.72)/.28)+.042*Math.sin(phase*3);
+      const torn=(.095+.116*Math.cos(seed)) * Math.exp(-Math.abs(u-.29)*28)
+                 +.107*Math.exp(-Math.abs(u-.77)*26)+.13*Math.max(0,(u-.72)/.28)+.015*Math.sin(phase*.72);
       const sag=.083*Math.abs(Math.sin(u*rings*Math.PI));
       const sway=.079*Math.sin(fold)+.022*Math.cos(fold*2)+.095*v*Math.cos(u*6+seed);
-      pos.push((u-.5)*width+.067*v*v*Math.cos(phase*.3),-sag-drop*v*(1-torn*v*v),sway);
+      pos.push((u-.5)*width+.067*v*v*Math.cos(phase*.3),-sag*(1-v*.8)-drop*v*(1-torn*v*v),sway);
       uv.push(u*width*.54,1-v*drop*.54*(1-torn*v*v));
       if(!row||!i)continue;
       const k=row*(cols+1)+i;

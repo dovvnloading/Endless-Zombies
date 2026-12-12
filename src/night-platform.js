@@ -1,5 +1,6 @@
 import * as THREE from '../vendor/three.module.js';
-import { coaches, luggage } from './district-layout.js';
+import { platformPassage, conduitPassage } from './platform-passage.js';
+import { coaches } from './district-layout.js';
 import { clockwork, strut, plate } from './receiving-hall.js';
 import { conduit } from './rigging.js';
 import { shadowGlass } from './plant-effects.js';
@@ -143,15 +144,8 @@ export function buildPlatform(w){
     }
   }
   for(const [x,z] of coaches)coach(w,x,z,x===31);
-  for(const [x,z] of luggage){
-    for(const dx of [-1.65,-.8,.8,1.65])w._box(x+dx,.53,z,.086,.91,1.35,a.iron);
-    for(const dz of [-.58,.58])w._box(x,.935,z,3.41,.085,.105,a.iron);
-    for(let j=-1;j<=1;j++){
-      const h=.31+.17*Math.sin(x*j);
-      w._box(x+j*.89,.874+h/2,z,.84,h,.63,j===1?a.oxide:a.cloth);
-      for(const dx of [-.24,.24])w._box(x+j*.89+dx,.87+h/2,z,.055,h+.04,.69,a.timber);
-    }
-  }
+  platformPassage(w);
+  conduitPassage(w);
   for(const z of [-53,-33]){
     const x=z===-53?39:25;
     for(const dx of [-1.8,1.8])w._pipe([x+dx,3.78,z],[x+dx,8.69,z],.034,a.cast);

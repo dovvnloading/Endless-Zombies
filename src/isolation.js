@@ -6,6 +6,7 @@ import { cabinet } from './district-layout.js';
 import { plate,clockwork,sheet,disc,rim } from './receiving-hall.js';
 
 import { bedLinen, cot } from './ward-beds.js';
+import { wardAisles } from './ward-aisles.js';
 
 function theatre(w){
   const a=w.receiving,m=w.mat,x=36,z=-80.7;
@@ -122,6 +123,7 @@ export function buildWard(w){
   // Torn call lead from the bedside crosses the sterile threshold.
   conduit(w,[[48.11,1,-97.35],[48.26,.76,-97.1],[48.43,.12,-96.8],[48,.064,-95.9],
     [46.8,.061,-95.09],[45.2,.06,-95.4],[44.7,.061,-94.5],[44.4,.065,-93.6]],.025,a.cable,25);
+  wardAisles(w);
   theatre(w);
   const lamp=w._mesh(new THREE.SphereGeometry(.21,14,10),m.red,47,3.41,-97.23);
   lamp.userData.dynamic=true;lamp.castShadow=false;w.bedLight=lamp;

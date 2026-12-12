@@ -188,7 +188,6 @@ export function plantControls(w){
       w._box(x,1.26,-30+side*1.32,.12,.14,.08,a.ochre);
     }
     w._box(x,3.09,-30,.15,.14,2.84,a.iron);
-    w._box(x,2.98,-30,.28,.045,1.2,m.lamp);
   }
   for(const z of [-30.96,-30.76,-29.12])w._pipe([8.6,2.87,z],[18.8,2.87,z],.079,a.oxide);
   for(const z of [-31.29,-28.71])w._box(13.6,1.19,z,9.6,.065,.074,a.ochre);

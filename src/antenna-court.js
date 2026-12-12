@@ -1,4 +1,5 @@
 import * as THREE from '../vendor/three.module.js';
+import { stormEdge } from './storm-edge.js';
 import { banks,screens } from './district-layout.js';
 import { strut,clockwork,plate,rim } from './receiving-hall.js';
 import { conduit } from './rigging.js';
@@ -131,7 +132,7 @@ export function buildCourt(w){
   const geo=new THREE.BufferGeometry();
   geo.setAttribute('position',new THREE.Float32BufferAttribute(points,3));
   const rain=new THREE.LineSegments(geo,new THREE.ShaderMaterial({
-    uniforms:{seconds:w.air?.time||{value:0}},transparent:true,depthWrite:false,
+    uniforms:{seconds:w.air?.time||{value:0},flash:w.receiving.storm},transparent:true,depthWrite:false,
     vertexShader:`
       uniform float seconds;
       varying float opacity;
@@ -144,9 +145,10 @@ export function buildCourt(w){
         opacity=.18*(1.-tail*.96)*(1.-smoothstep(9.,28.,-view.z))*smoothstep(0.,2.,-view.z);
         gl_Position=projectionMatrix*view;
       }`,
-    fragmentShader:`varying float opacity;
-      void main(){gl_FragColor=vec4(.35,.49,.60,opacity);}`
+    fragmentShader:`varying float opacity;uniform float flash;
+      void main(){gl_FragColor=vec4(vec3(.35,.49,.60)*(1.+flash*.79),opacity);}`
   }));
   rain.userData.dynamic=true;
   w.root.add(rain);w.courtRain=rain;
+  stormEdge(w);
 }

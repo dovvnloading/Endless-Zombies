@@ -79,7 +79,7 @@ export function districtLayout(w,{open=false}={}){
   for(const [x,z] of coaches)w._solid(x,z,3.1,12.4,3.8,0,true);
   for(const x of [23,36,50])for(const z of [-56,-43,-30])
     solid(x,z,.63,.63,8.6,a.oxide);
-  for(const [x,z] of luggage)solid(x,z,3.4,1.24,.85,a.timber);
+  for(const [x,z] of luggage)w._solid(x,z,3.4,1.24,.85,0,true);
   // Array. Footings, opposing banks of transformers and blast screens.
   for(const dx of [-3.6,3.6])for(const dz of [-3.6,3.6])solid(36+dx,dz,1.8,1.8,1.2,m.concrete);
   for(const [x,z] of banks)solid(x,z,2.45,4.4,2.12,a.enamel);

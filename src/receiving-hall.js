@@ -54,7 +54,10 @@ export function receivingMaterials() {
   contact.flipY=false;
   contact.format=THREE.RedFormat;
   // Adjacent slabs cut different pieces from a continuous grain field.
+  const storm={value:0};
   pavement.onBeforeCompile = shader => {
+    shader.uniforms.stormFlash=storm;
+    shader.fragmentShader='uniform float stormFlash;\n'+shader.fragmentShader;
     shader.uniforms.floorContact={value:contact};
     shader.fragmentShader='uniform sampler2D floorContact;\n'+shader.fragmentShader;
     shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `#include <uv_vertex>
@@ -74,6 +77,23 @@ export function receivingMaterials() {
         float runoff=texture2D(map,vMapUv*vec2(.137,.23)+vec2(.37,.11)).g;
         float film=1.-smoothstep(.075,.163,runoff*.67+aggregate*.33);
         vec2 ground=vMapUv/.39;
+        if(ground.x>18. && ground.y< -63.){
+          // Worn quarry tiles on the ward floor. Bevel the rim in screen
+          // space and let the rough joints absorb the clerestory reflection.
+          vec2 grid=(ground-vec2(36.,-80.7))*2.87;
+          vec2 edge=abs(fract(grid)-.5);
+          vec2 grad=max(fwidth(grid),vec2(.002));
+          vec2 grout=smoothstep(.487-grad,.487+grad,edge);
+          float seam=max(grout.x,grout.y);
+          vec2 cell=floor(grid);
+          float odd=mod(cell.x+cell.y,2.);
+          float height=.83+.17*fract(dot(cell,vec2(.351,.212)));
+          vec3 wash=mix(vec3(1.24,1.31,1.16),vec3(.57,.77,.75),odd);
+          float aisle=step(1.,abs(ground.x-36.))*step(abs(ground.x-36.),5.97);
+          wash=mix(wash,vec3(.39,.63,.57),aisle*.46);
+          diffuseColor.rgb=mix(diffuseColor.rgb*wash*height,vec3(.037,.04,.039),seam*.79);
+          film=clamp(.56+.48*film-.86*seam,.0,1.);
+        }
         vec2 drain=(ground-vec2(6.18,-50.77))*vec2(.48,.66);
         float spill=1.-smoothstep(.45,1.23,length(drain)+2.38*(runoff-.106)+.57*(aggregate-.12));
         film=max(film,.94*spill);
@@ -108,14 +128,31 @@ export function receivingMaterials() {
           float bars=smoothstep(.01,.15,abs(fract((wall.x+9.56)/.573+.5)-.5));
           outgoingLight+=vec3(.035,.075,.10)*light*film*(.23+.77*bars);
         }
+        if(slab.x>18. && slab.y< -63.){
+          vec3 n=inverseTransformDirection(normal,viewMatrix);
+          vec3 ray=normalize(vec3(slab.x,.038,slab.y)-cameraPosition);
+          vec3 bounce=reflect(ray,normalize(mix(vec3(0.,1.,0.),n,.12)));
+          vec2 ceiling=slab+bounce.xz*(4.68/max(.028,bounce.y));
+          vec2 uv=abs(fract((ceiling-vec2(21.,-66.7))/vec2(10.,6.71)+.5)-.5);
+          float tubes=(1.-smoothstep(.075,.198,uv.x))*(1.-smoothstep(.0,.083,uv.y));
+          float extent=(1.-smoothstep(15.6,17.,abs(ceiling.x-36.)))*(1.-smoothstep(17.1,18.1,abs(ceiling.y+83.48)));
+          outgoingLight+=vec3(.043,.054,.055)*film*tubes*extent*smoothstep(.03,.33,bounce.y);
+        }
         if(slab.x>18. && slab.y>-22.){
           vec3 n=inverseTransformDirection(normal,viewMatrix);
           vec3 sight=normalize(vec3(slab.x,.04,slab.y)-cameraPosition);
           vec3 reflected=reflect(sight,normalize(mix(vec3(0.,1.,0.),n,.48)));
           vec2 over=slab+reflected.xz*7.5/max(.02,reflected.y);
-          float silhouette=smoothstep(1.6,2.94,length(over-vec2(36.,0.)));
+          vec2 centre=slab-vec2(36.,0.);
+          float reach=-dot(centre,reflected.xz)/max(.01,dot(reflected.xz,reflected.xz));
+          float up=reflected.y*max(0.,reach);
+          vec2 column=abs(centre+reflected.xz*reach);
+          float span=max(.24,3.75-.132*up);
+          float silhouette=reach>0.?smoothstep(span*.61,span+.31,max(column.x,column.y)):1.;
           float glow=pow(1.-max(.0,-sight.y),3.);
-          outgoingLight+=vec3(.026,.048,.065)*(.25+film)*glow*silhouette;
+          float rim=1.-smoothstep(1.2,2.31,length(abs(over-vec2(36.,0.))-vec2(2.63)));
+          outgoingLight+=(vec3(.026,.048,.065)+stormFlash*vec3(.098,.15,.23))*(.25+film)*glow*(.2+.8*silhouette);
+          outgoingLight+=vec3(.108,.065,.034)*rim*film+vec3(.023,.032,.041)*stormFlash;
         }
         vec2 footprint=(slab+vec2(20.,104.))/vec2(76.,128.);
         outgoingLight*=texture2D(floorContact,footprint).r;
@@ -152,7 +189,7 @@ export function receivingMaterials() {
       #include <opaque_fragment>`);
   };
   const paint = (color, roughness, metalness) => new THREE.MeshStandardMaterial({color, roughness, metalness});
-  return {faces,enamel, oxide, pavement, timber, tread, plaster, tile, print, poster, archive, firebrick, brass, cast, cloth, skyMap,
+  return {storm,faces,enamel, oxide, pavement, timber, tread, plaster, tile, print, poster, archive, firebrick, brass, cast, cloth, skyMap,
     iron: paint(0x536267,.57,.37), worn: paint(0x939995,.38,.48),
     cable: paint(0x55534c,.55,.47), seal: paint(0x222a29,.88,.04),
     dial: paint(0xddd0a6,.74,.025), ochre: paint(0xbf9153,.7,.18),

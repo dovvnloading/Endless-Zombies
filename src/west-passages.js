@@ -178,7 +178,11 @@ function grippingHand(w,skin,nail,s){
 
 function sump(w){
   const a=w.receiving;
-  const skin=new THREE.MeshStandardMaterial({map:a.plaster.map,color:0xa9aa8b,roughness:.28,bumpMap:a.plaster.map,bumpScale:.004});
+  const skin=new THREE.MeshStandardMaterial({map:a.oxide.map,color:0xbfbdb2,roughness:.44,bumpMap:a.plaster.map,bumpScale:.004});
+  skin.onBeforeCompile=shader=>{
+    shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',
+      'diffuseColor.rgb*=vec3(.32,.35,.34)+texture2D(map,vMapUv).rgb*.47;');
+  };
   const nail=new THREE.MeshStandardMaterial({color:0x4e4937,roughness:.27});
   const hands=[];
   const marks=new Imprints();

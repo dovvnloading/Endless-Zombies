@@ -43,11 +43,15 @@ function membrane(w,x,z,side){
     const fade=Math.sin(t*Math.PI)*Math.sin(s*Math.PI);
     const thread=.006*Math.sin(47*u+5*h)+.0023*Math.cos(95*u-23*h);
     const fold=.01*Math.sin(58*Math.hypot(Math.abs(u)-.28,h))*fade;
-    const d=.087+thread+fade*(pressed?impression(u,h)+fold:.017*Math.cos(8*u-3*h));
-    return [side*d,h,-u*side,s,t*1.1,.91+thread*9];
+    const rise=pressed?impression(u,h):0;
+    const d=.087+thread+fade*(pressed?rise*1.26+fold:.017*Math.cos(8*u-3*h));
+    const shade=(ax,az,sx,sz)=>Math.exp(-(((u-ax)/sx)**2+((h-az)/sz)**2));
+    const socket=shade(-.069,.042,.047,.032)+shade(.069,.042,.047,.032)+shade(.005,-.098,.052,.066);
+    const pressure=pressed?Math.max(.098,.72+2.38*rise-1.21*socket):.81;
+    return [side*d,h,-u*side,s,t*1.1,pressure+thread*5];
   });
   const g=meshShape(false),face=meshShape(true);
-  for(const key of ['position','normal'])g.morphAttributes[key]=[face.attributes[key]];
+  for(const key of ['position','normal','color'])g.morphAttributes[key]=[face.attributes[key]];
   const screen=w._mesh(g,w.membrane,x,1.62,z);
   screen.userData.dynamic=true;
   screen.castShadow=false;
@@ -57,7 +61,12 @@ function membrane(w,x,z,side){
 export function buildArchivePassage(w){
   const a=w.receiving;
   const cloth=a.cloth.clone();
-  cloth.color.setHex(0xd5d6c7);
+  cloth.color.setHex(0xbeb9a1);
+  cloth.onBeforeCompile=shader=>{
+    shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',
+      'diffuseColor.rgb*=.47+.26*texture2D(map,vMapUv*2.46).g;');
+  };
+  cloth.bumpScale=.0014;
   cloth.vertexColors=true;
   cloth.roughness=.94;
   w.membrane=cloth;
@@ -87,6 +96,7 @@ export function buildArchivePassage(w){
       .062+.97*Math.exp(-v*22)+.09*Math.exp(-((v-.44)**2)*431)+.011*Math.cos(v*56+u),
       -1.46+v*2.58+.15*Math.sin(v*9),u*.55,v*4]);
     w._mesh(strip,w.vault.paper,x,0,z);
+    w._pipe([x,1.024,z-1.46],[x+.229*side,1.024,z-1.46],.032,a.brass);
   }
   stains.build(w);
   w.passageUpdates.push((route,reduced,x,z)=>{
