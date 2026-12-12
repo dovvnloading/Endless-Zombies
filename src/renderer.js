@@ -256,14 +256,14 @@ export class RenderEngine {
       r.setRenderTarget(target);
     }
   }
-  compileQuality(quality, signal, objects=[this.scene]) {
+  compileQuality(quality, signal) {
     const r=this.renderer, target=r.getRenderTarget();
     const cameraMask=this.camera.layers.mask, shadows=r.shadowMap.enabled;
     try{
       this.camera.layers.set(0);
       r.shadowMap.enabled=quality!=='low';
       r.setRenderTarget(this.sceneTarget);
-      return Promise.all(objects.map(object=>r.compileAsync(object,this.camera,this.scene,signal)));
+      return r.compileAsync(this.scene,this.camera,this.scene,signal);
     }finally{
       this.camera.layers.mask=cameraMask;
       r.shadowMap.enabled=shadows;

@@ -108,13 +108,34 @@ if(tile>=1. && tile<=4.){
   diffuseColor.rgb*=.52+.58*fleck+.22*irregular;
   diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.52,.46,.39),field.g*.65);
   diffuseColor.rgb+=vec3(.029,.025,.017)*field.b;
-  if(tile==0. && abs(vFinish.x-faceJoint-.5)>.65){
-    // Creases gather along the bias of a sleeve. They stay in joint space
-    // through the walking cycle and carry through to the clean setting.
-    float bias=vTissue.y*74.+sin(site.x*19.+vTissue.z*14.)*2.3+field.g*.49;
-    float fold=smoothstep(.24,1.,sin(bias))*(.4+.6*irregular);
-    diffuseColor.rgb*=.93-.33*fold;
-    relief-=.0029*fold*(1.-smoothstep(3.,8.,vViewPosition.z));
+  if(tile==0. && faceJoint>=0. && abs(vFinish.x-faceJoint-.5)>.65){
+    // Tension fans out from the armpit and waist. Cloth bunches at the
+    // ends of each limb, leaving the stretched centre relatively smooth.
+    float x=vTissue.x,y=vTissue.y;
+    float stain=smoothstep(.43,.75,field.g+.18*field.b);
+    float warp=(field.g-.37)*.011;
+    float crease,shade;
+    if(abs(vFinish.x-1.)<.25){
+      float side=abs(x+.014);
+      float tuck=abs(y-.047-.54*side+.27*x+warp);
+      float pull=abs(y-.102-.43*side-.14*x+warp);
+      float shoulder=abs(y-.34+.44*side+.15*x+warp);
+      float seam=abs(x+.016+warp*.42);
+      crease=(1.-smoothstep(.001,.016,min(tuck,pull)))*smoothstep(.02,.19,side);
+      crease+=.72*(1.-smoothstep(.0,.011,shoulder))*smoothstep(.09,.20,side);
+      crease+=.68*(1.-smoothstep(.001,.005,seam))*smoothstep(.1,.13,vTissue.z);
+      float collar=smoothstep(.217,.366,y-.52*side);
+      shade=.59*collar+.28*smoothstep(.163,.254,side);
+      stain=max(stain,collar*.74);
+    }else{
+      float bend=abs(y+.211+.36*x+warp);
+      float cuff=abs(y+.246-.16*x+.17*vTissue.z+warp);
+      crease=(1.-smoothstep(.0,.012,min(bend,cuff)))*smoothstep(.018,.069,abs(vTissue.z)+abs(x));
+      shade=.28*(1.-smoothstep(.01,.09,abs(y+.25)));
+    }
+    diffuseColor.rgb*=max(.19,.96-shade-.34*crease);
+    diffuseColor.rgb*=mix(vec3(1.),vec3(.34,.29,.25),stain);
+    relief-=(.0022*crease+.0009*stain)*(1.-smoothstep(3.,8.,vViewPosition.z));
   }
 }
 if(vOld.w>0. && showGore>.5){

@@ -304,11 +304,12 @@ function dress(a) {
     box('torso',.093,.442,-.215,.015,.307,.015,steel,{rz:-.09});
     box('torso',-.121,.071,.17,.095,.145,.055,black,dull);
   } else if (role==='stoker') {
-    course('torso',0,.111,.024,.386*w,.319,.272,0x67503a);
-    box('torso',0,.317,.14,.247,.102,.045,leather);
+    course('torso',0,.111,.024,.386*w,.319,.272,0x544635);
+    box('torso',0,.268,.141,.223,.079,.041,leather,{contour:'band'});
     box('pelvis',0,-.112,.133,.29,.247,.042,0x594436);
     strap(-.138,-.24,0x8f7456); strap(.138,.24,0x8f7456);
     for(const s of [-1,1]){
+      box('torso',s*.098,.28,.164,.018,.011,.018,buckle,{rx:Math.PI/2,contour:'lens',finish:.48});
       box('head',s*.066,.211,.101,.092,.042,.070,leather,{gear:1,contour:'lens',rx:Math.PI/2});
       box('head',s*.066,.211,.122,.069,.015,.053,0x34403d,{gear:1,finish:.28,contour:'lens',rx:Math.PI/2});
     }
@@ -337,8 +338,9 @@ function dress(a) {
     course('pelvis',0,.076,0,.387*w,.043,.265,leather);
     box('pelvis',.006,.075,.144,.067,.043,.015,buckle,dull);
   }
-  for(const s of [-1,1]) box('torso',s*.082,.314,.135,.089,.099,.023,shade,{rz:s*-.49});
-  for(let j=0;j<3;j++) box('torso',.011,.084+j*.074,.154,.015,.016,.011,buckle,dull);
+  course('torso',0,.362,.003,.225,.063,.203,shade).section.kind='wrist';
+  for(const s of [-1,1]) box('torso',s*.074,.315,.123,.075,.112,.038,shade,{rz:s*-.49,contour:'palm'});
+  for(let j=0;j<3;j++) box('torso',.011,.084+j*.074,.15,.016,.011,.016,buckle,{...dull,rx:Math.PI/2,contour:'lens'});
   if(m.type==='brute') {
     course('torso',0,.164,.042,.46,.35,.286,0x4b5652);
     for(const s of [-1,1]) {
@@ -398,10 +400,12 @@ function trauma(a) {
     m.eyes = m.eyes.filter(e=>Math.sign(e.x)!==s);
   }
   if(has('openRibs') || m.type==='crawler') {
-    box('torso',s*.078,.162,.179,.213,.242,.031,deep,{...exposed,rz:s*.09});
+    box('torso',s*.078,.162,.147,.203,.236,.058,deep,{...exposed,rz:s*.09});
     for(let j=0;j<4;j++){
-      box('torso',s*.095,.072+j*.05,.201,.149-j*.009,.017,.019,j%2?boneWhite:tendon,{...rag,rz:s*(.17+j*.017)});
-      box('torso',s*.177,.078+j*.048,.18,.046,.022,.044,m.uniform[1],{rz:-s*.44});
+      const y=.088+j*.043;
+      box('torso',s*.091,y,.171-Math.abs(1.5-j)*.005,.139-j*.012,.014,.016,j%2?boneWhite:tendon,
+        {...rag,rz:s*(.21+j*.036),rx:Math.PI/2});
+      box('torso',s*.161,y+.018,.148,.042,.021,.047,m.uniform[1],{rz:-s*.44,contour:'tissue'});
     }
   }
   if(has('neckBite') || m.type==='crawler'){

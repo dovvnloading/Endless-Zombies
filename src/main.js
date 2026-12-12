@@ -162,7 +162,6 @@ function startRun(){
   resetFrameTiming();
   announce('KALTVAR / CONTAINMENT LOST','STAY ALIVE.','Find supplies. Restore the generator. Outlast the signal.',3);
   requestCapture();
-  prepareQuality(settings.quality,{deferredOnly:true});
 }
 
 function pauseRun(){
@@ -362,9 +361,12 @@ async function prepareCombatEffects(){
 }
 const qualityWarmups=new Map();
 const shaderVariant=quality=>quality==='low'?'performance':'shadowed';
-function prepareQuality(quality,{deferredOnly=false}={}){
-  const variant=shaderVariant(quality), key=deferredOnly?`${variant}-deferred`:variant;
-  const existing=qualityWarmups.get(variant)??qualityWarmups.get(key);
+// Prepare the selected preset before entering play. The initial view misses
+// materials behind the player, so include the whole scene in the program
+// pass. This neither draws it nor uploads the distant vault textures.
+function prepareQuality(quality){
+  const key=shaderVariant(quality);
+  const existing=qualityWarmups.get(key);
   if(existing)return existing;
   const controller=new AbortController(), {signal}=controller;
   const job={controller,ready:false};
@@ -374,10 +376,9 @@ function prepareQuality(quality,{deferredOnly=false}={}){
     await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
     if(signal.aborted)return false;
     let compiling;
-    const detach=deferredOnly?null:actors.warmup(sim.player);
-    const objects=deferredOnly?[world.vaultGroup,world.graffitiSign]:[engine.scene];
-    try{compiling=world.withQualityShaders(quality,()=>engine.compileQuality(quality,signal,objects));}
-    finally{detach?.();}
+    const detach=actors.warmup(sim.player);
+    try{compiling=world.withQualityShaders(quality,()=>engine.compileQuality(quality,signal));}
+    finally{detach();}
     await compiling;
     job.ready=!signal.aborted;
     return job.ready;
@@ -459,7 +460,6 @@ function bindSettings(){
         }
       }
       settings.quality=quality;apply();
-      if(ready&&!graphicsLost&&quality!=='low')prepareQuality('low');
     });
   }
   for(const key of ['brightness','volume','musicVolume','sensitivity']){
@@ -618,7 +618,7 @@ function bindDesktop(){
         world?.resetDistantSurfacePreparation();
         if(ready&&!engine.contextLost){
           bakeStaticShadows();engine.render(renderTime,damage*(settings.reducedMotion?.3:1));
-          await prepareCombatEffects();
+          await Promise.all([prepareCombatEffects(),prepareQuality(settings.quality).done]);
         }
         if(generation!==graphicsGeneration||engine.contextLost)return;
         if(ready&&engine.resize()){
@@ -630,8 +630,6 @@ function bindDesktop(){
         hide('error-screen');queueFrame();
         if(mode==='menu'&&menuAudio&&!document.hidden)audio?.setPaused(false);
         finishGraphicsRecovery();
-        if(ready&&mode==='paused')prepareQuality(settings.quality,{deferredOnly:true});
-        if(ready&&settings.quality!=='low')prepareQuality('low');
       }catch(error){showError(error);}
     });
   });
@@ -840,7 +838,7 @@ async function boot(){
       try{bakeStaticShadows();engine.render(0,0);}finally{finishWarmup();weaponView.setVisible(false);}
       if(engine.contextLost)continue;
       byId('load-status').textContent='Preparing combat effects…';
-      await prepareCombatEffects();
+      await Promise.all([prepareCombatEffects(),prepareQuality(settings.quality).done]);
       if(!graphicsLost&&!engine.contextLost&&engine.frameReady)break;
     }
     if(mode==='error')return;
@@ -848,7 +846,6 @@ async function boot(){
     byId('start-label').textContent='Enter the bunker';byId('load-status').textContent=isTouch?'SOLO SURVIVAL · TOUCH CONTROLS':'SOLO SURVIVAL · ENDLESS ROUNDS';
     if(debugReadout)debugReadout.textContent='Renderer ready';
     last=performance.now();queueFrame();
-    if(settings.quality!=='low')prepareQuality('low');
   }catch(error){showError(error);}
 }
 
