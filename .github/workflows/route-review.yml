@@ -2,6 +2,9 @@ name: Render route stills
 on:
   workflow_dispatch:
     inputs:
+      passages:
+        type: boolean
+        default: false
       district:
         type: boolean
         default: false
@@ -14,7 +17,7 @@ permissions:
   contents: read
 jobs:
   routes:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[route-review]') || contains(github.event.head_commit.message, '[district-review]') || contains(github.event.head_commit.message, '[district-bake]') || contains(github.event.head_commit.message, '[play-check]')
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[route-review]') || contains(github.event.head_commit.message, '[district-review]') || contains(github.event.head_commit.message, '[district-bake]') || contains(github.event.head_commit.message, '[passage-bake]') || contains(github.event.head_commit.message, '[play-check]') || contains(github.event.head_commit.message, '[passage-review]')
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -26,14 +29,14 @@ jobs:
           node-version: '20'
       - run: npm install --ignore-scripts --no-save --package-lock=false --no-audit --no-fund playwright-core@1.56.1
       - name: Bake expanded lighting and contact fields
-        if: inputs.bake || contains(github.event.head_commit.message, '[district-bake]')
+        if: inputs.bake || contains(github.event.head_commit.message, '[district-bake]') || contains(github.event.head_commit.message, '[passage-bake]')
         run: |
           python3 -m pip install --disable-pip-version-check Pillow==11.3.0
           node scripts/bake-contact.mjs
           python3 -c "from PIL import Image; Image.frombytes('L',(2432,4096),open('contact.raw','rb').read()).save('assets/bunker-materials/contact.png',optimize=True)"
           node scripts/bake-bunker.mjs
       - uses: actions/upload-artifact@v4
-        if: inputs.bake || contains(github.event.head_commit.message, '[district-bake]')
+        if: inputs.bake || contains(github.event.head_commit.message, '[district-bake]') || contains(github.event.head_commit.message, '[passage-bake]')
         with:
           name: district-light
           path: |
@@ -43,14 +46,17 @@ jobs:
           retention-days: 2
       - name: Render in one browser on the runner
         env:
+          PASSAGES: ${{ inputs.passages || contains(github.event.head_commit.message, '[passage-review]') || contains(github.event.head_commit.message, '[passage-bake]') }}
           PLAY: ${{ contains(github.event.head_commit.message, '[play-check]') }}
-          DISTRICT: ${{ inputs.district || inputs.bake || contains(github.event.head_commit.message, '[district-review]') || contains(github.event.head_commit.message, '[district-bake]') }}
+          DISTRICT: ${{ inputs.district || inputs.bake || contains(github.event.head_commit.message, '[district-review]') || contains(github.event.head_commit.message, '[district-bake]') || contains(github.event.head_commit.message, '[passage-bake]') }}
         run: |
           python3 -m http.server 8796 --bind 127.0.0.1 >"$RUNNER_TEMP/routes.log" 2>&1 &
           server=$!
           trap 'kill "$server"' EXIT
           if [ "$PLAY" = true ]; then
             node scripts/render-routes.mjs --play
+          elif [ "$PASSAGES" = true ]; then
+            node scripts/render-routes.mjs --passages
           elif [ "$DISTRICT" = true ]; then
             node scripts/render-routes.mjs --district
           else

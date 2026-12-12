@@ -55,14 +55,16 @@ try{
 }
 
 async function inspect(page){
-  const district=process.argv.includes('--district');
-  await page.goto('http://127.0.0.1:8796/scripts/sector-review.html?'+(district?'district':'routes'));
+  const district=process.argv.includes('--district'),passages=process.argv.includes('--passages');
+  await page.goto('http://127.0.0.1:8796/scripts/sector-review.html?'+(passages?'passages':district?'district':'routes'));
   await page.getByRole('button',{name:'Render High preview'}).click();
   const status=page.locator('output');
   const results=[];
-  const views=district?['Lock','Relay','Intake','Steam','Crossing','Theatre','Office','Beds','Isolation','Platform',
+  if(passages)await page.locator('nav button[data-view]').first().waitFor({timeout:240000});
+  const views=passages?await page.locator('nav button[data-view]').allTextContents():district?['Lock','Relay','Intake','Steam','Crossing','Theatre','Office','Beds','Isolation','Platform',
     'Coaches','Signal','Tunnel','Court','Mast','Storm','ReturnGate']:
     ['Stores','Sacks','Window','Pier','Roof','Cable','Return','Outlet','Screen','Aisle','Signalman','Contact'];
+  if(!views.length)throw Error('No review frames registered');
   for(const name of views){
     if(name!==views[0])await page.getByRole('button',{name,exact:true}).click();
     await page.waitForFunction(view=>document.querySelector('output').textContent.startsWith(view+' · '),name,

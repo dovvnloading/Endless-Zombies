@@ -14,8 +14,21 @@ button[aria-pressed=true] { color:#ffc16e }
 <script type="module">
 // A single stationary frame on request. Use the production camera, post,
 // light rig, station states and shadow bake without running a second game.
-const district=location.search.includes('district');
-const views=district?[
+const passages=location.search.includes('passages');
+const district=passages||location.search.includes('district');
+const views=passages?[
+  ['Aprons',-.7,1.1,-5.18,-6.6,3.31,0],['Hooks',-7.5,-2,-6,-6,3.04,0],
+  ['Receiver',3.77,-27.2,5.02,-35.65,3,1],['Wire',-10.91,-25.54,-10,-36,2.5,1],
+  ['Weir',2.72,-52,-2.4,-53.2,.77,2],['Deep',-5.1,-51.94,-5,-53.56,.25,2],
+  ['Muffling',10.64,-71.87,8,-76,1.66,3],['Impression',10.7,-75.26,8,-75.26,1.68,3],
+  ['Porters',20.42,-86.4,26.5,-79.5,1.45,4],['Shroud',24.97,-81.52,23.55,-84,1.25,4],
+  ['Transfers',26.41,-77.9,23.54,-63,1.86,4],['Dispensary',41.76,-68.26,29,-68,2.52,4],
+  ['Baggage',26.8,-55.4,24,-53,1,5],['Cinders',36.36,-49,31,-41,1.24,5],
+  ['Concourse',26.73,-40,35.92,-30.86,2.2,5],['Spur',19.62,-30.74,11,-29.8,1.69,5],
+  ['Underpass',10.86,-29.36,19.01,-30.56,1.6,5],
+  ['Stormfront',24.3,-18.7,46,5,5.85,6],['Perimeter',42,-1.8,52.9,11,3.9,6],
+  ['Squall',36.25,7.4,28,21,6.6,6],['Breakers',30.7,-6.5,25,-11,1.2,6],
+]:district?[
   ['Lock',1,-15,0,-22,2.35,0],['Relay',.7,-24.5,0,-29.4,1.84,1],
   ['Intake',-10.5,-43,-12,-48,1.7,2],['Steam',4.5,-51.61,-7,-52,.87,3],['Crossing',12.22,-84.2,20.7,-86.8,2,4],
   ['Theatre',37,-71,36,-81,2.5,4],['Office',32.53,-82.42,31,-87.16,1.59,4],
@@ -109,7 +122,11 @@ try{
   }
   // Preparation uses the same asynchronous shader path as the live menu.
   await world.withQualityShaders('high',()=>engine.compileQuality('high'));
-  views.forEach(([name],i)=>buttons.push(button(name,()=>current=i)));
+  views.forEach(([name],i)=>{
+    const b=button(name,()=>current=i);
+    b.dataset.view=name;
+    buttons.push(b);
+  });
   const light=button('Torch',()=>torch=!torch), supply=button('Power',()=>power=!power);
   window.onresize=()=>{engine.resize();draw();};
   draw();
