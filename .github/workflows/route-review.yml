@@ -60,7 +60,7 @@ jobs:
           node-version: '20'
       - name: Verify passage events and geometry in sequence
         if: inputs.passages || inputs.views || contains(github.event.head_commit.message, '[passage-review]')
-        run: node --test --test-concurrency=1 tests/passage-*.test.js tests/signal-route.test.js
+        run: node --test --test-concurrency=1 tests/passage-*.test.js tests/signal-route.test.js tests/*lighting.test.js tests/darkness.test.js tests/bunker-finish.test.js
       - run: npm install --ignore-scripts --no-save --package-lock=false --no-audit --no-fund playwright-core@1.56.1
         if: env.LIGHT_ONLY != 'true'
       - name: Bake expanded lighting and contact fields
@@ -86,6 +86,7 @@ jobs:
           PASSAGES: ${{ inputs.passages || contains(github.event.head_commit.message, '[passage-review]') || contains(github.event.head_commit.message, '[passage-bake]') }}
           PLAY: ${{ contains(github.event.head_commit.message, '[play-check]') }}
           PASSAGE_VIEWS: ${{ inputs.views }}
+          MEASURE_LIGHTS: ${{ contains(github.event.head_commit.message, '[measure-lights]') }}
           DISTRICT: ${{ inputs.district || inputs.bake || contains(github.event.head_commit.message, '[district-review]') || contains(github.event.head_commit.message, '[district-bake]') || contains(github.event.head_commit.message, '[passage-bake]') }}
         run: |
           python3 -m http.server 8796 --bind 127.0.0.1 >"$RUNNER_TEMP/routes.log" 2>&1 &

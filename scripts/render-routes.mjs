@@ -60,6 +60,7 @@ async function inspect(page){
   const selected=passages?[...new Set((process.env.PASSAGE_VIEWS||'').split(',').map(v=>v.trim()).filter(Boolean))]:[];
   const query=new URLSearchParams(passages?'passages':district?'district':'routes');
   if(selected.length)query.set('first',selected[0]);
+  if(process.env.MEASURE_LIGHTS==='true')query.set('lighting','true');
   await page.goto('http://127.0.0.1:8796/scripts/sector-review.html?'+query);
   await page.getByRole('button',{name:'Render High preview'}).click();
   const status=page.locator('output');
@@ -69,6 +70,11 @@ async function inspect(page){
       undefined,{timeout:240000});
     const problem=await page.locator('body').getAttribute('data-error');
     if(problem)throw Error(problem);
+    const lighting=await page.locator('body').getAttribute('data-lighting');
+    if(lighting){
+      console.log('Shadow comparison',lighting);
+      await writeFile(folder+'/lighting.json',lighting+'\n');
+    }
   }
   const views=passages?await page.locator('nav button[data-view]').allTextContents():district?['Lock','Relay','Intake','Steam','Crossing','Theatre','Office','Beds','Isolation','Platform',
     'Coaches','Signal','Tunnel','Court','Mast','Storm','ReturnGate']:

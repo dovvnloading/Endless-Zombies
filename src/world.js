@@ -1120,6 +1120,10 @@ export class BunkerWorld {
       const powered = p.powered ? (power ? 1 : 0.38) : (power ? 1 : .67);
       const pulse = reducedMotion ? 1 : 0.96 + Math.sin(time * 3.5 + p.phase) * 0.035;
       p.light.intensity = p.intensity * powered * pulse;
+      if(this.fixedField?.enabled.value){
+        const {flux}=this.fixedField,k=p.fluxIndex,c=p.light.color;
+        flux[k]=c.r*p.light.intensity;flux[k+1]=c.g*p.light.intensity;flux[k+2]=c.b*p.light.intensity;
+      }
       if (p.glow) p.glow.material.opacity = 0.45 * Math.min(powered, 1.3);
     }
     if(!reducedMotion)this.air.time.value+=dt;
@@ -1160,6 +1164,7 @@ export class BunkerWorld {
   }
 
   shadowLights() {
+    if(this.fixedField?.enabled.value)return [this.fireLight,this.moon];
     return [this.fireLight, ...this.practicals.map(p => p.light), this.moon, this.receivingSkylight].filter(Boolean);
   }
 
@@ -1212,8 +1217,10 @@ export class BunkerWorld {
     this.emberCount = low ? 45 : medium ? 85 : 140;
     if (this.dust) this.dust.geometry.setDrawRange(0, this.dustCount);
     if (this.embers) this.embers.geometry.setDrawRange(0, this.emberCount);
-    // Cache stationary light occlusion while intensity flickers. Performance skips these maps.
-    for (const light of [this.fireLight, ...(this.practicals || []).map(p => p.light)]) {
+    // The furnace retains its cubemap. Native fixture maps are a fallback
+    // for an unavailable sheet. Never allocate them on the baked path.
+    const baked=this.fixedField?.enabled.value;
+    for (const light of baked?[this.fireLight]:[this.fireLight, ...(this.practicals || []).map(p => p.light)]) {
       if (!light) continue;
       light.layers.enable(2);
       light.shadow.mapSize.set(256, 256);
@@ -1228,7 +1235,7 @@ export class BunkerWorld {
       this.moon.shadow.needsUpdate=!low&&(!this.moon.shadow.map||!!this.moonWasOccupied);
       this.moonWasOccupied=false;
     }
-    if (this.receivingSkylight) {
+    if (this.receivingSkylight&&!baked) {
       this.receivingSkylight.shadow.needsUpdate = !low && !this.receivingSkylight.shadow.map;
     }
     if (low) this.releaseShadowMaps();

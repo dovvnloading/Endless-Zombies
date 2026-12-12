@@ -1,5 +1,6 @@
 import * as THREE from '../vendor/three.module.js';
 import { probes as grid } from './irradiance-grid.js';
+import { bindFixedLamps,installFixedLamps } from './fixed-lighting.js';
 
 // XZ slices use half-texel clamps. In particular, interpolation near the
 // pump room wall must never sample a different elevation in the next tile.
@@ -42,11 +43,11 @@ const indirect=`
   vec4 bounced=indirectLight(cell);
   // Retain the dark valleys in the finish under a close, bright lamp.
   float hotSpot=max(0.,dot(outgoingLight,vec3(.21,.72,.07))-.24);
-  outgoingLight*=mix(.31,1.,bounced.a)/(1.+hotSpot*.69);
+  outgoingLight*=bounced.a/(1.+hotSpot*.69);
   float grazing=1.-abs(dot(normal,normalize(vViewPosition)));
   float gloss=metalnessFactor*(1.-roughnessFactor);
   vec3 sheen=vec3(.32+grazing*grazing)*gloss;
-  outgoingLight+=(diffuseColor.rgb+sheen)*bounced.rgb*(.26+.74*bounced.a);
+  outgoingLight+=(diffuseColor.rgb+sheen)*bounced.rgb;
 `;
 
 // Standard instanced unit boxes normally stretch one entire texture over
@@ -114,6 +115,7 @@ export function installBounce(material,map,oxide,scale=0) {
 }
 
 export function lightBunker(world){
+  world.fixedField=installFixedLamps(world);
   const map=new THREE.TextureLoader().load(new URL('../assets/bunker-materials/return.png',import.meta.url).href);
   map.flipY=false;map.generateMipmaps=false;map.minFilter=map.magFilter=THREE.LinearFilter;
   const a=world.receiving,m=world.mat;
@@ -128,9 +130,10 @@ export function lightBunker(world){
   const visited=new Set();
   world.root.traverse(obj=>{
     const mat=obj.material;
-    if(!mat?.isMeshStandardMaterial||mat.transparent||visited.has(mat)||!mat.fog)return;
+    if(!mat?.isMeshStandardMaterial||visited.has(mat))return;
     visited.add(mat);
-    installBounce(mat,map,a.oxide.map,sheets.has(mat)?scales.get(mat):0);
+    if(!mat.transparent&&mat.fog)installBounce(mat,map,a.oxide.map,sheets.has(mat)?scales.get(mat):0);
+    bindFixedLamps(world.scene,mat);
   });
   return map;
 }
