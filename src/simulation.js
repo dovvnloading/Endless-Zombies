@@ -1,5 +1,7 @@
 /* ENDLESS / DEAD SIGNAL — original game systems, AGPL-3.0. */
 import { VAULT } from './vault-layout.js';
+import { waveBudget, ALIVE_CAP } from './horde-plan.js';
+import { rankIngress } from './wave-director.js';
 import { INTELLIGENCE_ROUND, MAX_CUTOFFS, SIGNAL_TELL, eliteForSlot, cutoffForecast, routeLength, commitmentValid, anticipateSwipe, concealGoal, signalRecipients, receiveSignal } from './advanced-infected.js';
 import { DIRECTOR_ROUND, AUTHORED_DIRECTOR_ROUND, WaveDirector, AuthoredWaveDirector, FIRST_DELAY, encounterForRound, encounterPressure } from './wave-director.js';
 import { HordeTactics, WARDEN_SIGNAL_TIME, WARDEN_RANGE } from './horde-tactics.js';
@@ -83,10 +85,14 @@ function surfaceRay(p, d, box, limit) {
 }
 
 function waveSpecies(round, slot, roll, enemies) {
-  if (round <= 1) return slot === 2 ? 'crawler' : 'shambler';
+  if (round <= 1) {
+    if (slot === 2) return 'crawler';
+    return slot === 1 || slot === 6 || slot === 11 ? 'runner' : 'shambler';
+  }
   const living = type => enemies.filter(e => !e.dead && e.type === type).length;
   if (round === 2 && slot === 2) return 'k9';
   if (round === 3 && slot === 1) return 'mutant';
+  if (round <= 4 && slot % 6 === 5) return 'runner';
   if (round >= 4 && roll < .12 && living('brute') < 2) return 'brute';
   if (round >= 3 && roll >= .12 && roll < .23 && living('mutant') < 2) return 'mutant';
   if (roll >= .23 && roll < .35 && living('k9') < 3) return 'k9';
@@ -355,6 +361,7 @@ export class Simulation {
     this.enemies = []; this.projectiles = []; this.pickups = [];
     this._director=null;this._specials=null;this._runDirectorSeed=this.directorSeed;
     this.waveSlot = 0; this.walkerCount = 0; this.wardrobeOffset = null;
+    this._ingress = [];
     this._playerVelocity = {x:0,z:0}; this._interceptors = new Set(); this._roleTimer = 0;
     this._tacticalRoutes = new Map(); this._attackStartGap = 0;this._attackCursorId=null;
     this._noises=[];this._senseTime=0;this._noiseSerial=0;this._footstepDistance=0;this._callGap=0;
@@ -506,7 +513,7 @@ export class Simulation {
         this.spawnTimer=schedule.timer;
         if(this.unspawned>0&&schedule.warning)this._emit('hordewarning',{round:this.round,horde:director.view(this.waveSlot,this.spawnTimer,aliveCount),reason:schedule.warning});
       }else this.spawnTimer-=dt;
-      if (this.unspawned > 0 && aliveCount < 30 && this.spawnTimer <= 0 && (!director||director.ready(dt))) {
+      if (this.unspawned > 0 && aliveCount < ALIVE_CAP && this.spawnTimer <= 0 && (!director||director.ready(dt))) {
         if (!this._spawnEnemy(true)) {
           // Never count a rejected spawn as a defeated enemy. Retry without a tight loop.
           this.spawnTimer = director?director.reject():0.5;
@@ -532,7 +539,8 @@ export class Simulation {
     this._interceptors.clear(); this._roleTimer = 0;
     this._tacticalRoutes.clear(); this._attackStartGap = 0;this._attackCursorId=null;
     this._noises.length=0;this._footstepDistance=0;this._callGap=0;
-    this.phase = 'wave'; this.unspawned = Math.min(60, 6 + (this.round - 1) * 3);
+    this._ingress.length = 0;
+    this.phase = 'wave'; this.unspawned = waveBudget(this.round);
     this.remaining = this.unspawned; this.spawnTimer = 0.6;
     const authored=this.directorEnabled&&this.authoredEncounters&&this.round>=AUTHORED_DIRECTOR_ROUND;
     if(authored&&this._runDirectorSeed==null)this._runDirectorSeed=(this.random()*4294967296)>>>0;
@@ -615,11 +623,17 @@ export class Simulation {
         !this._blastClear(this.player, { ...p, y:profile.height*.82 });
     });
     if (concealed.length) points = concealed;
-    const safe = this._director?this._director.selectSpawn(points,this.player,spawnRoll,p=>{
+    const routeDistance=p=>{
       if(this._pathOpen(p,this.player,radius))return distance(p,this.player);
       const nav=this._navigation[radius>.32?1:0],value=nav.flow[this._cell(p.x,p.z)];
       return value>=0?Math.max(distance(p,this.player),value*this._cellSize):distance(p,this.player)*1.5;
-    }):points[Math.min(points.length - 1, Math.floor(spawnRoll * points.length))];
+    };
+    const safe = this._director ? this._director.selectSpawn(points,this.player,spawnRoll,routeDistance)
+      : rankIngress(points,this.player,spawnRoll,routeDistance,this._ingress,profile.speed>2?13:9);
+    if(!this._director){
+      this._ingress.push({x:safe.x,z:safe.z});
+      if(this._ingress.length>3)this._ingress.shift();
+    }
     const maxHealth = Math.round(profile.health * (1 + Math.min(20, this.round - 1) * 0.12));
     const id = ++this._serial, appearanceSeed = (this.random()*4294967296)^Math.imul(id,0x9e3779b1);
     this._runDirectorSeed??=appearanceSeed>>>0;
@@ -637,16 +651,18 @@ export class Simulation {
     }
     if(milestone){this._director.horde.assignWarden(this.waveSlot,enemy);if(enemy.warden)enemy.variant='warden';}
     this.waveSlot++;
-    const closeArrival=this.phase==='wave'&&distance(safe,this.player)<=5&&
-      (this._director instanceof AuthoredWaveDirector||this.round>=TACTICAL_ROUND);
+    const closeArrival=this.phase==='wave'&&distance(safe,this.player)<=5;
     enemy.arrival = this.phase === 'wave' && (!concealed.length ||closeArrival) ? 0.65 : 0;
     enemy.y = enemy.arrival ? -enemy.height-.2 : 0;
     if(closeArrival&&type==='k9')enemy.specialCooldown=1.4;
     this.enemies.push(enemy);
     if(scheduled){
       this.unspawned--;this._syncRemaining();
-      this.spawnTimer=this._director?this._director.accept(enemy,this.enemies,this.player,
-        e=>!(this.vault.pulse>0&&e.z<VAULT.join)&&this._lineOpen(e,this.player,.05)):Math.max(.28,1.15-this.round*.055);
+      if(this._director) this.spawnTimer=this._director.accept(enemy,this.enemies,this.player,
+        e=>!(this.vault.pulse>0&&e.z<VAULT.join)&&this._lineOpen(e,this.player,.05));
+      else if(this.round<AUTHORED_DIRECTOR_ROUND)
+        this.spawnTimer=this.waveSlot%6===0 ? FIRST_DELAY : .58-.04*this.round;
+      else this.spawnTimer=Math.max(.28,1.15-this.round*.055);
     }
     this._emit('spawn', { enemy, id: enemy.id, x: enemy.x, z: enemy.z,closeArrival });
     return enemy;

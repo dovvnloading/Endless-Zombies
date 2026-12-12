@@ -3,12 +3,8 @@ import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three.module.js';
 import { ActorSystem } from '../src/actors.js';
 import { Simulation } from '../src/simulation.js';
-import { BunkerWorld, createBunkerLayout } from '../src/world.js';
-import { buildNorthWing } from '../src/north-wing.js';
-import { buildListeningVault } from '../src/listening-vault.js';
-import { buildWaterworks } from '../src/waterworks.js';
-import { buildServiceBays } from '../src/service-bays.js';
-import { buildReceivingHall } from '../src/receiving-hall.js';
+import { BunkerWorld } from '../src/world.js';
+import { productionMap } from '../scripts/bunker-fixture.mjs';
 
 function create(world = {}, random = () => 0.5) {
   const events = [];
@@ -25,22 +21,6 @@ function advance(sim, seconds) {
 function projectile(sim, overrides) {
   const g = { id: 99, x: 0, y: 1.5, z: 0, vx: 0, vy: 0, vz: 0, life: 2.1, age: 0, ...overrides };
   sim.projectiles.push(g); return g;
-}
-function productionMap() {
-  const world = Object.create(BunkerWorld.prototype);
-  world.collision = createBunkerLayout();
-  world.mat = {}; world.random = () => 0.5; world.root = { add() {} };
-  world._box = world._pipe = world._sign = world._stationMarker = () => {};
-  world._mesh = () => new THREE.Object3D();
-  for (const build of ['_architecture', '_furnace', '_industrial', '_props', '_stations']) world[build]();
-  world.receiving = {};
-  buildNorthWing(world);
-  buildWaterworks(world);
-  world.vault={};
-  buildListeningVault(world);
-  buildServiceBays(world);
-  buildReceivingHall(world);
-  return world.collision;
 }
 
 test('all authored bunker spawn anchors have brute clearance and a pursuit route; every station is reachable', () => {

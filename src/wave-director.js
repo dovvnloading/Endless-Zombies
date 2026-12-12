@@ -33,6 +33,26 @@ function mix32(n){
   n=Math.imul(n^(n>>>15),0x846ca68b);
   return (n^(n>>>16))>>>0;
 }
+// Both schedulers use the same cleared, concealed candidates. An expensive
+// detour should never win just because the next doorway was used recently.
+export function rankIngress(points,player,roll,routeDistance,recent,target=12){
+  if(points.length<2)return points[0];
+  const ranked=points.map((p,index)=>{
+    const d=routeDistance(p),bearing=Math.atan2(p.z-player.z,p.x-player.x);
+    let repeat=0;
+    for(const old of recent){
+      const delta=bearing-Math.atan2(old.z-player.z,old.x-player.x);
+      repeat+=Math.max(0,Math.cos(delta))*.9+Math.max(0,1-distance(old,p)/4)*1.7;
+    }
+    // Path length is a soft preference: do not cluster enemies near the
+    // player just because a much farther anchor is also legal.
+    const travel=Number.isFinite(d)?Math.min(30,Math.abs(d-target)*.32):5;
+    return {p,index,score:travel+repeat};
+  }).sort((a,b)=>a.score-b.score||a.index-b.index);
+  const best=ranked[0].score,shortlist=ranked.filter(r=>r.score<=best+.75).slice(0,3);
+  return shortlist[Math.min(shortlist.length-1,Math.floor(clamp(roll,0,.999999)*shortlist.length))].p;
+}
+
 export class WaveDirector{
   constructor(round,budget,seed=0){
     this.round=round;this.budget=budget;
@@ -100,21 +120,7 @@ export class WaveDirector{
   // concealment/clearance. Favor plausible nearby routes and diversify recent
   // approach directions within those constraints.
   selectSpawn(points,player,roll,routeDistance){
-    if(points.length<2)return points[0];
-    const ranked=points.map((p,index)=>{
-      const d=routeDistance(p),bearing=Math.atan2(p.z-player.z,p.x-player.x);
-      let repeat=0;
-      for(const old of this.recent){
-        const delta=bearing-Math.atan2(old.z-player.z,old.x-player.x);
-        repeat+=Math.max(0,Math.cos(delta))*.9+Math.max(0,1-distance(old,p)/4)*1.7;
-      }
-      // Path length is a soft preference: do not cluster enemies near the
-      // player just because a much farther anchor is also legal.
-      const travel=Number.isFinite(d)?Math.min(30,Math.abs(d-12)*.15):5;
-      return {p,index,score:travel+repeat};
-    }).sort((a,b)=>a.score-b.score||a.index-b.index);
-    const best=ranked[0].score,shortlist=ranked.filter(r=>r.score<=best+.75).slice(0,3);
-    return shortlist[Math.min(shortlist.length-1,Math.floor(clamp(roll,0,.999999)*shortlist.length))].p;
+    return rankIngress(points,player,roll,routeDistance,this.recent);
   }
   snapshot(){
     return {id:this.profile.id,label:this.profile.label,phase:this.phase,group:this.group+1,

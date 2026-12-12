@@ -32,6 +32,10 @@ const PROFILES = [
 export const WARNING_SECONDS = 1.25;
 export const FIRST_DELAY = 1.4;
 export const ALIVE_CAP = 30;
+// Two opening packs, then another four-contact squad per round.
+export function waveBudget(round) {
+  return Math.min(2 * ALIVE_CAP, 12 + (round - 1) * 4);
+}
 export const SAFE_ARRIVAL_DISTANCE = 5;
 const RECOVERY_SECONDS = 1.2;
 const SPECIES_CAPS = Object.freeze({ k9:3, mutant:2, brute:2 });
@@ -74,7 +78,7 @@ export function createWavePlan(round, seed = 0) {
   seed >>>= 0;
   const profile = profileForRound(round,seed);
   if (!profile) return null;
-  const total = Math.min(60, 6 + (round-1)*3);
+  const total = waveBudget(round);
   // Retain distinguishable rhythms even when legacy cadence reaches its cap.
   const cadence = Math.max(profile.minCadence,(1.15-round*.055)*profile.pace);
   const order = profile.squads.map((_,i)=>i);

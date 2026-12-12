@@ -23,20 +23,20 @@ function advance(sim, seconds) {
   for(let t=0;t<seconds-1e-8;t+=.04) sim.update(Math.min(.04,seconds-t));
 }
 
-test('rounds 1–4 retain legacy schedules and later plans are finite, deterministic and distinct', () => {
+test('opening packs grow into finite, deterministic and distinct directed waves', () => {
   for(let round=1;round<=4;round++){
     assert.equal(createWavePlan(round),null);
     const {sim,events}=fixture(round);
     assert.equal(sim._director,null);
     assert.equal(sim.spawnTimer,.6);
-    assert.equal(sim.unspawned,6+3*(round-1));
+    assert.equal(sim.unspawned,12+4*(round-1));
     assert.equal(events.at(-1).horde,undefined);
   }
   assert.deepEqual([5,6,7].map(r=>encounterForRound(r).id),['hunt','breach','frequency']);
   for(let round=5;round<=500;round++){
     const plan=createWavePlan(round), slots=plan.groups.flatMap(group=>group.species);
     assert.deepEqual(plan,createWavePlan(round));
-    assert.equal(plan.total,Math.min(60,6+3*(round-1)));
+    assert.equal(plan.total,Math.min(60,12+4*(round-1)));
     assert.equal(slots.length,plan.total);
     assert.ok(plan.cadence>=.28);
     let offset=0;

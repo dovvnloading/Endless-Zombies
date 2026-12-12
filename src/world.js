@@ -113,6 +113,14 @@ export function createBunkerLayout() {
     { id: 'pumpStores', type: 'ammo', x: 4.04, z: -60.64, cost: 300, label: 'PUMP STORES' },
   ],
   spawnPoints: [
+    // Inside approaches at the winch, dispatch booth, piers and return aisles.
+    // All still pass the same sight, separation and reachable-path filters.
+    { x: -5.3, z: -.6 }, { x: 6.8, z: 1 }, { x: -8.8, z: 5.4 }, { x: 9.2, z: 5.5 },
+    { x: -7.4, z: 17.8 }, { x: 8.8, z: 17.1 },
+    { x: -9.5, z: -13.5 }, { x: 8.9, z: -13.3 },
+    { x: -11, z: -25.1 }, { x: 6.1, z: -27.1 },
+    { x: -11.5, z: -44.8 }, { x: 5.8, z: -47 },
+    { x: -6.5, z: -69, vault: true }, { x: 9.6, z: -81.4, vault: true },
     { x: -16.7, z: -20.1 }, { x: 16.7, z: -19.4 }, { x: -16.3, z: -7.4 },
     { x: 16.4, z: 5 }, { x: -16.5, z: 7.4 }, { x: 14.1, z: 20.2 }, { x: -10, z: 20.4 },
     { x: -15.3, z: -100.6, vault: true }, { x: 14.8, z: -73.7, vault: true }, { x: 5.9, z: -95.3, vault: true },
