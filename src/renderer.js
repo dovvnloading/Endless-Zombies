@@ -64,7 +64,15 @@ export function planRenderTargets(width, height, dpr, quality, limits, budget = 
 const blur = `uniform sampler2D source;uniform vec2 stepSize;uniform float threshold;varying vec2 vUv;
 vec3 tap(vec2 uv){vec3 c=texture2D(source,uv).rgb;return c*max(0.,max(max(c.r,c.g),c.b)-threshold)/max(.0001,max(max(c.r,c.g),c.b));}
 void main(){vec3 c=tap(vUv)*.227027;c+=tap(vUv+stepSize*1.384615)*.316216;c+=tap(vUv-stepSize*1.384615)*.316216;c+=tap(vUv+stepSize*3.230769)*.070270;c+=tap(vUv-stepSize*3.230769)*.070270;gl_FragColor=vec4(c,1.);}`;
+// Store the incoming direction at contact. Turning after the hit must not
+// pin the stain to the wrong side of the screen or track a moving enemy.
+export function impactBearing(out,delta,yaw){
+  const c=Math.cos(yaw),s=Math.sin(yaw);
+  return out.set(delta.x*c-delta.y*s,-delta.x*s-delta.y*c).normalize();
+}
+
 const composite = `uniform sampler2D source;uniform sampler2D bloom;uniform float time;uniform float exposure;uniform float hurt;uniform float grain;uniform float bloomStrength;varying vec2 vUv;
+uniform vec2 incoming;
 // A softer toe lets the cold bounce separate dark shapes. Keep true black.
 vec3 aces(vec3 x){return clamp((x*(2.51*x+.086))/(x*(2.43*x+.63)+.14),0.,1.);}
 float noise(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233))+time*1.31)*43758.5453);}
@@ -72,10 +80,6 @@ vec3 unaidedView(vec2 uv);
 ${goggleOptics}
 vec3 unaidedView(vec2 uv){vec2 d=uv-.5;float edge=dot(d,d);
 vec3 c=texture2D(source,uv).rgb;
-if(hurt>.001 && !steadyOptics){
-  vec2 shift=d*hurt*.0021;
-  c.r=texture2D(source,uv+shift).r;c.b=texture2D(source,uv-shift).b;
-}
 if(bloomStrength>0.)c+=texture2D(bloom,uv).rgb*bloomStrength;
 c=linearToOutputTexel(vec4(aces(c*exposure),1.)).rgb;
 float luma=dot(c,vec3(.2126,.7152,.0722));
@@ -85,7 +89,14 @@ c*=1.-smoothstep(.08,.49,edge)*.37;
 c+=vec3(noise(gl_FragCoord.xy)-.5)*grain;return c;}
 void main(){vec2 d=vUv-.5;
 vec3 c=mountPosition>0. ? throughEyepiece(vUv) : unaidedView(vUv);
-c=mix(c,vec3(.32,.012,.008),hurt*smoothstep(.05,.35,dot(d,d))*.7);gl_FragColor=vec4(c,1.);}`;
+if(hurt>0.){
+  vec2 edge=vec2(d.x*viewAspect,d.y);
+  float side=dot(edge,incoming)/max(.001,length(edge));
+  float rim=smoothstep(.20,.53,max(abs(d.x),abs(d.y)));
+  float stain=.15+.76*smoothstep(-.32,.98,side);
+  c=mix(c,vec3(.35,.014,.009),hurt*rim*stain);
+}
+gl_FragColor=vec4(c,1.);}`;
 
 export class RenderEngine {
   constructor(canvas,{quality='high',brightness=1,targetBudget=defaultTargetBudget}={}) {
@@ -124,6 +135,8 @@ export class RenderEngine {
     this.blurMaterial=new THREE.ShaderMaterial({vertexShader:vertex,fragmentShader:blur,depthTest:false,depthWrite:false,uniforms:{source:{value:null},stepSize:{value:new THREE.Vector2()},threshold:{value:.9}}});
     this.finalMaterial=new THREE.ShaderMaterial({vertexShader:vertex,fragmentShader:composite,depthTest:false,depthWrite:false,uniforms:{source:{value:this.sceneTarget.texture},bloom:{value:this.bloomB.texture},time:{value:0},exposure:{value:brightness*1.1},hurt:{value:0},grain:{value:.022},bloomStrength:{value:.22}}});
     this.goggles=new GoggleMount();
+    this.impactDelta=new THREE.Vector2();
+    this.finalMaterial.uniforms.incoming={value:new THREE.Vector2()};
     this.goggleHardware=new GoggleHardware();
     Object.assign(this.finalMaterial.uniforms,{mountPosition:{value:0},viewAspect:{value:1},lensLayout:{value:new THREE.Vector2()},steadyOptics:{value:false}});
     this.quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),this.finalMaterial);this.quad.frustumCulled=false;this.postScene.add(this.quad);
@@ -295,6 +308,7 @@ export class RenderEngine {
   }
   present(time,damage=0) {
     const r=this.renderer;
+    if(damage>0)impactBearing(this.finalMaterial.uniforms.incoming.value,this.impactDelta,this.camera.rotation.y);
     this.finalMaterial.uniforms.mountPosition.value=this.goggles.position;
     this.quad.material=this.finalMaterial;this.finalMaterial.uniforms.time.value=time;this.finalMaterial.uniforms.hurt.value=damage;
     r.setRenderTarget(null);r.render(this.postScene,this.postCamera);

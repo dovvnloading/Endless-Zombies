@@ -79,15 +79,19 @@ float fleck=field.r;
 float wetness=0., relief=0.;
 diffuseColor.rgb=mix(vClean*diffuse,diffuseColor.rgb,showGore);
 if(tile>=1. && tile<=4.){
-  diffuseColor.rgb*=.25+.70*fleck+.54*field.g;
+  diffuseColor.rgb*=.17+.70*fleck+.54*field.g;
   diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.52,.35,.59),field.b*(.60+.13*decayStage));
   diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.52,.65,.51),smoothstep(.43,.81,field.g)*.72);
   wetness=decayStage<1.5 ? .14*irregular : .043*irregular;
   if(abs(vFinish.x-faceJoint)<.25 && vTissue.z>.04){
     vec2 hollow=(vec2(abs(vTissue.x),vTissue.y)-vec2(.059,.132))*vec2(19.,25.);
     float orbit=1.-smoothstep(.18,1.55,dot(hollow,hollow));
-    float lips=1.-smoothstep(.035,.072,vTissue.y);
+    float lips=1.-smoothstep(.045,.080,vTissue.y);
     diffuseColor.rgb*=mix(vec3(1.),vec3(.34,.20,.29),max(orbit,lips));
+    float groove=abs(abs(vTissue.x)+.57*(vTissue.y-.071)-.044);
+    float crease=(1.-smoothstep(.001,.009,groove))*(1.-smoothstep(.018,.041,abs(vTissue.y-.063)));
+    diffuseColor.rgb*=1.-.48*crease;
+    relief-=.0017*crease;
     wetness+=.14*orbit;
   }
 }else if(tile==5.){
@@ -97,6 +101,14 @@ if(tile>=1. && tile<=4.){
   diffuseColor.rgb*=.52+.58*fleck+.22*irregular;
   diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.52,.46,.39),field.g*.65);
   diffuseColor.rgb+=vec3(.029,.025,.017)*field.b;
+  if(tile==0. && abs(vFinish.x-faceJoint-.5)>.65){
+    // Creases gather along the bias of a sleeve. They stay in joint space
+    // through the walking cycle and carry through to the clean setting.
+    float bias=vTissue.y*74.+sin(site.x*19.+vTissue.z*14.)*2.3+field.g*.49;
+    float fold=smoothstep(.24,1.,sin(bias))*(.4+.6*irregular);
+    diffuseColor.rgb*=.93-.33*fold;
+    relief-=.0029*fold*(1.-smoothstep(3.,8.,vViewPosition.z));
+  }
 }
 if(vOld.w>0. && showGore>.5){
   vec3 injury=(vTissue-vOld.xyz)/vOld.w;
@@ -200,7 +212,12 @@ function skinMaterial(model,atlas) {
         float beam=dot(irrad,vec3(.2126,.7152,.0722));
         vec3 specularLight=reflectedLight.directSpecular+reflectedLight.indirectSpecular;
         float glint=mix(.012,.12,clamp((.77-vFinish.y+wetness)*1.9,0.,1.));
-        outgoingLight=reflectedLight.indirectDiffuse+reflectedLight.directDiffuse/(1.+beam*.93)
+        // Preserve grazing shadows when the lamp is at arm's length. A
+        // uniform compression of all lit surfaces washes out facial relief.
+        vec3 incident=normalize(vViewPosition+vec3(-.12,.16,.0));
+        float contour=.13+.87*max(0.,dot(normal,incident));
+        float wrap=mix(1.,contour,smoothstep(.13,1.3,beam));
+        outgoingLight=reflectedLight.indirectDiffuse+reflectedLight.directDiffuse*wrap/(1.+beam*1.10)
           +specularLight/(1.+max(max(specularLight.r,specularLight.g),specularLight.b)/glint)+totalEmissiveRadiance;
         #include <opaque_fragment>`);
   };

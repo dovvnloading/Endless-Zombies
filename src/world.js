@@ -15,6 +15,7 @@ import { buildFreightDressing, buildTransmitterDressing, buildPumpDressing } fro
 import { buildReceivingHall, lightReceivingHall, receivingMaterials } from './receiving-hall.js';
 import { BunkerVisibility, movingMoonCasters } from './bunker-visibility.js';
 import { airborneDust, createAir, setIlluminator, shaftMaterial } from './bunker-air.js';
+import { groundShadows } from './ground-shadows.js';
 
 // Original procedural environment. No asset downloads or runtime dependencies.
 const BOX = new THREE.BoxGeometry(1, 1, 1);
@@ -187,6 +188,7 @@ export class BunkerWorld {
     shadow.autoUpdate=!!(this.moon.castShadow && (moving||this.moonWasOccupied));
     this.moonWasOccupied=moving;
     this.visibility.update(camera,shadow.autoUpdate?this.moonVolume:null);
+    this.contacts?.update(camera,actors.actors,this.quality==='low');
   }
 
   prepareNextDistantSurface(renderer, playerZ) {
@@ -951,6 +953,8 @@ export class BunkerWorld {
   _atmosphere() {
     const r = this.random;
     this.air=createAir();
+    this.contacts=groundShadows(WELLS);
+    this.root.add(this.contacts.mesh);
     this.shafts = [];
     this._shaft([-5.5, 9.5, -7], [-1.8, 0.1, -10.6], 2.9, 0xa3d4e2, 0.023);
     this._shaft([-1.0, 9.5, 1.8], [2.5, 0.1, -1.7], 2.2, 0xb7e5e9, 0.018);
@@ -1007,7 +1011,9 @@ export class BunkerWorld {
     const ctx = glowCanvas.getContext('2d');
     const gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
     gradient.addColorStop(0, 'rgba(255,255,255,0.72)');
-    gradient.addColorStop(0.15, 'rgba(255,255,255,0.22)');
+    gradient.addColorStop(0.12, 'rgba(255,255,255,0.20)');
+    gradient.addColorStop(0.34, 'rgba(255,255,255,0.045)');
+    gradient.addColorStop(0.65, 'rgba(255,255,255,0.009)');
     gradient.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = gradient; ctx.fillRect(0, 0, 64, 64);
     const glowMap = new THREE.CanvasTexture(glowCanvas);
@@ -1158,7 +1164,7 @@ export class BunkerWorld {
     this.setShaderVariants(low);
     if(this.moon){
       this.moon.shadow.autoUpdate=false;
-      this.moon.shadow.needsUpdate=!low&&!this.moon.shadow.map;
+      this.moon.shadow.needsUpdate=!low&&(!this.moon.shadow.map||!!this.moonWasOccupied);
       this.moonWasOccupied=false;
     }
     if (this.receivingSkylight) {

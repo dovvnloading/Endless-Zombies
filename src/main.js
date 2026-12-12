@@ -58,6 +58,13 @@ const pointers=new PointerOwners();
 const dragLook=new DragLook();
 let debugReadout=null,lastDebug=0;
 const frameSamples=[],combatSamples=[];
+// Debug only. Associate each frame gap with the wall time spent inside the
+// preceding update/render callback, including any synchronous driver waits.
+let previousWork=0,peakGap=0,peakWork=0;
+function resetFrameTiming(){
+  frameSamples.length=0;combatSamples.length=0;lastDebug=last;frameTime=0;
+  previousWork=peakGap=peakWork=0;
+}
 const preparedHudImages=[];
 if(new URLSearchParams(window.location.search).get('debug')==='1'){
   debugReadout=document.createElement('output');debugReadout.id='debug-readout';debugReadout.className='instrument';
@@ -152,7 +159,7 @@ function startRun(){
   byId('tutorial').innerHTML=tutorialMarkup;byId('tutorial').classList.remove('faded');tutorialTime=18;
   document.body.classList.remove('low-health','aiming');weaponView.setVisible(true);
   updateLampStatus(true);updateCamera(0);updateHud();last=performance.now();
-  frameSamples.length=0;combatSamples.length=0;lastDebug=last;frameTime=0;
+  resetFrameTiming();
   announce('KALTVAR / CONTAINMENT LOST','STAY ALIVE.','Find supplies. Restore the generator. Outlast the signal.',3);
   requestCapture();
   prepareQuality(settings.quality,{deferredOnly:true});
@@ -168,7 +175,7 @@ function resumeRun(){
   if(!ready||graphicsLost||mode!=='paused'||document.querySelector('dialog[open]'))return;
   void audio.unlock();audio.setPaused(false);setMode('playing');sim.pause(false);resetInput();
   hide('pause-screen');hide('touch-controls',!isTouch);last=performance.now();
-  frameSamples.length=0;combatSamples.length=0;lastDebug=last;frameTime=0;requestCapture();
+  resetFrameTiming();requestCapture();
 }
 function returnToMenu(){
   if(!ready||graphicsLost)return;
@@ -221,6 +228,7 @@ function onGameEvent(event){
     audio.event({type:'goggleMount',lowering:false});
     updateLampStatus();updateHud();notice('NV CELL EMPTY · SWITCHING TO TORCH');
   }else if(event.type==='damage'){
+    engine.impactDelta.set(event.x-sim.player.x,event.z-sim.player.z);
     damage=Math.min(1,damage+.7);shake=settings.reducedMotion?0:1.1;
   }else if(event.type==='explosion'){
     const d=Math.hypot(event.x-sim.player.x,event.z-sim.player.z);shake=Math.max(shake,settings.reducedMotion?0:Math.max(0,1.3-d*.07));
@@ -711,7 +719,11 @@ function frame(now){
       return;
     }
     frameTime=frameTime?frameTime+(realDt-frameTime)*.05:realDt;
-    if(debugReadout&&mode==='playing')frameSamples.push(realDt*1000);
+    const measure=debugReadout&&mode==='playing',frameStart=measure?performance.now():0;
+    if(measure){
+      if(previousWork>0&&realDt*1000>peakGap){peakGap=realDt*1000;peakWork=previousWork;}
+      frameSamples.push(realDt*1000);
+    }
     const advanceVisuals=mode==='playing';if(advanceVisuals)renderTime+=dt;
     if(mode==='playing'){
       const forward=(keys.has('KeyW')||keys.has('ArrowUp')?1:0)-(keys.has('KeyS')||keys.has('ArrowDown')?1:0)+touch.forward;
@@ -750,7 +762,7 @@ function frame(now){
     if(redraw){
       world.syncBarricades(sim.barricades);
       world.update(visualDt,renderTime,sim.power,settings.reducedMotion,engine.camera.position.z,sim.vault);
-      const measure=debugReadout&&mode==='playing',combatStart=measure?performance.now():0;
+      const combatStart=measure?performance.now():0;
       actors.update(visualDt,{enemies:sim.enemies,projectiles:sim.projectiles,pickups:sim.pickups,player:sim.player,time:renderTime},engine.camera);
       if(measure)combatSamples.push(performance.now()-combatStart);
       world.prepareView(engine.camera,actors);
@@ -765,7 +777,7 @@ function frame(now){
       const info=engine.renderer.info.render,alive=sim.enemies.filter(enemy=>!enemy.dead).length;
       const sorted=frameSamples.sort((a,b)=>a-b);
       const percentile=p=>sorted[Math.ceil(sorted.length*p)-1]?.toFixed(1);
-      const timing=sorted.length?`${Math.round(1/Math.max(.001,frameTime))} FPS · p95 ${percentile(.95)} ms · p99 ${percentile(.99)} ms · `:'';
+      const timing=sorted.length?`${Math.round(1/Math.max(.001,frameTime))} FPS · p95 ${percentile(.95)} ms · p99 ${percentile(.99)} ms · peak gap ${peakGap.toFixed(1)} ms (work ${peakWork.toFixed(1)} ms) · `:'';
       const stats=actors.combatStats(),fx=combatSamples.sort((a,b)=>a-b);
       const fxP95=fx.length?` · combat CPU p95 ${fx[Math.ceil(fx.length*.95)-1].toFixed(2)} ms`:'';
       const directorDebug=sim._director?` · ${sim._director.profile.label} ${sim.waveSlot}/${sim._director.budget}`:'';
@@ -775,6 +787,7 @@ function frame(now){
       frameSamples.length=0;combatSamples.length=0;
       lastDebug=now;
     }
+    if(measure)previousWork=performance.now()-frameStart;
     if(mode==='playing'||(mode==='dead'&&damage>.22))queueFrame();
   }catch(error){showError(error);}
 }

@@ -4,6 +4,46 @@ import * as THREE from '../vendor/three.module.js';
 import { BunkerWorld } from '../src/world.js';
 import { BunkerVisibility, bunkerFog, fogEnd } from '../src/bunker-visibility.js';
 import { createAir, setIlluminator, airborneDust } from '../src/bunker-air.js';
+import { groundShadows } from '../src/ground-shadows.js';
+import { WELLS } from '../src/waterworks.js';
+import { createInfectedActor, poseInfectedActor, finishInfectedPose } from '../src/infected-mesh.js';
+import { infectedEyeMaterial } from '../src/infected-eyes.js';
+import { impactBearing } from '../src/renderer.js';
+
+test('the edge darkens on the side of the last hit, even after turning',()=>{
+  const v=new THREE.Vector2(),delta=new THREE.Vector2(2,0);
+  assert.deepEqual(impactBearing(v,delta,0).toArray(),[1,-0]);
+  assert.ok(impactBearing(v,delta,-Math.PI/2).distanceTo(new THREE.Vector2(0,1))<1e-6);
+  assert.ok(impactBearing(v,delta,Math.PI/2).distanceTo(new THREE.Vector2(0,-1))<1e-6);
+  assert.ok(impactBearing(v,delta,Math.PI).x<-.99);
+  assert.equal(impactBearing(v,delta.set(0,0),0).length(),0);
+});
+
+test('contact shading follows the posed feet and releases the same slots at distance or in the air',()=>{
+  const {mesh,update}=groundShadows(WELLS), camera=new THREE.PerspectiveCamera();
+  const eyes=infectedEyeMaterial(),enemy={type:'shambler',id:13};
+  const actor=createInfectedActor(enemy,eyes),actors=new Map([[actor.id,actor]]);
+  poseInfectedActor(actor,enemy,0);finishInfectedPose(actor);
+  const {geometry}=mesh, buffer=geometry.attributes.contact;
+  const count=(low=false)=>{update(camera,actors,low);return geometry.instanceCount;};
+  actor.group.position.set(1,0,-3);actor.group.rotation.y=Math.PI/2;
+  assert.equal(count(),3);
+  const foot=new THREE.Vector3().setFromMatrixPosition(actor.bones.leftFoot.matrixWorld);
+  actor.group.localToWorld(foot);
+  assert.ok(Math.abs(foot.x-buffer.getX(1))<1e-6&&Math.abs(foot.z-buffer.getY(1))<1e-6);
+  actor.lostParts=1<<actor.model.parts.leftFoot;
+  assert.equal(count(),2);
+  assert.equal(count(true),1);
+  actor.group.position.y=2;
+  assert.equal(count(),0);
+  actor.group.position.set(0,0,-19);
+  assert.equal(count(),0);
+  assert.equal(mesh.visible,false);
+  actor.group.position.z=-4;
+  assert.equal(count(),2);
+  assert.equal(buffer,geometry.attributes.contact);
+  actor.dispose();eyes.dispose();geometry.dispose();mesh.material.dispose();
+});
 
 function batch(z){
   const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial(),2);

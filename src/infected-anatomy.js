@@ -161,7 +161,8 @@ function buildHuman(a) {
   course('torso',0,.032,0,.36*w*swollen,.225,.25,cloth);
   course('torso',0,.19,-.006,.46*w,.20,.285,cloth);
   course('torso',0,.305,-.012,.49*w,.103,.268,light);
-  course('neck',0,.04,0,.129,.16,.13,shadow);
+  course('neck',0,.035,0,.151,.171,.143,shadow).section.kind='throat';
+  for(const s of [-1,1])box('neck',s*.043,.034,.057,.019,.143,.029,skin,{rz:-s*.21,contour:'tissue'});
   // Mandible, cheek bones and brow frame a recessed mouth and recessed sockets.
   const skull=m.cells.length;
   mass('head',0,.154,-.013,.262*swollen,.15,.245,skin);
@@ -305,8 +306,8 @@ function dress(a) {
     box('pelvis',0,-.112,.133,.29,.247,.042,0x594436);
     strap(-.138,-.24,0x8f7456); strap(.138,.24,0x8f7456);
     for(const s of [-1,1]){
-      box('head',s*.070,.211,.104,.093,.063,.043,leather,{gear:1});
-      box('head',s*.070,.211,.129,.062,.041,.016,0x677e79,{gear:1,finish:.19});
+      box('head',s*.066,.211,.101,.092,.042,.070,leather,{gear:1,contour:'lens',rx:Math.PI/2});
+      box('head',s*.066,.211,.122,.069,.015,.053,0x34403d,{gear:1,finish:.28,contour:'lens',rx:Math.PI/2});
     }
     course('head',0,.207,-.009,.275,.035,.239,0x4a3f35,{gear:1});
     course('rightForearm',0,-.123,0,.157,.213,.16,leather);
