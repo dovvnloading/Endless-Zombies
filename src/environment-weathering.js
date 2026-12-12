@@ -196,7 +196,7 @@ export function weatheringGeometry(sector,receivers){
     for(const side of [-1,1]){
       const x=side*17.507,face=-side;
       for(const i of [1,3,5,7]){
-        if(side>0&&(i===1||i===5))continue;
+        if(side>0&&(i===3||i===7))continue;
         const step=41/9,z=-104+(i+.5)*step,half=(step-.12)/2;
         wall(DAMP,x,face,z,1.95,3.35,2.45,z-half,z+half,1.12,6.6);
       }

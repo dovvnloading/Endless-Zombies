@@ -98,6 +98,6 @@ export function cabinet(s){
   return {x:s.x-1.22*Math.sin(direction),z:s.z-1.22*Math.cos(direction),wide:Math.abs(Math.cos(direction))>.5};
 }
 export const coaches=[[31,-52],[42,-35]];
-export const luggage=[[24,-53],[46,-48],[30,-33],[37,-40],[40,-56]];
+export const luggage=[[24,-53],[45,-48],[30,-33],[36,-37.5],[40,-56]];
 export const banks=[[26,-11],[46,-9],[27,8],[45,10]];
 export const screens=[[35,-12.8],[37,12.7],[21.8,2.7],[50.4,3.4]];

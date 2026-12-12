@@ -8,7 +8,7 @@ export const relaySeconds=7;
 export const broadcastSeconds=20;
 export const spur={z:-30,half:1.43};
 export const exit={z:-15.6,half:1.65};
-export const wardDoors=[-98.47,-80.32];
+export const wardDoors=[-86.37,-68.2];
 export const platforms=[25,48];
 export const eastWall=54;
 
@@ -29,8 +29,8 @@ export function shutter(unlock,x,z,width,height,side=false){
 const station=(id,label,x,z,stage,prompt,face=0)=>({id,type:'operation',cost:0,label,x,z,stage,prompt,face});
 export const operations=[
   station('tune','CARRIER II',0,-28.4,1,'TUNE THE TRANSMITTER'),
-  station('feed','WEST INTAKE',-10.6,-48.6,2,'OPEN WEST INTAKE',Math.PI/2),
-  station('bleed','EAST RETURN',5.98,-54,2,'BLEED EAST RETURN',-Math.PI/2),
+  station('feed','WEST INTAKE',-11.98,-46.77,2,'OPEN WEST INTAKE'),
+  station('bleed','EAST RETURN',5.98,-50,2,'BLEED EAST RETURN',-Math.PI/2),
   station('call','NIGHT OFFICE',31,-86,4,'ANSWER THE CALL'),
   station('tag','BED 117',47,-96,4,'RECOVER THE WRIST TAG'),
   station('admit','TRANSFER',36,-68.1,4,'PUNCH OUT 117',Math.PI),
