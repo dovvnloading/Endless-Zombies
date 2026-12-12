@@ -4,6 +4,7 @@ import * as THREE from '../vendor/three.module.js';
 import { ActorSystem } from '../src/actors.js';
 import { Simulation } from '../src/simulation.js';
 import { BunkerWorld } from '../src/world.js';
+import { seededRandom } from '../scripts/ai-lab-core.mjs';
 import { productionMap } from '../scripts/bunker-fixture.mjs';
 
 function create(world = {}, random = () => 0.5) {
@@ -39,6 +40,23 @@ test('all authored bunker spawn anchors have brute clearance and a pursuit route
     });
     assert.ok(reachable, 'inaccessible station: ' + station.id);
   }
+});
+
+test('opening packs reach the player from multiple aisles before the first wave can go quiet', () => {
+  const {sim,events}=create(productionMap(),seededRandom(77));
+  sim._nextWave();
+  advance(sim,5);
+  const close=()=>sim.enemies.filter(e=>!e.arrival&&Math.hypot(e.x-sim.player.x,e.z-sim.player.z)<=5&&sim._lineOpen(e,sim.player,.05));
+  assert.ok(close().some(e=>e.type==='runner'));
+  advance(sim,4);
+  assert.equal(sim.remaining,12);
+  assert.equal(sim.unspawned,0);
+  const arrivals=events.filter(e=>e.type==='spawn');
+  assert.equal(arrivals.length,12);
+  assert.ok(arrivals.every(p=>Math.hypot(p.x-sim.player.x,p.z-sim.player.z)>5));
+  for(const sign of [-1,1])assert.ok(arrivals.some(p=>sign*(p.x-sim.player.x)>0));
+  assert.ok(close().length>1);
+  assert.ok(sim.player.health>0&&sim.player.health<100);
 });
 
 test('receiving hall keeps freight and flank lanes open and intercepts shots at visible cover', () => {

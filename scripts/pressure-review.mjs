@@ -1,10 +1,11 @@
 // Compare time to contact, local crowding and damage on the full bunker.
 // Stationary, default health, no input. Times start at the wave announcement.
 import { Simulation } from '../src/simulation.js';
-import { seededRandom } from './ai-lab-core.mjs';
+import { seededRandom,runScenario } from './ai-lab-core.mjs';
 import { productionMap } from './bunker-fixture.mjs';
 
-const sim = new Simulation({world:productionMap()});
+const world = productionMap();
+const sim = new Simulation({world});
 for(const round of [1,2,3,4,5,7,10,15]) {
   for (const seed of [77,91,123]) {
     sim.random = seededRandom(seed);
@@ -27,5 +28,11 @@ for(const round of [1,2,3,4,5,7,10,15]) {
       if(sim.player.health<100)firstHit??=sim.elapsed.toFixed(2);
     }
     console.log('Pressure',round,seed,firstClose,firstHit,peakClose,peakLiving,sim.phase,sim.elapsed.toFixed(2));
+    // The existing lab's firing camper has a standard mid-game loadout.
+    // Measure wave length and cleanup separately from idle contact time.
+    const lab=runScenario({world,round,seed,scenario:'camper',seconds:90});
+    if(lab.accountingErrors||lab.invalidPositions||lab.resourceErrors||lab.maxAlive>30)
+      throw Error('Invalid camper encounter');
+    console.log('Camper',round,seed,lab.maxAlive,lab.kills,lab.damage,lab.outcome,lab.duration);
   }
 }

@@ -4,10 +4,30 @@ on:
     branches: [codex/kaltvar-dread]
     paths:
       - scripts/pressure-review.mjs
+      - scripts/bake-freight.py
       - .github/workflows/kaltvar-routes.yml
 permissions:
   contents: read
 jobs:
+  finishes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install Pillow==11.3.0 numpy==2.3.2
+      - run: python scripts/bake-freight.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: freight
+          path: |
+            assets/bunker-materials/sacking.webp
+            assets/bunker-materials/clinker.webp
+            assets/bunker-materials/pointing.webp
+          if-no-files-found: error
+          retention-days: 1
   comparison:
     runs-on: ubuntu-latest
     timeout-minutes: 8

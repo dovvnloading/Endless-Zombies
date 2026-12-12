@@ -2,14 +2,14 @@
 // Pure bounded planner. Simulation owns time, spawn legality, rewards and combat.
 import { WARDEN_SIGNAL_TIME } from './horde-tactics.js';
 const PROFILES = [
-  { id:'hunt', name:'THE HUNT', short:'HUNT', hint:'FAST CONTACTS · KEEP MOVING', gap:2.1, pace:.72, minCadence:.34,
+  { id:'hunt', name:'THE HUNT', short:'HUNT', hint:'FAST CONTACTS · KEEP MOVING', gap:1.4, pace:.72, minCadence:.34,
     squads:[
       ['runner','shambler','k9','runner'],
       ['shambler','runner','crawler','runner','k9'],
       ['runner','mutant','shambler','runner','k9'],
       ['runner','crawler','runner','shambler']
     ] },
-  { id:'breach', name:'THE BREACH', short:'BREACH', hint:'HEAVY GROUPS · HOLD AN EXIT', gap:2.8, pace:.68, minCadence:.42,
+  { id:'breach', name:'THE BREACH', short:'BREACH', hint:'HEAVY GROUPS · HOLD AN EXIT', gap:2.1, pace:.68, minCadence:.42,
     squads:[
       ['shambler','crawler','runner','shambler'],
       ['shambler','brute','runner','shambler','mutant','crawler'],
@@ -79,8 +79,9 @@ export function createWavePlan(round, seed = 0) {
   const profile = profileForRound(round,seed);
   if (!profile) return null;
   const total = waveBudget(round);
-  // Retain distinguishable rhythms even when legacy cadence reaches its cap.
-  const cadence = Math.max(profile.minCadence,(1.15-round*.055)*profile.pace);
+  // Carry the pressure of the opening packs into the first directed attack.
+  // Distinct longer gaps give the signal and containment encounters their rhythm.
+  const cadence = Math.max(profile.minCadence,(.58-(round-5)*.024)*profile.pace);
   const order = profile.squads.map((_,i)=>i);
   if (round >= 8) {
     // Keep each encounter's readable opening; shuffle only the support squads.
