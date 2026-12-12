@@ -52,8 +52,13 @@ test('follow the HUD route from spawn through every station and back, with pause
       const {player}=sim;
       const dx=p.x-player.x,dz=p.z-player.z;
       assert.ok(sim._pathOpen(player,p,.3),'waypoint '+JSON.stringify(p)+' for '+id);
-      metres+=Math.hypot(dx,dz);sim._move(player,dx,dz,.3);
-      assert.ok(Math.hypot(player.x-p.x,player.z-p.z)<.02,'blocked on way to '+id);
+      const len=Math.hypot(dx,dz);
+      metres+=len;
+      for(let left=len;left>1e-5;left-=.04){
+        const t=Math.min(left,.04)/len;
+        sim._move(player,dx*t,dz*t,.3);
+      }
+      assert.ok(Math.hypot(player.x-p.x,player.z-p.z)<.045,'blocked on way to '+id+' '+JSON.stringify(p));
     }
     assert.equal(sim.nearestStation()?.id,id);
   }

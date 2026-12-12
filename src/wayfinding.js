@@ -51,7 +51,7 @@ export class Wayfinder {
     while(cell!==this.parent[cell]){
       cell=this.parent[cell];
       const a=sim._cellCenter(cell);
-      if(straight&&Math.hypot(a.x-p.x,a.z-p.z)<7&&sim._pathOpen(p,a,.30))points[1]=a;
+      if(straight&&Math.hypot(a.x-p.x,a.z-p.z)<7&&sim._pathOpen(p,a,.40))points[1]=a;
       else if(!full)break;
       else {straight=false;points.push(a);}
     }

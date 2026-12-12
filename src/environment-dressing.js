@@ -215,8 +215,8 @@ export const DRESSING_WALLS=Object.freeze({
     [8.22,1.78,-93.04,'x',1,'acousticJack'],[8.22,1.78,-88.92,'x',1,'acousticJack'],
     [-17.507,1.98,-67.40,'x',1,'disconnect'],[-17.507,2.1,-75.05,'x',1,'meterBank'],
     [-17.507,1.90,-81.95,'x',1,'terminalStrip'],[-17.507,1.96,-94.10,'x',1,'hatch'],
-    [17.507,1.93,-65.45,'x',-1,'terminalStrip'],[17.507,1.90,-75.45,'x',-1,'meterBank'],
-    [17.507,1.95,-83.75,'x',-1,'disconnect'],[17.507,1.96,-92.15,'x',-1,'acousticJack']
+    [17.507,1.93,-64.22,'x',-1,'terminalStrip'],[17.507,1.90,-75.45,'x',-1,'meterBank'],
+    [17.507,1.95,-90.76,'x',-1,'disconnect'],[17.507,1.96,-92.15,'x',-1,'acousticJack']
   ]
 });
 
