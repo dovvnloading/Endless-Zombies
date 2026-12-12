@@ -90,11 +90,11 @@ export function serviceWindows(w) {
         outline=min(outline,limb(h,vec2(-.079,-.046),vec2(.031,-.165),.051,.054));
         outline=min(outline,limb(p,vec2(-.032,-.085),vec2(.025+slump,.125),.114,.071));
         outline=min(outline,limb(p,vec2(-.205,-.179),vec2(.189,-.078),.116,.121));
-        outline=min(outline,limb(p,vec2(-.065,-.22),vec2(-.111,-.86),.236,.175));
+        outline=min(outline,limb(p,vec2(-.065,-.22),vec2(-.111,-1.56),.236,.213));
         outline=min(outline,limb(p,vec2(-.191,-.15),vec2(-.326,-.519),.114,.061));
         outline=min(outline,limb(p,vec2(.192,-.082),vec2(.389,-.242),.104,.062));
-        outline=min(outline,limb(p,vec2(.389,-.242),vec2(.459,.464),.071,.039));
-        vec2 hand=p-vec2(.459,.5);
+        outline=min(outline,limb(p,vec2(.389,-.242),vec2(.293,.556),.071,.039));
+        vec2 hand=p-vec2(.293,.588);
         float fingers=length(hand*vec2(1.,.72))-.065;
         for(int j=0;j<4;j++){
           float x=float(j)-1.5;

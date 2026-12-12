@@ -102,7 +102,7 @@ if(tile>=1. && tile<=4.){
     float lid=(1.-smoothstep(.001,.004,fold))*(1.-smoothstep(.023,.042,abs(side-.058)));
     float furrow=abs(sin(243.*(y-.34*side*side)+1.83*field.g));
     float line=(1.-smoothstep(.0,.48,furrow))*smoothstep(.168,.201,y)*(1.-smoothstep(.211,.245,y));
-    diffuseColor.rgb*=vec3(.76,.696,.675)*(.94-.46*temple-.21*cheek-.14*pallor);
+    diffuseColor.rgb*=vec3(.8,.683,.692)*(.94-.46*temple-.21*cheek-.14*pallor);
     diffuseColor.rgb*=mix(vec3(1.),vec3(.45,.27,.36),stain*.75+pitting*.19);
     diffuseColor.rgb*=1.-.38*lid-.24*line;
     relief-=.0011*lid+.00085*line+.0018*pitting;
@@ -114,7 +114,7 @@ if(tile>=1. && tile<=4.){
     wetness+=.14*orbit;
   }
   if(abs(vFinish.x-faceJoint-1.)<.25)
-    diffuseColor.rgb*=vec3(.46,.31,.31)*(.58+.4*fleck);
+    diffuseColor.rgb*=vec3(.46,.35,.34)*(.58+.4*fleck);
 }else if(tile==5.){
   diffuseColor.rgb*=.34+.90*fleck+.36*field.b;
   diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(1.13,.72,.68),field.g*.65);
@@ -129,6 +129,16 @@ if(tile>=1. && tile<=4.){
   diffuseColor.rgb*=.52+.58*fleck+.22*irregular;
   diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.52,.46,.39),field.g*.65);
   diffuseColor.rgb+=vec3(.029,.025,.017)*field.b;
+  if(tile==0. && faceJoint>=0. && abs(vFinish.x-faceJoint-.5)<.65){
+    // Enamel discolours towards the root. Mask the small tooth row in
+    // joint space to keep the same light response as the surrounding face.
+    float row=abs(vFinish.x-faceJoint)<.25?.042:-.009;
+    float root=smoothstep(.002,.009,abs(vTissue.y-row));
+    if(vTissue.z>.07&&abs(vTissue.x)<.044&&abs(vTissue.y-row)<.011){
+      diffuseColor.rgb*=mix(vec3(.63,.55,.43),vec3(.28,.132,.079),root)*(.32+fleck);
+      wetness+=.14;
+    }
+  }
   if(tile==0. && faceJoint>=0. && abs(vFinish.x-faceJoint-.5)>.65){
     // Tension fans out from the armpit and waist. Cloth bunches at the
     // ends of each limb, leaving the stretched centre relatively smooth.

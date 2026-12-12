@@ -14,12 +14,6 @@ button[aria-pressed=true] { color:#ffc16e }
 <script type="module">
 // A single stationary frame on request. Use the production camera, post,
 // light rig, station states and shadow bake without running a second game.
-import * as THREE from '../vendor/three.module.js';
-import { RenderEngine } from '../src/renderer.js';
-import { BunkerWorld } from '../src/world.js';
-import { Simulation } from '../src/simulation.js';
-import { ActorSystem } from '../src/actors.js';
-
 const views=location.search.includes('routes')?[
   ['Stores',-10,14.5,-15,10.5,.95],['Sacks',12.7,5.6,13.1,1.8,1],
   ['Pier',-6.9,-5,-11.6,-12.4,2.1],['Window',12.1,-5.9,17.7,-8.5,1.75],
@@ -44,6 +38,10 @@ await new Promise(resolve=>start.addEventListener('click',resolve,{once:true}));
 start.remove();label.textContent='Preparing the bunker…';
 try{
   await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
+  const [THREE,{RenderEngine},{BunkerWorld},{Simulation},{ActorSystem}]=await Promise.all([
+    import('../vendor/three.module.js'),import('../src/renderer.js'),import('../src/world.js'),
+    import('../src/simulation.js'),import('../src/actors.js'),
+  ]);
   const engine=new RenderEngine(document.querySelector('canvas'),{quality:'high',brightness:1.1});
   const {camera,renderer,scene}=engine;
   renderer.debug.onShaderError=(gl,program,vs,fs)=>{

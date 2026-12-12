@@ -1,6 +1,6 @@
 import * as THREE from '../vendor/three.module.js';
 import { conduit, curtain } from './rigging.js';
-import { forgottenReceiver, padding, recorderFeed } from './passage-details.js';
+import { forgottenReceiver, padding, recorderFeed, transcriptionSpill } from './passage-details.js';
 import { assetUrl } from './asset-url.js';
 import { clockwork, dialFace, disc, rim, sheet, strut } from './receiving-hall.js';
 import { VAULT, vaultStations } from './vault-layout.js';
@@ -333,6 +333,7 @@ function galleries(w) {
     ends.receiveShadow=true;ends.computeBoundingSphere();w.root.add(ends);
   }
   // East gallery: the paper runs down between actual rollers and into collection boxes.
+  transcriptionSpill(w);
   for(const z of [-71.8,-80.3,-96.8]){
     solid(w,16.94,1.22,z,1.0,2.44,4.4,a.cast);
     recorderFeed(w,z);

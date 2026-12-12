@@ -94,6 +94,52 @@ export function recorderFeed(w,z){
   }
 }
 
+// The stool is down on its side by the broken feed. The folder opens
+// towards the centre of the aisle; an intake photograph has slid out.
+export function transcriptionSpill(w){
+  const a=w.receiving,v=w.vault;
+  const x=15.21,z=-79.63;
+  const wheel=(dz,r,h,mat)=>disc(w,x,.295,z+dz,r,h,mat,20);
+  wheel(.04,.242,.062,a.timber);
+  wheel(.079,.224,.028,v.felt);
+  wheel(-.02,.112,.071,a.cast);
+  wheel(-.051,.198,.017,a.oxide);
+  for(const side of [-1,1])for(const rise of [-1,1]){
+    const foot=[x+side*.228,.295+rise*.218,z-.678];
+    w._pipe([x+side*.124,.295+rise*.124,z-.043],foot,.024,a.iron);
+    w._pipe(foot,[foot[0],foot[1],z-.743],.034,a.seal);
+    if(side===1)w._pipe([x+.17,.295+rise*.17,z-.32],[x-.17,.295+rise*.17,z-.32],.012,a.oxide);
+  }
+  function sheet(px,pz,angle,width,depth,height,mat,fold){
+    const shape=fabric(8,7,(u,t)=>{
+      const curl=fold*(t**4+.21*u**6)+.005*Math.cos(7*u+t);
+      return [(u-.5)*width,curl,(.5-t)*depth,u,t];
+    });
+    const page=w._mesh(shape,mat,px,height,pz);
+    page.rotation.y=angle;page.castShadow=false;
+  }
+  sheet(14.23,-79.19,.61,.69,.47,.052,a.cloth,.059);
+  sheet(14.33,-79.28,.67,.27,.36,.067,v.chart,.047);
+  sheet(14.09,-79.12,.28,.24,.34,.062,v.paper,.051);
+  sheet(13.66,-78.68,-.34,.293,.37,.048,v.intakePhoto,.015);
+  sheet(12.91,-78.47,-.63,.34,.26,.048,v.paper,.067);
+  sheet(12.86,-77.41,.61,.203,.286,.048,v.chart,.09);
+  sheet(11.72,-76.9,-.76,.18,.131,.046,v.paper,.039);
+  // Ink ribbon unwinds from a small dropped reel and catches on the papers.
+  for(const y of [.069,.136])
+    w._mesh(new THREE.CylinderGeometry(.117,.117,.014,20),a.cast,13.72,y,-78);
+  w._mesh(new THREE.CylinderGeometry(.079,.079,.072,16),a.seal,13.72,.099,-78);
+  const path=new THREE.CatmullRomCurve3([[13.78,.09,-77.94],[13.81,.063,-77.79],
+    [13.49,.052,-77.74],[13.229,.061,-78.01],[13.18,.107,-78.37],
+    [13.124,.062,-78.72],[12.59,.05,-78.91],[12.29,.053,-78.55],
+    [12.44,.047,-78.39]].map(p=>new THREE.Vector3(...p)));
+  const ribbon=fabric(28,1,(u,t)=>{
+    const p=path.getPoint(u);
+    return [p.x-13,p.y+t*.027,p.z+78+.02*t*Math.sin(u*14),u,t];
+  });
+  w._mesh(ribbon,a.cloth,13,0,-78);
+}
+
 // A soaked evacuation blanket hanging over a rail, folded down both
 // sides. Two separated folds leave a very different silhouette end-on.
 function blanket(w,x,y,z,length,width,phase){
@@ -152,6 +198,24 @@ function maintenanceWalk(w){
   }
   blanket(w,6.63,3.71,-28.47,1.76,1.67,3.13);
   blanket(w,6.63,3.71,-34.63,1.04,.82,.28);
+  // A dead inspection lead caught over the staging. The lamp lies in
+  // the aisle below, resting on its guard.
+  conduit(w,[[6.62,3.4,-29.51],[6.51,3.81,-29.39],[6.38,3.65,-29.24],
+    [6.27,2.52,-29.25],[6.14,1.57,-29.31],[6.09,.32,-29.45],[5.98,.08,-29.56],
+    [5.58,.067,-29.72],[5.01,.067,-29.43],[5.16,.081,-28.9],[5.74,.128,-29.06],
+    [5.63,.07,-29.51],[5.22,.069,-29.92],[4.73,.068,-29.81],
+    [4.51,.10,-29.52]],.017,a.seal,57);
+  const x=4.51,y=.145,z=-29.36;
+  disc(w,x,y,z-.092,.057,.23,a.oxide,12);
+  disc(w,x,y,z+.043,.091,.07,a.ochre,16);
+  w._mesh(new THREE.SphereGeometry(.067,10,7),w.mat.porcelain,x,y,z+.14);
+  for(const dz of [.068,.202])
+    w._mesh(new THREE.TorusGeometry(.091,.009,4,16),a.iron,x,y,z+dz);
+  for(let i=0;i<6;i++){
+    const dx=.09*Math.cos(i*Math.PI/3),dy=.09*Math.sin(i*Math.PI/3);
+    conduit(w,[[x+dx,y+dy,z+.063],[x+dx,y+dy,z+.202],[x+dx*.72,y+dy*.72,z+.247],
+      [x,y,z+.264]],.008,a.worn,5,4);
+  }
   for(const x of [7.07,7.17,7.24]){
     conduit(w,[[x,2.74,-26.1],[x-.058,2.39,-27.75],[x,2.64,-29.5],
       [x-.157,2.31,-31.2],[x,2.66,-32.9],[x-.11,2.49,-34.6],[x,2.71,-36.26]],

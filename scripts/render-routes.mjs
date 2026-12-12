@@ -30,7 +30,9 @@ try{
       {timeout:name==='Stores'?240000:60000});
     const note=await status.innerText();
     results.push(note);console.log(note);
-    await page.screenshot({path:folder+'/'+name+'.jpg',quality:92});
+    const nav=await page.getByRole('navigation').boundingBox();
+    await page.screenshot({path:folder+'/'+name+'.jpg',quality:92,
+      clip:{x:0,y:0,width:page.viewportSize().width,height:Math.floor(nav.y)}});
     if(failures.length)throw Error(failures.join('\n'));
   }
   await writeFile(folder+'/frames.txt',results.join('\n')+'\n');

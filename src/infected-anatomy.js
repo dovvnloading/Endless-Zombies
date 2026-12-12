@@ -177,11 +177,11 @@ function buildHuman(a) {
   };
   detail('head',-.003,.115,.121,.043,.096,.046,skin,{rx:-.34,contour:'nose'});
   detail('head',-.006,.084,.136,.055,.029,.039,skin,{rz:m.cant});
-  detail('head',0,.028,.084,.155,.086,.085,0x171316);
-  detail('head',-.002,.053,.123,.113,.018,.015,0x604443,{rz:m.cant*.53});
+  detail('head',0,.028,.081,.129,.074,.087,0x171316);
+  detail('head',-.002,.053,.123,.098,.023,.015,0x553539,{rz:m.cant*.53});
   const jawSide = (m.injury === 'tornJaw' || m.second === 'tornJaw') ? m.side*.025 : 0;
-  course('jaw',jawSide,-.037,.035,.169,.058,.167,skin).section.kind='chin';
-  detail('jaw',jawSide,-.023,.107,.119,.021,.028,shadow);
+  course('jaw',jawSide,-.032,.033,.156,.061,.154,skin).section.kind='chin';
+  detail('jaw',jawSide,-.018,.103,.104,.026,.025,shadow);
   for (const s of [-1,1]) {
     const droop=s===m.side ? -.004 : .002;
     detail('head',s*.061,.135+droop,.100,.076,.046,.034,0x201a1b,{rz:s*.12});
@@ -191,15 +191,19 @@ function buildHuman(a) {
     detail('head',s*.085,.094,.081,.061,.041,.047,skin,{rz:s*.41});
     detail('head',s*.061,.071,.097,.024,.064,.026,shadow,{rz:s*.48});
     detail('head',s*.128*swollen,.118,-.012,.038,.071,.039,shadow,{rz:-s*.12});
-    detail('jaw',s*.070+jawSide*.5,-.002,.007,.038,.079,.082,skin,{rz:-s*.24});
+    detail('jaw',s*.065+jawSide*.5,-.002,.007,.038,.079,.082,skin,{rz:-s*.24});
+    // The corners of the mouth tuck into the cheek, leaving the teeth
+    // partly under the lips even when the lower jaw drops during an attack.
+    detail('head',s*.057,.05,.095,.034,.065,.036,shadow,{rz:-s*.22});
+    detail('jaw',jawSide+s*.048,-.014,.084,.027,.046,.044,shadow,{rz:-s*.41});
     eye('head',s*.058,.134+droop,.119,.037,s===m.side?.014:.019,.016,m.rot===1?0xc8c398:0xbcb99e);
   }
   for (let j=0;j<9;j++) {
-    const k=j-4,arc=.0013*k*k;
+    const k=j-4,arc=.00145*k*k;
     if(j!==m.rot+1 && (m.rot<3 || j!==6))
-      detail('head',k*.012,.042-.003*Math.sin(j*5),.129-arc,.011,.015+(j%3)*.003,.014,boneWhite,{rz:k*.084+m.cant});
+      detail('head',k*.009,.042-.002*Math.sin(j*5),.128-arc,.009,.012+(j%3)*.002,.011,boneWhite,{rz:k*.084+m.cant});
     if(j!==3 && j!==7)
-      detail('jaw',jawSide+k*.012,-.009,.111-arc,.010,.017+(j%2)*.004,.011,boneWhite,{rz:-k*.06});
+      detail('jaw',jawSide+k*.0085,-.009,.106-arc,.0085,.011+(j%2)*.002,.009,boneWhite,{rz:-k*.06});
   }
   for (const s of [-1,1]) {
     const side = s<0?'left':'right', arm=side+'Arm', fore=side+'Forearm', hand=side+'Hand';
@@ -293,13 +297,28 @@ function dress(a) {
     box('leftArm',-.093,-.11,0,.008,.016,.050,0x78463b);
     box('torso',0,.061,-.147,.36,.042,.022,light);
   } else if (role==='signalman') {
-    box('head',0,.266,-.005,.254,.027,.036,black);
-    for(const s of [-1,1]) {
-      box('head',s*.131,.197,-.005,.021,.14,.034,steel,{finish:.36});
-      course('head',s*.152,.134,-.004,.052,.10,.079,black);
-      strap(s*.133,-s*.14,leather);
+    // Thin sprung headband with articulated, leather-padded receiver bells.
+    const crown=.15*(m.rot===1?1.08:1);
+    for(let i=-5;i<=5;i++){
+      const t=i*Math.PI/11;
+      box('head',crown*Math.sin(t),.145+.139*Math.cos(t),-.004,
+        .012,.047,.024,leather,{rz:-t-Math.PI/2,contour:'digit'});
     }
-    box('head',-.07,.068,.132,.13,.017,.018,black,{rz:.19});
+    for(const s of [-1,1]) {
+      const bell=(offset,y,size,depth,color,finish)=>
+        box('head',s*(crown+offset),y,-.004,size,depth,size,color,{rz:s*Math.PI/2,contour:'lens',finish});
+      bell(-.016,.134,.101,.033,black,.79);
+      bell(.005,.134,.097,.023,0x363e3c,.46);
+      bell(.018,.134,.078,.009,0x6c6047,.36);
+      bell(.025,.134,.042,.014,black,.49);
+      box('head',s*(crown+.012),.178,-.005,.012,.094,.015,steel,{finish:.39,rz:s*.18,contour:'digit'});
+      strap(s*.133,-s*.14,leather);
+      for(const offset of [-.018,.018])box('torso',s*.145+offset,.237,.16,.006,.052,.012,buckle,dull);
+      for(const y of [.211,.263])box('torso',s*.145,y,.16,.042,.005,.012,buckle,dull);
+    }
+    box('head',-crown,.096,.056,.009,.145,.009,leather,{rx:-1.23,contour:'digit'});
+    box('head',-crown+.044,.067,.131,.008,.112,.009,black,{rz:1.49,contour:'digit'});
+    box('head',-crown+.096,.062,.134,.029,.026,.032,black,{rx:1.41,contour:'lens'});
     box('torso',0,.186,-.202,.313,.32,.166,0x485845);
     for(let j=0;j<4;j++) box('torso',-.05,.101+j*.038,-.292,.133,.012,.013,black);
     box('torso',.093,.442,-.215,.015,.307,.015,steel,{rz:-.09});
@@ -372,7 +391,7 @@ function trauma(a) {
   } else if(m.rot>=2) {
     for(let j=0;j<4;j++) {
       const x=s*(.017+j*.026);
-      box('head',x,.212-j*.011,.092+j*.002,.039,.033,.018,j%2?shadow:pale,{rz:s*.2,contour:'tissue'});
+      box('head',x,.212-j*.011,.083+j*.001,.028,.03,.011,j%2?shadow:skin,{rz:s*.2,contour:'tissue'});
       box('neck',s*(.016+j*.012),.048,.059,.009,.084,.012,j%2?pale:shadow,{rz:s*-.20,contour:'digit'});
     }
     if(m.rot===3) for(const side of ['left','right']) {
@@ -397,7 +416,7 @@ function trauma(a) {
   }
   if(has('wrappedEye')) {
     course('head',0,.147,-.008,.28,.042,.246,0x96917c);
-    for(let j=0;j<3;j++) box('head',s*.063,.131+j*.013,.127,.107,.018,.014,j===1?0xaaac96:0xc2bca4,{rz:s*.15,contour:'digit'});
+    for(let j=0;j<3;j++) box('head',s*.063,.131+j*.013,.127,.107,.018,.014,j===1?0x78715d:0x918676,{rz:s*.15,contour:'digit'});
     m.eyes = m.eyes.filter(e=>Math.sign(e.x)!==s);
   }
   if(has('openRibs') || m.type==='crawler') {

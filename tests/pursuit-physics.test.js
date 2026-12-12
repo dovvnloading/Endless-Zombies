@@ -55,6 +55,9 @@ test('opening packs reach the player from multiple aisles before the first wave 
   assert.equal(arrivals.length,12);
   assert.ok(arrivals.every(p=>Math.hypot(p.x-sim.player.x,p.z-sim.player.z)>5));
   for(const sign of [-1,1])assert.ok(arrivals.some(p=>sign*(p.x-sim.player.x)>0));
+  const forward=arrivals.filter(p=>sim.player.z-p.z>Math.abs(p.x-sim.player.x));
+  assert.ok(forward.length>arrivals.length/2,'the opening must read in front of a stationary player');
+  assert.ok(arrivals.some(p=>p.z>sim.player.z),'leave a flank live');
   assert.ok(close().length>1);
   assert.ok(sim.player.health>0&&sim.player.health<100);
 });
