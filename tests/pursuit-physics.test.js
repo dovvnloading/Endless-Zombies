@@ -45,21 +45,34 @@ test('all authored bunker spawn anchors have brute clearance and a pursuit route
 test('opening packs reach the player from multiple aisles before the first wave can go quiet', () => {
   const {sim,events}=create(productionMap(),seededRandom(77));
   sim._nextWave();
-  advance(sim,5);
+  // Sample the actual approach. Hidden origins behind the winch and dispatch
+  // booth can sit outside the viewing cone until the pack rounds cover.
+  let peakFront=0;
+  const watch=seconds=>{
+    for(let i=0;i<Math.round(seconds/.04)&&sim.phase==='wave';i++){
+      sim.update(.04);
+      const front=sim.enemies.filter(e=>{
+        const depth=sim.player.z-e.z;
+        return !e.dead&&!e.arrival&&depth>Math.abs(e.x-sim.player.x)&&depth<15&&sim._lineOpen(e,sim.player,.05);
+      });
+      peakFront=Math.max(peakFront,front.length);
+    }
+  };
+  watch(5);
   const close=()=>sim.enemies.filter(e=>!e.arrival&&Math.hypot(e.x-sim.player.x,e.z-sim.player.z)<=5&&sim._lineOpen(e,sim.player,.05));
   assert.ok(close().some(e=>e.type==='runner'));
-  advance(sim,4);
+  watch(4);
   assert.equal(sim.remaining,12);
   assert.equal(sim.unspawned,0);
   const arrivals=events.filter(e=>e.type==='spawn');
   assert.equal(arrivals.length,12);
   assert.ok(arrivals.every(p=>Math.hypot(p.x-sim.player.x,p.z-sim.player.z)>5));
   for(const sign of [-1,1])assert.ok(arrivals.some(p=>sign*(p.x-sim.player.x)>0));
-  const forward=arrivals.filter(p=>sim.player.z-p.z>Math.abs(p.x-sim.player.x));
-  assert.ok(forward.length>arrivals.length/2,'the opening must read in front of a stationary player');
   assert.ok(arrivals.some(p=>p.z>sim.player.z),'leave a flank live');
   assert.ok(close().length>1);
   assert.ok(sim.player.health>0&&sim.player.health<100);
+  watch(3);
+  assert.ok(peakFront>=6,`expected a pack in clear sight in front of the player, saw ${peakFront}`);
 });
 
 test('receiving hall keeps freight and flank lanes open and intercepts shots at visible cover', () => {
