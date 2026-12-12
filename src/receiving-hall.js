@@ -557,7 +557,8 @@ function wallBays(w) {
   const a=w.receiving;
   // Patches stop at the existing firing windows and station boards.
   for(const side of [-1,1]) {
-    for(const [start,end] of [[-20.6,-11],[-5.7,4.48],[9.55,20.72]]) {
+    const north=side<0?[[-20.6,-11]]:[[-20.6,-17.25],[-13.95,-11]];
+    for(const [start,end] of [...north,[-5.7,4.48],[9.55,20.72]]) {
       const len=end-start;
       sheet(w,side*17.641,2.25,(start+end)/2,len,4.4,a.plaster,-side*Math.PI/2,len/4.1);
       w._box(side*17.596,4.49,(start+end)/2,.15,.10,len,a.iron);

@@ -7,7 +7,9 @@ import { buildWaterworks } from '../src/waterworks.js';
 import { buildServiceBays } from '../src/service-bays.js';
 import { buildReceivingHall } from '../src/receiving-hall.js';
 
-export function productionMap() {
+import { districtLayout } from '../src/district-layout.js';
+
+export function productionMap({open=false}={}) {
   const world = Object.create(BunkerWorld.prototype);
   world.collision = createBunkerLayout();
   world.mat = {}; world.random = () => 0.5; world.root = { add() {} };
@@ -21,5 +23,6 @@ export function productionMap() {
   buildListeningVault(world);
   buildServiceBays(world);
   buildReceivingHall(world);
+  districtLayout(world,{open});
   return world.collision;
 }

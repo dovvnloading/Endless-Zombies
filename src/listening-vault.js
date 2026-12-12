@@ -1,4 +1,5 @@
 import * as THREE from '../vendor/three.module.js';
+import { wardDoors } from './signal-route.js';
 import { conduit, curtain } from './rigging.js';
 import { forgottenReceiver, padding, recorderFeed, transcriptionSpill } from './passage-details.js';
 import { assetUrl } from './asset-url.js';
@@ -75,9 +76,23 @@ function chamber(w) {
   w._coverBox(-2.75,8.93,join-.2,23.34,1.86,.4,m.concrete);
   for(const side of [-1,1]){
     const x=side*east;
-    solid(w,x+side*.2,4.91,cz,.4,9.82,depth,m.concrete);
+    if(side<0)solid(w,x+side*.2,4.91,cz,.4,9.82,depth,m.concrete);
+    else {
+      let start=north;
+      for(const centre of wardDoors){
+        const end=centre-1.7;
+        solid(w,x+.2,4.91,(start+end)/2,.4,9.82,end-start,m.concrete);
+        w._coverBox(x+.2,6.635,centre,.4,6.37,3.4,m.concrete);
+        start=centre+1.7;
+      }
+      solid(w,x+.2,4.91,(start+join)/2,.4,9.82,join-start,m.concrete);
+    }
     for(let i=0;i<9;i++){
       const z=north+(i+.5)*depth/9;
+      if(side>0&&wardDoors.some(p=>Math.abs(z-p)<1.7+depth/18)){
+        w._box(x-.048,5.21,z,.09,2.78,depth/9-.12,v.felt);
+        continue;
+      }
       w._box(x-side*.048,3.65,z,.09,5.9,depth/9-.12,v.felt);
       w._box(x-side*.09,.48,z,.17,.88,depth/9-.04,a.timber);
       for(const y of [1.05,6.77]) w._box(x-side*.14,y,z,.24,.12,depth/9,a.brass);

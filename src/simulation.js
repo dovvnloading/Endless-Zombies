@@ -1,5 +1,8 @@
 /* ENDLESS / DEAD SIGNAL — original game systems, AGPL-3.0. */
 import { VAULT } from './vault-layout.js';
+import { action, advanceRoute, alarmSector, newRoute, objective, operate, sectorAt } from './signal-route.js';
+
+const heldInVault=(sim,e)=>sim.vault.pulse>0&&e.z<VAULT.join&&e.x<18.1;
 import { waveBudget, ALIVE_CAP } from './horde-plan.js';
 import { INTELLIGENCE_ROUND, MAX_CUTOFFS, SIGNAL_TELL, eliteForSlot, cutoffForecast, routeLength, commitmentValid, anticipateSwipe, concealGoal, signalRecipients, receiveSignal } from './advanced-infected.js';
 import { DIRECTOR_ROUND, AUTHORED_DIRECTOR_ROUND, WaveDirector, AuthoredWaveDirector, FIRST_DELAY, encounterForRound, encounterPressure, rankIngress } from './wave-director.js';
@@ -229,6 +232,7 @@ export class Simulation {
     const bounds = { ...DEFAULT_WORLD.bounds, ...(world.bounds || {}) };
     this.world = {
       bounds,
+      shutters: world.shutters || [],
       floorRecesses: (world.floorRecesses || []).map(r => ({ ...r })),
       obstacles: (world.obstacles || []).map(o => ({ ...o })),
       // Decorative perimeter surfaces stop rays without changing walking bounds.
@@ -238,8 +242,11 @@ export class Simulation {
       playerStart: { x: (bounds.minX + bounds.maxX) / 2, z: bounds.maxZ - 4, yaw: 0, ...(world.playerStart || {}) },
     };
     this.generators = this.world.stations.filter(s => s.type === 'generator' || s.type === 'power');
+    this.closedDoors=[];
     this._indexCollision();
     this._buildNavigation();
+    this.route=this.world.shutters.length?newRoute():null;
+    this._syncDoors();
     this._tacticalRoutes?.clear(); this._roleTimer = 0;this._attackCursorId=null;
     this._noises?.splice(0); this._senseTime=0; this._noiseSerial=0; this._callGap=0;this._footstepDistance=0;
     for(const e of this.enemies||[]){
@@ -252,6 +259,43 @@ export class Simulation {
     return this;
   }
 
+  _syncDoors(){
+    if(!this.route)return;
+    this.closedDoors=this.world.shutters.filter(d=>d.unlock>this.route.stage);
+    this._indexCollision();
+    // Build the expensive open graph just once. A shutter can only remove
+    // edges at the threshold. Restore the original graph, then clip its
+    // affected cells and swept edges, including diagonals at each jamb.
+    for(const nav of this._navigation){
+      nav.openGrid??=nav.grid.slice();
+      nav.openLinks??=nav.links.slice();
+      nav.grid.set(nav.openGrid);nav.links.set(nav.openLinks);
+      for(const door of this.closedDoors){
+        const pad=nav.radius+this._cellSize;
+        const first=this._cell(door.minX-pad,door.minZ-pad);
+        const last=this._cell(door.maxX+pad,door.maxZ+pad);
+        const width=this._gridWidth;
+        for(let row=Math.floor(first/width);row<=Math.floor(last/width);row++){
+          for(let col=first%width;col<=last%width;col++){
+            const i=row*width+col,p=this._cellCenter(i);
+            if(!nav.grid[i])continue;
+            if(!this._walkable(p.x,p.z,nav.radius))nav.grid[i]=0;
+            for(let k=0;k<NAV_STEPS.length;k++){
+              if(!(nav.links[i]&(1<<k)))continue;
+              const [dx,dz]=NAV_STEPS[k],to=i+dx+dz*width;
+              if(!nav.grid[i]||footprintBlocked(p,this._cellCenter(to),door,nav.radius)){
+                nav.links[i]&=~(1<<k);nav.links[to]&=~(1<<(k^1));
+              }
+            }
+          }
+        }
+      }
+      nav.flow.fill(-1);nav.seeds.length=0;
+    }
+    this._flowCell=-1;this._flowTimer=0;
+    this._tacticalRoutes?.clear();
+  }
+
   _indexCollision() {
     const { obstacles, shotObstacles } = this.world;
     this.indexedObstacles = obstacles;
@@ -259,10 +303,10 @@ export class Simulation {
     this.indexedObstacleCount = obstacles.length;
     this.indexedShotObstacleCount = shotObstacles.length;
     this.movementCells = new Map();
-    for (const box of obstacles) indexBox(this.movementCells, box);
+    for (const box of [...obstacles,...this.closedDoors]) indexBox(this.movementCells, box);
     this.surfaceCells = new Map();
     this.surfaceOrder = new Map();
-    for (const box of [...obstacles, ...shotObstacles]) {
+    for (const box of [...obstacles, ...shotObstacles,...this.closedDoors]) {
       if (box.movementOnly) continue;
       const rotationPad = box.rotation ? Math.max(box.maxX-box.minX, box.maxZ-box.minZ)*Math.abs(Math.sin(box.rotation)) : 0;
       const radiusPad = box.radius ? Math.max(0, box.radius - Math.min(box.maxX-box.minX, box.maxZ-box.minZ) / 2) : 0;
@@ -353,6 +397,11 @@ export class Simulation {
   }
 
   reset() {
+    if(this.route){
+      const relock=this.route.stage!==0;
+      this.route=newRoute();
+      if(relock)this._syncDoors();
+    }
     this.vault = { westCut:false, eastCut:false, playedRound:-1, pulse:0 };
     this.player = { x: 0, z: 8, y: 1.7, yaw: 0, pitch: 0, health: 100, maxHealth: 100, stamina: 100, points: 500, weaponIndex: 0, moving: false, sprinting: false };
     this._placePlayer();
@@ -453,6 +502,7 @@ export class Simulation {
 
   _step(dt, input) {
     this.elapsed += dt;
+    advanceRoute(this,dt);
     this._advanceCell(dt);
     this.shotCooldown = Math.max(0, this.shotCooldown - dt);
     this.meleeCooldown = Math.max(0, this.meleeCooldown - dt);
@@ -506,7 +556,7 @@ export class Simulation {
       const aliveCount = this.enemies.reduce((n, e) => n + (!e.dead ? 1 : 0), 0);
       const director=this._director;
       if(director)director.tick(dt,()=>encounterPressure(this.player,this.enemies,this.regenDelay,
-        e=>this.vault.pulse>0&&e.z<VAULT.join,e=>!this._lineOpen(e,this.player,.05)));
+        e=>heldInVault(this,e),e=>!this._lineOpen(e,this.player,.05)));
       if(director instanceof AuthoredWaveDirector){
         const schedule=director.advance(this.waveSlot,this.spawnTimer,dt,aliveCount);
         this.spawnTimer=schedule.timer;
@@ -569,8 +619,14 @@ export class Simulation {
     const profile = SPECIES[type], radius = profile.radius;
     // Resolve collision clearance before measuring spawn distance, using the actual enemy radius.
     // Keep distant archive arrivals from diluting the early bunker waves.
-    const nearby = this.world.spawnPoints.filter(p => this.player.z < VAULT.join
-      ? (p.vault || Math.abs(p.z-this.player.z)<32) : !p.vault);
+    const area=sectorAt(this.player.x,this.player.z);
+    const focused=alarmSector(this.route)===area;
+    const origins=this.world.spawnPoints.filter(p=>!this.route||sectorAt(p.x,p.z)<=this.route.stage);
+    const nearby=origins.filter(p=>{
+      if(focused)return sectorAt(p.x,p.z)===area;
+      if(p.district||area>=4)return !!p.district&&Math.abs(p.z-this.player.z)<31;
+      return area===3?(p.vault||Math.abs(p.z-this.player.z)<32):!p.vault;
+    });
     // Spawn connectivity must use the current player position, even if they
     // moved within one grid cell since the last throttled pursuit refresh.
     this._ensureFlow(true);
@@ -598,14 +654,14 @@ export class Simulation {
     };
     // Regional preference is not a connectivity constraint. If the preferred
     // anchors and their offsets are exhausted, try the other authored anchors.
-    let points = candidates(nearby.length ? nearby : this.world.spawnPoints);
-    if (!points.length && nearby.length && nearby.length < this.world.spawnPoints.length)
-      points = candidates(this.world.spawnPoints);
+    let points = candidates(nearby.length ? nearby : origins);
+    if (!points.length && nearby.length && nearby.length < origins.length)
+      points = candidates(origins);
     // Late directed encounters prefer a legal non-close arrival elsewhere
     // over a cramped regional fallback. If none exists, retain the warned
     // fallback instead of losing the wave slot.
-    if(this._director&&points.length&&!points.some(p=>distance(p,this.player)>5)&&nearby.length<this.world.spawnPoints.length){
-      const alternate=candidates(this.world.spawnPoints).filter(p=>distance(p,this.player)>5);
+    if(this._director&&points.length&&!points.some(p=>distance(p,this.player)>5)&&nearby.length<origins.length){
+      const alternate=candidates(origins).filter(p=>distance(p,this.player)>5);
       if(alternate.length)points=alternate;
     }
     if (!points.length) return null;
@@ -668,7 +724,7 @@ export class Simulation {
     if(scheduled){
       this.unspawned--;this._syncRemaining();
       if(this._director) this.spawnTimer=this._director.accept(enemy,this.enemies,this.player,
-        e=>!(this.vault.pulse>0&&e.z<VAULT.join)&&this._lineOpen(e,this.player,.05));
+        e=>!(heldInVault(this,e))&&this._lineOpen(e,this.player,.05));
       else if(this.round<AUTHORED_DIRECTOR_ROUND)
         this.spawnTimer=this.waveSlot%6===0 ? FIRST_DELAY : .58-.04*this.round;
       else this.spawnTimer=Math.max(.28,1.15-this.round*.055);
@@ -758,7 +814,7 @@ export class Simulation {
     const specials=this._specials;
     if(specials){
       specials.tick(dt);
-      for(const e of this.enemies)if(!e.dead)e.listening=this.vault.pulse>0&&e.z<VAULT.join;
+      for(const e of this.enemies)if(!e.dead)e.listening=heldInVault(this,e);
     }
     const selection=specials?.selectSpecial(this.enemies,e=>this._specialOpportunity(e,dt));
     const claim=(e,kind)=>!specials||specials.claimSpecial(e,kind,this.enemies,selection);
@@ -768,7 +824,7 @@ export class Simulation {
       if (this._roleTimer <= 0) {
         this._roleTimer = .4;
         this._interceptors = selectInterceptors(this.enemies, this.player,
-          e => !(this.vault.pulse > 0 && e.z < VAULT.join)&&(!sensoryAI||this._isTracking(e)));
+          e => !(heldInVault(this,e))&&(!sensoryAI||this._isTracking(e)));
         if(tacticalAI)this._refreshTacticalRoutes();
       }
     }
@@ -796,7 +852,7 @@ export class Simulation {
         continue;
       }
       // Hold the stride weight as well as its clock so a raised leg stays raised.
-      enemy.listening = this.vault.pulse > 0 && enemy.z < VAULT.join;
+      enemy.listening = heldInVault(this,enemy);
       if (enemy.listening) {if(enemy.action==='reinforce')this._interruptReinforce(enemy,'vault');continue;}
       if(intelligent)enemy.eliteCooldown=Math.max(0,(enemy.eliteCooldown||0)-dt);
       enemy.poseTime = (enemy.poseTime || 0)+dt;
@@ -894,7 +950,7 @@ export class Simulation {
           this._pathOpen(enemy,this.player,enemy.radius) &&
           (!advancedAI || !this.enemies.some(other => other !== enemy && !other.dead &&
             other.type === 'k9' && (other.action === 'coil' || other.action === 'bound') &&
-            (!sensoryAI||!(this.vault.pulse>0&&other.z<VAULT.join)))) &&
+            (!sensoryAI||!(heldInVault(this,other))))) &&
           (!tacticalAI || this._canStartTacticalAttack()) && claim(enemy,'coil')) {
         if(tacticalAI){this._attackStartGap=.18;this._attackCursorId=enemy.id;}
         enemy.action='coil'; enemy.actionTime=POUNCE_TELL;
@@ -1046,7 +1102,7 @@ export class Simulation {
     const intelligent=this.intelligenceEnabled&&this.round>=INTELLIGENCE_ROUND;
     for(const e of this.enemies){
       if(e.dead||e.arrival>0)continue;
-      if(this.vault.pulse>0&&e.z<VAULT.join){if(intelligent)e.aiWasFrozen=true;continue;}
+      if(heldInVault(this,e)){if(intelligent)e.aiWasFrozen=true;continue;}
       if(intelligent&&e.aiWasFrozen){
         e.aiWasFrozen=false;this._tacticalRoutes.delete(e.id);
         // A signal already begun before the Vault pulse describes an old
@@ -1099,7 +1155,7 @@ export class Simulation {
   }
 
   _signalRecipients(enemy){
-    return signalRecipients(enemy,this.enemies,(a,b)=>!(this.vault.pulse>0&&a.z<VAULT.join)&&
+    return signalRecipients(enemy,this.enemies,(a,b)=>!(heldInVault(this,a))&&
       (this._lineOpen(a,b,.05)||distance(a,b)<5),this.unspawned===0&&this.enemies.filter(e=>!e.dead).length<=2);
   }
 
@@ -1130,7 +1186,7 @@ export class Simulation {
     // reserve the general attack-start budget in another room.
     let committed=0;
     for(const e of this.enemies){
-      if(e.dead||e.arrival>0||(this.vault.pulse>0&&e.z<VAULT.join)||distance(e,this.player)>8)continue;
+      if(e.dead||e.arrival>0||(heldInVault(this,e))||distance(e,this.player)>8)continue;
       if(e.action==='swipe'||e.action==='heave'||e.action==='coil'||e.action==='bound')committed++;
     }
     return committed<2;
@@ -1153,7 +1209,7 @@ export class Simulation {
     if(intelligent){
       const legal=(a,b,r)=>this._pathOpen(a,b,r);
       const live=this.enemies.filter(e=>!e.dead&&!e.arrival&&!e.action&&!e.stagger&&!e.lameSide&&!e.lostParts&&!e.aiReplanDelay&&
-        !(this.vault.pulse>0&&e.z<VAULT.join));
+        !(heldInVault(this,e)));
       for(const e of live){
         const route=prior.get(e.id);
         if(!route||!['cutoff','conceal'].includes(route.role)||!commitmentValid(route,e,this._senseTime,this._isTracking(e))||
@@ -1184,7 +1240,7 @@ export class Simulation {
       // Share the same four-search budget with tactical flanking. Preserve
       // successful investigation routes and rotate failed requests fairly.
       const investigators=this.enemies.filter(e=>!e.dead&&!e.arrival&&!e.action&&!e.stagger&&!e.aiReplanDelay&&
-        !(this.vault.pulse>0&&e.z<VAULT.join)&&e.awareness?.goal&&
+        !(heldInVault(this,e))&&e.awareness?.goal&&
         !this._tacticalRoutes.has(e.id)&&['track','investigate','search'].includes(e.awareness.state)&&
         !this._pathOpen(e,e.awareness.goal,e.radius)&&
         !this._isTracking(e))
@@ -1215,7 +1271,7 @@ export class Simulation {
       }
     }
     const eligible=e=>!e.dead&&!e.arrival&&!e.action&&!e.stagger&&!e.lameSide&&!e.lostParts&&!e.aiReplanDelay&&
-      !(this.vault.pulse>0&&e.z<VAULT.join)&&distance(e,player)>2.8&&distance(e,player)<12&&
+      !(heldInVault(this,e))&&distance(e,player)>2.8&&distance(e,player)<12&&
       (!sensoryAI||(this._isTracking(e)&&!this._tacticalRoutes.has(e.id)));
     const candidates=this.enemies.filter(eligible).sort((a,b)=>a.id-b.id);
     const keep=(enemy,role,forecast)=>{
@@ -1665,6 +1721,7 @@ export class Simulation {
   // Unlike nearestStation(), this does not depend on player position or line of sight.
   stationState(s) {
     const type = s.type;
+    if(type==='operation')return {...s,...action(s,this.route||{stage:7,done:{}}),affordable:true};
     const weaponId = s.weaponId || (type === 'weapon' ? s.weapon : type);
     const weapon = this.weapons.find(w => w.id === weaponId);
     const barrier = this.barricades.find(b => b.id === s.id);
@@ -1707,6 +1764,10 @@ export class Simulation {
     const type = station.type, weaponId = station.weaponId || (type === 'weapon' ? station.weapon : type);
     const weapon = this.weapons.find(w => w.id === weaponId);
     const barrier = this.barricades.find(b => b.id === station.id);
+    if(type==='operation'){
+      operate(this,station.id);
+      return {ok:true,station,message:station.prompt};
+    }
     if (type === 'cutter' || type === 'playback') {
       let message;
       if (type === 'cutter') {
@@ -1720,6 +1781,7 @@ export class Simulation {
       }
       this.lastNotice = message; this.noticeTimer = 3;
       this._emit('vaultact', { stationType:type, message, x:station.x, z:station.z });
+      if(type==='playback')operate(this,'playback');
       return { ok:true, message, station };
     }
     if (weapon) {
@@ -1745,6 +1807,7 @@ export class Simulation {
     const message = type === 'power' || type === 'generator' ? 'POWER RESTORED · UPGRADE CHAMBER ONLINE' : barrier ? 'BARRICADE REPAIRED · +25' : station.prompt;
     this.lastNotice = message; this.noticeTimer = 3;
     this._emit('purchase', { id: station.id, stationType: type, cost: station.cost, weapon: weapon?.id, message });
+    if(type==='power'||type==='generator')operate(this,'power');
     return { ok: true, message, station };
   }
 
@@ -1763,7 +1826,7 @@ export class Simulation {
       cellPercent: Math.floor(this.cellSeconds * 100 / CELL_SECONDS + .000001),
       cellRecovering: this.cellRecovering, cellFastCharge: this.nightVisionUnlocked && !this.nightVisionOn && this.cellSeconds < CELL_SECONDS && this.atCharger,
       accuracy: this.shotsFired ? Math.round(100 * this.shotsHit / this.shotsFired) : 0,
-      station, prompt: station?.prompt || '', notice: this.lastNotice, sprinting: this.player.sprinting,
+      objective:objective(this),station, prompt: station?.prompt || '', notice: this.lastNotice, sprinting: this.player.sprinting,
       barricades: this.barricades.map(b => ({ ...b })),
     };
   }

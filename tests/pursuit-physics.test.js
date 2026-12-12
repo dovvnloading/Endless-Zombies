@@ -5,7 +5,9 @@ import { ActorSystem } from '../src/actors.js';
 import { Simulation } from '../src/simulation.js';
 import { BunkerWorld } from '../src/world.js';
 import { seededRandom } from '../scripts/ai-lab-core.mjs';
-import { productionMap } from '../scripts/bunker-fixture.mjs';
+import { productionMap as bunker } from '../scripts/bunker-fixture.mjs';
+// Geometry and late-wave fixtures exercise both sides of every route.
+const productionMap=()=>bunker({open:true});
 
 function create(world = {}, random = () => 0.5) {
   const events = [];
@@ -43,7 +45,7 @@ test('all authored bunker spawn anchors have brute clearance and a pursuit route
 });
 
 test('opening packs reach the player from multiple aisles before the first wave can go quiet', () => {
-  const {sim,events}=create(productionMap(),seededRandom(77));
+  const {sim,events}=create(bunker(),seededRandom(77));
   sim._nextWave();
   // Sample the actual approach. Hidden origins behind the winch and dispatch
   // booth can sit outside the viewing cone until the pack rounds cover.

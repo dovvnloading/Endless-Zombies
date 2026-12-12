@@ -1,5 +1,6 @@
 import * as THREE from '../vendor/three.module.js';
 import { conduit } from './rigging.js';
+import { spur } from './signal-route.js';
 
 import { buildWaterworksThresholds } from './waterworks.js';
 import { clockwork, disc, plate, rim, sheet, strut } from './receiving-hall.js';
@@ -73,7 +74,9 @@ function wingShell(w) {
   const hallRoof = 6.6, galleryRoof = 3.65;
   w._coverBox(centre, -.16, z, width, .39, depth, m.floor);
   solid(w, west - .22, galleryRoof / 2, z, .44, galleryRoof, depth, m.concrete);
-  solid(w, east + .22, hallRoof / 2, z, .44, hallRoof, depth, m.concrete);
+  for(const [lo,hi] of [[north,spur.z-spur.half],[spur.z+spur.half,join]])
+    solid(w,east+.22,hallRoof/2,(lo+hi)/2,.44,hallRoof,hi-lo,m.concrete);
+  w._coverBox(east+.22,4.88,spur.z,.44,3.44,spur.half*2,m.concrete);
   buildWaterworksThresholds(w, west - .44, east + .44, north, hallRoof);
   solid(w, divider, hallRoof / 2, (crossover + join) / 2, .44, hallRoof, join - crossover, m.concrete);
   w._coverBox(divider, (hallRoof + galleryRoof) / 2, (north + crossover) / 2,
@@ -257,6 +260,7 @@ function floorsAndFrames(w) {
   for (const x of [-5.75, 8.47]) {
     const front = x < 0 ? 1 : -1, end = x < 0 ? -34.9 : -39.95;
     for (let z = -22.78; z - .75 >= end - .1; z -= 1.5) {
+      if(x>0&&Math.abs(z-spur.z)<spur.half+.75)continue;
       for (let j = 0; j < 3; j++) w._box(x + front * .008, .25 + j * .47, z, .045, .447, 1.48, m.enamel, .69 + ((j + Math.round(-z)) % 4) * .07);
       w._box(x + front * .028, 1.48, z, .055, .084, 1.48, m.ochre, .71);
     }

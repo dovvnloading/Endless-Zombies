@@ -21,6 +21,8 @@ import { lightBunker } from './bunker-bounce.js';
 import { kiln, serviceWindows, returnLeak, weatherGlass } from './plant-effects.js';
 import { buildPassages } from './passage-details.js';
 import { rubble } from './spall.js';
+import { exit, sectorAt, sectors } from './signal-route.js';
+import { districtLayout } from './district-layout.js';
 
 // Original procedural environment. No asset downloads or runtime dependencies.
 const BOX = new THREE.BoxGeometry(1, 1, 1);
@@ -183,6 +185,8 @@ export class BunkerWorld {
     this.setGore(gore);
     this._mergeStaticMeshes();
     assembleVault(this);
+    this.doors=districtLayout(this);
+    this._flushBatches(decalReceivers);
     this.distantSurfaces = [...new Set(Object.values(this.vault).map(value => value.isTexture ? value : value.map))];
     this.nextDistantSurface = 0;
     this._separateMaterialVariants();
@@ -262,7 +266,7 @@ export class BunkerWorld {
       if (!mesh.isMesh || mesh.isInstancedMesh || mesh.isSkinnedMesh || Array.isArray(mesh.material)) continue;
       if (mesh.material.transparent || mesh.material.isShaderMaterial || mesh.userData.dynamic) continue;
       if (mesh.geometry.morphAttributes.position || mesh.geometry.attributes.skinIndex) continue;
-      const key = `${mesh.material.uuid}/${mesh.castShadow}/${mesh.receiveShadow}/${mesh.renderOrder}/${this.locationLabel(mesh.position.z)}`;
+      const key = `${mesh.material.uuid}/${mesh.castShadow}/${mesh.receiveShadow}/${mesh.renderOrder}/${this.locationLabel(mesh.position.z,null,mesh.position.x)}`;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(mesh);
       eligible++;
@@ -449,7 +453,7 @@ export class BunkerWorld {
         for (const cell of cells) if (!cell.microDetail && !cell.rotation && cell.y-cell.sy/2 < 5) decalReceivers.push(cell);
       const sectors = new Map();
       for (const cell of cells) {
-        const sector = this.locationLabel(cell.z) + '/' + (cell.buriedFace ?? '');
+        const sector = this.locationLabel(cell.z,null,cell.x) + '/' + (cell.buriedFace ?? '');
         if (!sectors.has(sector)) sectors.set(sector, []);
         sectors.get(sector).push(cell);
       }
@@ -518,12 +522,21 @@ export class BunkerWorld {
     // Project the courses continuously across reveals. Only the actual
     // openings split the draw geometry; pointing comes from the relief map.
     for (const side of [-1,1]) {
-      this._box(side*18.3,4.5,0,.8,9,44.8,m.grime);
+      const lo=exit.z-exit.half,hi=exit.z+exit.half;
+      if(side<0)this._box(side*18.3,4.5,0,.8,9,44.8,m.grime);
+      else {
+        for(const [p,q] of [[-22.4,lo],[hi,22.4]])this._box(18.3,4.5,(p+q)/2,.8,9,q-p,m.grime);
+        this._box(18.3,6.2,exit.z,.8,5.6,hi-lo,m.grime);
+      }
       const wall=(a,b,low,high)=>this._box(side*17.96,(low+high)/2,(a+b)/2,.52,high-low,b-a,
         m.masonry,.88,0,side>0?WALL_BACK_FACE.east:WALL_BACK_FACE.west);
-      wall(-22.4,22.4,0,1.4);
+      if(side>0){
+        for(const [p,q] of [[-22.4,lo],[hi,-10.05]])wall(p,q,0,3.72);
+        wall(lo,hi,3.4,3.72);wall(-10.05,22.4,0,1.4);
+      }else wall(-22.4,22.4,0,1.4);
       wall(-22.4,22.4,3.72,9);
-      for(const [a,b] of [[-22.4,-10.05],[-6.45,5.2],[8.8,22.4]])wall(a,b,1.4,3.72);
+      if(side<0)wall(-22.4,-10.05,1.4,3.72);
+      for(const [a,b] of [[-6.45,5.2],[8.8,22.4]])wall(a,b,1.4,3.72);
       for (const z of [-8.25, 7.0]) {
         this._coverBox(side * 17.96, 2.55, z, 0.12, 2.4, 3.6, m.grime);
         this._coverBox(side * 17.62, 1.38, z, 0.8, 0.23, 3.9, m.concrete);
@@ -793,7 +806,9 @@ export class BunkerWorld {
     if (stores) this._stationMarker(stores, 4.04, 2.66, -61.89);
   }
 
-  locationLabel(z, recording) {
+  locationLabel(z, recording, x=0) {
+    const sector=sectorAt(x,z);
+    if(sector>=4)return 'KALTVAR / '+sectors[sector].toUpperCase();
     if (z < VAULT.join) {
       if(recording?.pulse>0)return `VAULT IV / DEAD HELD · ${Math.ceil(recording.pulse)}s`;
       if(recording?.westCut && recording?.eastCut)return 'VAULT IV / RELEASE MASTER NEEDLE';
