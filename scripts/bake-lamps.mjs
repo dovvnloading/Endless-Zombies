@@ -1,6 +1,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { staticCasters } from './static-casters.mjs';
-import { cells, atlasWidth, lampFrames, lampMask, listPixel } from '../src/lamp-layout.js';
+import { cells, atlasWidth,atlasHeight,lampFrames,lampMask,listPixel,regional,regionalPixel,
+  regionalMask,furnaceFrames,zoneFrames,zones } from '../src/lamp-layout.js';
 
 // Rasterise each light's first stationary surface. The interpolated value
 // is reciprocal distance to the emitter plane, not distance to the eye.
@@ -55,7 +56,8 @@ export function projectCaster(frame,zbuffer,g,matrix){
 }
 
 export function bakeLamps(world){
-  const frames=lampFrames(world);
+  const fixed=lampFrames(world),sets=zones.map(zone=>zoneFrames(world,zone));
+  const frames=[...fixed,...furnaceFrames(world),...sets.flat()];
   const buffers=frames.map(({tile:[,,size],reach})=>new Float32Array(size*size).fill(reach));
   staticCasters(world,(geo,matrix,bounds)=>{
     for(let i=0;i<frames.length;i++){
@@ -64,7 +66,7 @@ export function bakeLamps(world){
     }
   });
   // PNG carries RGB. Only the first two linear bytes are uploaded as RG8.
-  const rgb=Buffer.alloc(atlasWidth*atlasWidth*3);
+  const rgb=Buffer.alloc(atlasWidth*atlasHeight*3);
   const put=(pixel,n)=>{rgb[pixel*3]=n>>8;rgb[pixel*3+1]=n&255;};
   for(const [i,f] of frames.entries()){
     const [x,y,size]=f.tile,depth=buffers[i];
@@ -77,12 +79,24 @@ export function bakeLamps(world){
   }
   let tests=0,peak=0,active=0;
   for(let y=0;y<cells.height;y++)for(let z=0;z<cells.depth;z++)for(let x=0;x<cells.width;x++){
-    const mask=lampMask(frames,x+cells.x+.5,y+cells.y+.5,z+cells.z+.5);
+    const mask=lampMask(fixed,x+cells.x+.5,y+cells.y+.5,z+cells.z+.5);
     put(listPixel(x,y,z),mask);
     let count=0;
     for(let bits=mask;bits;bits&=bits-1)count++;
     tests+=count;peak=Math.max(peak,count);active+=Number(count>0);
   }
   console.log('Fixed lamp candidates, peak',peak,'mean in illuminated cells',(tests/active).toFixed(2));
+  let max=0;
+  for(let y=0;y<regional.height;y++)for(let z=0;z<regional.depth;z++)for(let x=0;x<regional.width;x++){
+    const mask=regionalMask(sets,world.fireLight,x+regional.x+.5,y+regional.y+.5,z+regional.z+.5);
+    rgb[regionalPixel(x,y,z)*3+(y%2)]=mask;
+    const j=z+regional.z-cells.z;
+    let n=0;
+    if(x<cells.width&&j>=0&&j<cells.depth)n=rgb.readUInt16BE(3*listPixel(x,y,j));
+    let count=0;
+    for(let bits=n|(mask<<15);bits;bits&=bits-1)count++;
+    max=Math.max(max,count);
+  }
+  console.log('All lamp candidates, peak',max);
   return rgb;
 }

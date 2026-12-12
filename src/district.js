@@ -63,6 +63,10 @@ export function assembleDistrict(w){
   w._flushBatches(w.decalReceivers);
   w._mergeStaticMeshes();
   w.root=bunker;
+  assignDistrictLights(w);
+}
+
+export function assignDistrictLights(w){
   for(const [zone,list] of Object.entries(pools)){
     for(const [i,[x,y,z,tint,intensity,distance,tx,ty,tz]] of list.entries()){
       w.pumpLightPairs[i][zone]={

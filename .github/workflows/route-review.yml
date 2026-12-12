@@ -65,7 +65,13 @@ jobs:
         if: env.LIGHT_ONLY != 'true'
       - name: Bake expanded lighting and contact fields
         if: env.LIGHT_ONLY == 'true' || inputs.bake || contains(github.event.head_commit.message, '[district-bake]') || contains(github.event.head_commit.message, '[passage-bake]')
+        env:
+          LAMPS: ${{ contains(github.event.head_commit.message, '[lamps-only]') }}
         run: |
+          if [ "$LAMPS" = true ]; then
+            node scripts/bake-bunker.mjs --lamps-only
+            exit 0
+          fi
           python3 -m pip install --disable-pip-version-check Pillow==11.3.0
           node scripts/bake-contact.mjs
           python3 -c "from PIL import Image; Image.frombytes('L',(2432,4096),open('contact.raw','rb').read()).save('assets/bunker-materials/contact.png',optimize=True)"

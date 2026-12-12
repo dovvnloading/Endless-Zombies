@@ -5,7 +5,7 @@ import { deflateSync } from 'node:zlib';
 import * as THREE from '../vendor/three.module.js';
 import { BunkerWorld } from '../src/world.js';
 import { probes as g,tileOrigin } from '../src/irradiance-grid.js';
-import { atlasWidth } from '../src/lamp-layout.js';
+import { atlasWidth,atlasHeight } from '../src/lamp-layout.js';
 import { staticCasters } from './static-casters.mjs';
 import { bakeLamps } from './bake-lamps.mjs';
 import { coverageGrid } from './bake-cavity.mjs';
@@ -30,10 +30,11 @@ class Architecture extends BunkerWorld {
 const bunker=new Architecture(new THREE.Scene(),{gore:false});
 bunker.root.updateMatrixWorld(true);
 const fixed=bakeLamps(bunker);
-const fixedStride=1+3*atlasWidth,fixedPixels=Buffer.alloc(fixedStride*atlasWidth);
-for(let y=0;y<atlasWidth;y++)
+const fixedStride=1+3*atlasWidth,fixedPixels=Buffer.alloc(fixedStride*atlasHeight);
+for(let y=0;y<atlasHeight;y++)
   fixed.copy(fixedPixels,y*fixedStride+1,y*atlasWidth*3,(y+1)*atlasWidth*3);
-writePng('lamps',atlasWidth,atlasWidth,3,fixedPixels);
+writePng('lamps',atlasWidth,atlasHeight,3,fixedPixels);
+if(process.argv.includes('--lamps-only'))process.exit(0);
 const cavities=coverageGrid();
 function occupy(b){
   const a=b.min,c=b.max;
