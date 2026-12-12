@@ -16,7 +16,7 @@ const squash=t=>Math.sign(t)*Math.pow(Math.abs(t),.61);
 // Cross-sections are flat under weight, full at the belly and tightly
 // pinched at the stitched ends. Along the seam a ridge catches raking light.
 export function sackGeometry(phase,loaded){
-  const positions=[],uv=[],index=[];
+  const positions=[],uv=[],index=[],colors=[];
   const rings=[-1,-.964,-.916,-.83,-.72,-.51,-.21,.12,.39,.65,.78,.88,.94,.963,1];
   const angles=[0,.52,1.03,1.39,1.51,1.57,1.68,2.13,2.66,Math.PI,3.63,4.23,4.71,5.23,5.75,Math.PI*2];
   const n=angles.length;
@@ -30,16 +30,22 @@ export function sackGeometry(phase,loaded){
       const bulge=(k**.43)*(.31+lean+crease)+end**12*.165;
       const h=loaded?.161:.183;
       const y=(h+lean+gather*end)*squash(Math.cos(a))*k**.41;
-      const seam=j===5?.016:j===4?-.006:0;
+      const seam=j===5?.026:j===4?-.015:0;
       const z=(bulge+gather*end*k+seam*k)*squash(Math.sin(a));
       positions.push(t*(.429+end*lean*.41),y+.011*t+.016*Math.sin(4*t+phase)*end,z);
-      uv.push((t+1)*.98+phase,j/(n-1)*3.4);
+      // Baked compression shade at the point of contact with the sack
+      // above, across the doubled seam and into the pinched ears.
+      const contact=.84-.56*(Math.abs(y)/h)**3-.4*end**4;
+      const light=(.33+.087*Math.cos(phase))*Math.max(.12,contact)*(j===4?.23:j===5?1.86:1);
+      colors.push(light,light*.97,light*.91);
+      uv.push((t+1)*.34+phase,j/(n-1)*1.35);
       if(!i||!j)continue;
       const p=i*n+j;
       index.push(p-n-1,p-n,p-1,p-1,p-n,p);
     }
   }
   const geometry=skin(positions,uv,index);
+  geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
   // Average the duplicated normals where the UVs wrap across the crown.
   const normal=geometry.attributes.normal;
   for(let i=0;i<rings.length;i++){
@@ -57,19 +63,19 @@ export function revetment(w,side){
   for(let row=0;row<3;row++)for(let i=0;i<5-row%2;i++){
     const x=side*(11.9+i*.78+row%2*.36);
     const z=2+(r()-.5)*.106,phase=r()*6.28,turn=(r()-.5)*.22;
-    const bag=w._mesh(sackGeometry(phase,row<2),w.mat.hessian,x,.183+row*.302,z);
-    bag.rotation.y=turn+(side>0?0:Math.PI);
+    const bag=w._mesh(sackGeometry(phase,row<2),w.mat.hessian,x,.183+row*.295,z);
+    bag.rotation.y=turn+(i===1&&row%2?Math.PI:0);
     bag.rotation.z=.043*Math.sin(phase);
   }
 }
 
 export function packingCase(w,x,y,z,sx,sy,sz){
   const a=w.receiving||{},m=w.mat,wood=a.timber||m.wood;
-  const band=a.oxide||m.rust,half=sx/2,depth=sz/2;
+  const band=a.cast||m.rust,half=sx/2,depth=sz/2;
   const rows=Math.ceil(sy/.19),pitch=sy/rows;
   w._box(x,y+sy/2,z,sx-.066,sy-.03,sz-.076,m.wood,.46);
   for(let i=0;i<rows;i++){
-    const shade=.78+.15*Math.sin(x*4+i*1.88+z);
+    const shade=.56+.17*Math.sin(x*4+i*1.88+z);
     w._box(x,y+(i+.5)*pitch,z,sx,pitch-.006,sz+.01*Math.sin(13*i+z),wood,shade);
   }
   for(const side of [-1,1]){
@@ -78,7 +84,9 @@ export function packingCase(w,x,y,z,sx,sy,sz){
     for(const face of [-1,1]){
       w._box(px,y+sy/2,z+face*(depth+.033),.145,sy,.069,wood,.96);
       const py=y+(face>0?.153:sy-.147);
-      w._box(x+side*(half+.012),py,z,.024,.076,sz+.118,band);
+      w._box(x+side*(half+.012),py,z,.024,.057,sz+.118,band);
+      for(const dz of [-depth+.066,depth-.066])
+        w._pipe([x+side*(half+.018),py,z+dz],[x+side*(half+.038),py,z+dz],.016,a.worn||m.steel);
       w._box(px,py,z+face*(depth+.07),.201,.076,.009,band);
       for(const dy of [.075,sy-.074])
         disc(w,px,y+dy,z+face*(depth+.068),.019,.012,band,8);
@@ -86,7 +94,7 @@ export function packingCase(w,x,y,z,sx,sy,sz){
   }
   for(const face of [-1,1]){
     const dx=sx-.374,dy=sy-.155,tilt=Math.sign(z)*face;
-    const brace=w._mesh(new THREE.BoxGeometry(.135,Math.hypot(dx,dy),.054),wood,
+    const brace=w._mesh(new THREE.BoxGeometry(.135,Math.hypot(dx,dy),.054),m.wood,
       x,y+sy/2,z+face*(depth+.031));
     brace.rotation.z=tilt*Math.atan2(dx,dy);
     if(w.receiving&&sy>.75)

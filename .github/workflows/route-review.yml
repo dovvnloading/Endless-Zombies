@@ -1,0 +1,33 @@
+name: Render route stills
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/kaltvar-dread]
+permissions:
+  contents: read
+jobs:
+  routes:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[route-review]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install --ignore-scripts --no-save --package-lock=false --no-audit --no-fund playwright-core@1.56.1
+      - name: Render in one browser on the runner
+        run: |
+          python3 -m http.server 8796 --bind 127.0.0.1 >"$RUNNER_TEMP/routes.log" 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          node scripts/render-routes.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: route-stills
+          path: route-review/
+          if-no-files-found: error
+          retention-days: 2

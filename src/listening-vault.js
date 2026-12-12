@@ -46,9 +46,12 @@ export function vaultMaterials() {
   const impression=load('patient-117');
   const felt=finish('felt',.98,0,0x222128);
   felt.side=THREE.DoubleSide;
+  const padding=felt.clone();
+  padding.vertexColors=true;
+  padding.emissive.setHex(0x0a0d12);
   const intakePhoto=new THREE.MeshStandardMaterial({map:impression,roughness:.88,emissiveMap:impression,emissive:0x312b25});
   return {wax:finish('wax',.43,.14,0x181110), paper:finish('traces',.92,0,0x28241e),
-    bronze,bell,impression,intakePhoto,felt,
+    bronze,bell,impression,intakePhoto,felt,padding,
     chart:finish('sound-figures',.91,0,0x37322b)};
 }
 

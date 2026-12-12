@@ -288,6 +288,7 @@ export class BunkerWorld {
       const positions = new Float32Array(vertexCount * 3);
       const normals = new Float32Array(vertexCount * 3);
       const uvs = new Float32Array(vertexCount * 2);
+      const colors = meshes[0].material.vertexColors ? new Float32Array(vertexCount*3).fill(1) : null;
       let offset = 0, indexOffset = 0;
       for (const mesh of meshes) {
         let span;
@@ -312,6 +313,8 @@ export class BunkerWorld {
           if(span)span.bounds.expandByPoint(vertex);
           vertex.fromBufferAttribute(normal,i).applyNormalMatrix(normalMatrix).toArray(normals,target*3);
           if (uv) { uvs[target * 2] = uv.getX(i); uvs[target * 2 + 1] = uv.getY(i); }
+          if(colors&&geometry.attributes.color)
+            vertex.fromBufferAttribute(geometry.attributes.color,i).toArray(colors,target*3);
         }
         if (geometry.index) {
           for (const index of geometry.index.array) indices[indexOffset++] = offset + index;
@@ -326,6 +329,7 @@ export class BunkerWorld {
       geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
       geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
       geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      if(colors)geometry.setAttribute('color',new THREE.BufferAttribute(colors,3));
       geometry.computeBoundingBox(); geometry.computeBoundingSphere();
       const first = meshes[0];
       const combined = new THREE.Mesh(geometry, first.material);
@@ -357,7 +361,7 @@ export class BunkerWorld {
     const standard = (options) => new THREE.MeshStandardMaterial(options);
     this.mat = {
       masonry: standard({ map: brick, bumpMap: pointing, bumpScale: .018, roughness: .93 }),
-      hessian: standard({ map: burlap, bumpMap: burlap, bumpScale: .004, roughness: 1 }),
+      hessian: standard({ map: burlap, bumpMap: burlap, bumpScale: .004, roughness: 1, vertexColors:true }),
       concrete: standard({ color: 0x9caaa7, map: concrete, bumpMap: concrete, bumpScale: 0.055, roughness: 0.88 }),
       floor: standard({ color: 0x8a9593, map: concrete, bumpMap: concrete, bumpScale: 0.018, roughness: 0.74, metalness: 0.1 }),
       steel: standard({ color: 0x69716c, map: steel, bumpMap: steel, bumpScale: 0.009, roughness: 0.52, metalness: 0.8 }),

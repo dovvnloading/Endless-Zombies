@@ -173,22 +173,23 @@ function buildHuman(a) {
   section(skull,'skull',0,.153,-.010,.262*swollen,.232,.254);
   const detail=(...args)=>{
     const cell=box(...args);
-    section(m.cells.length-1,cell.color===boneWhite?'tooth':'tissue',cell.x,cell.y,cell.z,cell.w,cell.h,cell.d);
+    section(m.cells.length-1,cell.section?.kind||(cell.color===boneWhite?'tooth':'tissue'),cell.x,cell.y,cell.z,cell.w,cell.h,cell.d);
   };
-  detail('head',-.003,.115,.121,.036,.092,.046,pale,{rx:-.34});
-  detail('head',-.006,.084,.139,.056,.032,.040,skin,{rz:m.cant});
-  detail('head',0,.028,.083,.154,.083,.083,0x21191b);
+  detail('head',-.003,.115,.121,.043,.096,.046,skin,{rx:-.34,contour:'nose'});
+  detail('head',-.006,.084,.136,.055,.029,.039,skin,{rz:m.cant});
+  detail('head',0,.028,.084,.155,.086,.085,0x171316);
+  detail('head',-.002,.053,.123,.113,.018,.015,0x604443,{rz:m.cant*.53});
   const jawSide = (m.injury === 'tornJaw' || m.second === 'tornJaw') ? m.side*.025 : 0;
   course('jaw',jawSide,-.037,.035,.169,.058,.167,skin).section.kind='chin';
   detail('jaw',jawSide,-.023,.107,.119,.021,.028,shadow);
   for (const s of [-1,1]) {
     const droop=s===m.side ? -.004 : .002;
-    detail('head',s*.061,.135+droop,.100,.083,.056,.035,0x2e2828,{rz:s*.12});
-    detail('head',s*.059,.161+droop,.104,.098,.027,.044,skin,{rz:s*.23+m.cant});
-    detail('head',s*.065,.117+droop,.110,.067,.012,.021,shadow,{rz:-s*.13});
-    detail('head',s*.014-.006,.077,.155,.013,.009,.009,0x211e1c,{rz:s*.27});
-    detail('head',s*.085,.095,.087,.063,.041,.055,skin,{rz:s*.41});
-    detail('head',s*.061,.071,.104,.022,.064,.023,shadow,{rz:s*.48});
+    detail('head',s*.061,.135+droop,.100,.076,.046,.034,0x201a1b,{rz:s*.12});
+    detail('head',s*.059,.156+droop,.107,.094,.024,.033,shadow,{rz:s*.146+m.cant});
+    detail('head',s*.065,.119+droop,.109,.063,.012,.022,shadow,{rz:-s*.13});
+    detail('head',s*.014-.006,.077,.149,.013,.009,.009,0x211e1c,{rz:s*.27});
+    detail('head',s*.085,.094,.081,.061,.041,.047,skin,{rz:s*.41});
+    detail('head',s*.061,.071,.097,.024,.064,.026,shadow,{rz:s*.48});
     detail('head',s*.128*swollen,.118,-.012,.038,.071,.039,shadow,{rz:-s*.12});
     detail('jaw',s*.070+jawSide*.5,-.002,.007,.038,.079,.082,skin,{rz:-s*.24});
     eye('head',s*.058,.134+droop,.119,.037,s===m.side?.014:.019,.016,m.rot===1?0xc8c398:0xbcb99e);
@@ -196,7 +197,7 @@ function buildHuman(a) {
   for (let j=0;j<9;j++) {
     const k=j-4,arc=.0013*k*k;
     if(j!==m.rot+1 && (m.rot<3 || j!==6))
-      detail('head',k*.013,.044-.002*Math.sin(j*5),.129-arc,.012,.019+(j%3)*.004,.014,boneWhite,{rz:k*.07+m.cant});
+      detail('head',k*.012,.042-.003*Math.sin(j*5),.129-arc,.011,.015+(j%3)*.003,.014,boneWhite,{rz:k*.084+m.cant});
     if(j!==3 && j!==7)
       detail('jaw',jawSide+k*.012,-.009,.111-arc,.010,.017+(j%2)*.004,.011,boneWhite,{rz:-k*.06});
   }

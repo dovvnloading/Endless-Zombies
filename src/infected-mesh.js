@@ -79,7 +79,7 @@ float fleck=field.r;
 float wetness=0., relief=0.;
 diffuseColor.rgb=mix(vClean*diffuse,diffuseColor.rgb,showGore);
 if(tile>=1. && tile<=4.){
-  diffuseColor.rgb*=.17+.70*fleck+.54*field.g;
+  diffuseColor.rgb*=.11+.63*fleck+.41*field.g;
   diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.52,.35,.59),field.b*(.60+.13*decayStage));
   diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.52,.65,.51),smoothstep(.43,.81,field.g)*.72);
   wetness=decayStage<1.5 ? .14*irregular : .043*irregular;
@@ -87,13 +87,34 @@ if(tile>=1. && tile<=4.){
     vec2 hollow=(vec2(abs(vTissue.x),vTissue.y)-vec2(.059,.132))*vec2(19.,25.);
     float orbit=1.-smoothstep(.18,1.55,dot(hollow,hollow));
     float lips=1.-smoothstep(.045,.080,vTissue.y);
-    diffuseColor.rgb*=mix(vec3(1.),vec3(.34,.20,.29),max(orbit,lips));
+    diffuseColor.rgb*=mix(vec3(1.),vec3(.19,.095,.14),max(orbit,lips));
+    // Dried folds and pooling under the eyes follow the skull in bone
+    // space. Subtle asymmetry prevents both halves from reading as a mask.
+    vec2 face=vTissue.xy;
+    float side=abs(face.x);
+    float y=face.y+.006*face.x+.007*(field.g-.48);
+    float cheek=1.-smoothstep(.005,.043,abs(y-.084-.39*side));
+    float temple=smoothstep(.084,.137,side);
+    float pallor=smoothstep(.071,.26,y);
+    float stain=smoothstep(.49,.67,field.g+field.b*.27-.16*(fleck-.5));
+    float pitting=smoothstep(.27,.76,field.b+.67*(.51-fleck)+.18*stain);
+    float fold=abs(y-.111-.65*(side-.058)*(side-.058)*19.+.0014*sin(143.*face.x));
+    float lid=(1.-smoothstep(.001,.004,fold))*(1.-smoothstep(.023,.042,abs(side-.058)));
+    float furrow=abs(sin(243.*(y-.34*side*side)+1.83*field.g));
+    float line=(1.-smoothstep(.0,.48,furrow))*smoothstep(.168,.201,y)*(1.-smoothstep(.211,.245,y));
+    diffuseColor.rgb*=vec3(.76,.696,.675)*(.94-.46*temple-.21*cheek-.14*pallor);
+    diffuseColor.rgb*=mix(vec3(1.),vec3(.45,.27,.36),stain*.75+pitting*.19);
+    diffuseColor.rgb*=1.-.38*lid-.24*line;
+    relief-=.0011*lid+.00085*line+.0018*pitting;
+    wetness+=.064*(1.-pallor)*stain;
     float groove=abs(abs(vTissue.x)+.57*(vTissue.y-.071)-.044);
     float crease=(1.-smoothstep(.001,.009,groove))*(1.-smoothstep(.018,.041,abs(vTissue.y-.063)));
     diffuseColor.rgb*=1.-.48*crease;
     relief-=.0017*crease;
     wetness+=.14*orbit;
   }
+  if(abs(vFinish.x-faceJoint-1.)<.25)
+    diffuseColor.rgb*=vec3(.46,.31,.31)*(.58+.4*fleck);
 }else if(tile==5.){
   diffuseColor.rgb*=.34+.90*fleck+.36*field.b;
   diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(1.13,.72,.68),field.g*.65);
@@ -239,7 +260,7 @@ function skinMaterial(model,atlas) {
         vec3 irrad=reflectedLight.directDiffuse/max(diffuseColor.rgb,vec3(.004));
         float beam=dot(irrad,vec3(.2126,.7152,.0722));
         vec3 specularLight=reflectedLight.directSpecular+reflectedLight.indirectSpecular;
-        float glint=mix(.012,.12,clamp((.77-vFinish.y+wetness)*1.9,0.,1.));
+        float glint=mix(.009,.081,clamp((.77-vFinish.y+wetness)*1.9,0.,1.));
         // Preserve grazing shadows when the lamp is at arm's length. A
         // uniform compression of all lit surfaces washes out facial relief.
         vec3 incident=normalize(vViewPosition+vec3(-.12,.16,.0));

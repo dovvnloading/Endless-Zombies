@@ -116,8 +116,8 @@ export function serviceWindows(w) {
       if(panePoint.x*panePoint.z<0.){
         vec3 eye=cameraPosition-panePoint;
         vec2 parallax=vec2(-sign(panePoint.x)*eye.z,-eye.y)*.26/max(1.,abs(eye.x));
-        float away=smoothstep(.28,.91,sin(t*.61+.56));
-        vec2 local=pane-vec2(-.43+away*1.4,.015-.32*away)+parallax+.052*(dirt-.5);
+        float away=smoothstep(.28,.91,sin(t*.61-1.79));
+        vec2 local=pane-vec2(-.54+away*1.4,.095-.32*away)+parallax+.052*(dirt-.5);
         shade=visitor(local,t,.035+.13*away);
         shade=mix(shade,1.,.055+away*.67);
       }
@@ -162,9 +162,9 @@ export function returnLeak(w){
       varying float ring;
       varying float opacity;
       void main(){
-        float f=fract(seconds*(1.18+.067*position.y)+position.x);
+        float f=fract(seconds*(1.18+.067*position.y)+position.x*13.17);
         float a=position.y,b=position.z;
-        vec3 speed=vec3(-1.24+.54*a,-1.31+.3*b,.46*b);
+        vec3 speed=vec3(-1.24+.31*a,-1.31+.24*b,.30*b);
         float drop=(speed.y+sqrt(speed.y*speed.y+19.62*1.603))/9.81;
         float t=min(f*1.71,1.)*drop;
         vec3 p=speed*t-vec3(0.,4.905*t*t,0.);
@@ -174,13 +174,13 @@ export function returnLeak(w){
           float age=(f*1.71-1.)/.71;
           p.xz+=local*(.042+.24*age);
           p.y+=.003;
-          opacity=.18*(1.-age)*(1.-age);
+          opacity=.082*(1.-age)*(1.-age);
         }else{
           p.x+=a*.042;
           p.z+=b*.047;
-          p+=(speed-vec3(0.,9.81*t,0.))*local.y*.021;
+          p+=(speed-vec3(0.,9.81*t,0.))*local.y*(.016+.006*b);
           p+=vec3(viewMatrix[0].x,viewMatrix[1].x,viewMatrix[2].x)*local.x*.012;
-          opacity=.29-.08*a;
+          opacity=.14-.056*a;
         }
         gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
       }`,

@@ -49,8 +49,14 @@ export function receivingMaterials() {
   const enamel = finish(new URL('../assets/receiving/enamel.jpg', import.meta.url), .59, .16);
   const oxide = finish(new URL('../assets/receiving/oxide.jpg', import.meta.url), .74, .16);
   const pavement = finish(new URL('../assets/receiving/pavement.jpg', import.meta.url), .81, .036, .021);
+  // One linear channel shared by every sector. Row zero is the archive.
+  const contact=loader.load(new URL('../assets/bunker-materials/contact.png',import.meta.url).href);
+  contact.flipY=false;
+  contact.format=THREE.RedFormat;
   // Adjacent slabs cut different pieces from a continuous grain field.
   pavement.onBeforeCompile = shader => {
+    shader.uniforms.floorContact={value:contact};
+    shader.fragmentShader='uniform sampler2D floorContact;\n'+shader.fragmentShader;
     shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `#include <uv_vertex>
       #ifdef USE_INSTANCING
         vec2 groundUv = (instanceMatrix * vec4(position,1.)).xz * .39;
@@ -67,8 +73,12 @@ export function receivingMaterials() {
         float aggregate=sampledDiffuseColor.g;
         float runoff=texture2D(map,vMapUv*vec2(.137,.23)+vec2(.37,.11)).g;
         float film=1.-smoothstep(.075,.163,runoff*.67+aggregate*.33);
+        vec2 ground=vMapUv/.39;
+        vec2 drain=(ground-vec2(6.18,-50.77))*vec2(.48,.66);
+        float spill=1.-smoothstep(.45,1.23,length(drain)+2.38*(runoff-.106)+.57*(aggregate-.12));
+        film=max(film,.94*spill);
         roughnessFactor=mix(.79,.265,film);
-        diffuseColor.rgb*=1.-.31*film;
+        diffuseColor.rgb*=(1.-.31*film)*(1.-.5*spill);
       #endif
     `).replace('#include <opaque_fragment>',`
       #if defined(USE_MAP)
@@ -85,6 +95,21 @@ export function receivingMaterials() {
           float sheen=film*aperture.x*aperture.y*(.25+.75*lattice)*smoothstep(.0,.45,reflected.y);
           outgoingLight+=vec3(.018,.034,.047)*sheen;
         }
+        // Project the actual clerestory onto the wet concrete. Only rays
+        // that reach the glazing above the north threshold return light.
+        if(slab.y<-40. && slab.y>-63. && film>.05){
+          vec3 n=inverseTransformDirection(normal,viewMatrix);
+          vec3 sight=normalize(vec3(slab.x,.046,slab.y)-cameraPosition);
+          vec3 r=reflect(sight,normalize(mix(vec3(0.,1.,0.),n,.21)));
+          float depth=(slab.y+62.72)/max(.03,-r.z);
+          vec2 wall=vec2(slab.x,.046)+r.xy*depth;
+          vec2 frame=abs(wall-vec2(-2.69,5.63));
+          float light=(1.-smoothstep(7.41,8.4,frame.x))*(1.-smoothstep(.29,.84,frame.y));
+          float bars=smoothstep(.01,.15,abs(fract((wall.x+9.56)/.573+.5)-.5));
+          outgoingLight+=vec3(.035,.075,.10)*light*film*(.23+.77*bars);
+        }
+        vec2 footprint=(slab+vec2(20.,104.))/vec2(40.,128.);
+        outgoingLight*=texture2D(floorContact,footprint).r;
       #endif
       #include <opaque_fragment>
     `);

@@ -10,7 +10,7 @@ button { background:#242422; color:inherit; border:1px solid #665b48; cursor:poi
 button[aria-pressed=true] { color:#ffc16e }
 </style>
 <canvas aria-label="Bunker"></canvas>
-<nav><output>Preparing the bunker…</output></nav>
+<nav><button id="render">Render High preview</button><output>Starts WebGL and prepares lighting on this device.</output></nav>
 <script type="module">
 // A single stationary frame on request. Use the production camera, post,
 // light rig, station states and shadow bake without running a second game.
@@ -18,6 +18,7 @@ import * as THREE from '../vendor/three.module.js';
 import { RenderEngine } from '../src/renderer.js';
 import { BunkerWorld } from '../src/world.js';
 import { Simulation } from '../src/simulation.js';
+import { ActorSystem } from '../src/actors.js';
 
 const views=location.search.includes('routes')?[
   ['Stores',-10,14.5,-15,10.5,.95],['Sacks',12.7,5.6,13.1,1.8,1],
@@ -27,6 +28,7 @@ const views=location.search.includes('routes')?[
   ['Outlet',5.87,-45.55,6.06,-57.76,1.22],['Sump',-10.8,-57.6,-9.6,-63,1.52],
   ['Screen',3.8,-70.6,7.33,-76,1.5],['Aisle',11,-72.5,12.51,-85,1.68],
   ['Chairs',2.3,-92,6.1,-98,1.49],
+  ['Contact',1,12,1,5,1.55],['Signalman',1,12,1,11,1.65],
 ]:[
   ['Freight',0,8,0,-12],['Winch',-4,7,-9,1],['Kiln',1,-7,7,-16],['Gate',0,-12,0,-24],
   ['Gallery',-10,-23,-10,-34],['Sender',0,-25,0,-33],
@@ -35,6 +37,11 @@ const views=location.search.includes('routes')?[
   ['Listening',0,-66,0,-82],['Receiver',-3,-76,0,-84],['Discs',-12,-68.5,-12,-72],
 ];
 const bar=document.querySelector('nav'),label=document.querySelector('output');
+// Opening this helper is inert. Hosted review explicitly starts a single
+// render session, then captures the full route set from that context.
+const start=document.querySelector('#render');
+await new Promise(resolve=>start.addEventListener('click',resolve,{once:true}));
+start.remove();label.textContent='Preparing the bunker…';
 try{
   await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
   const engine=new RenderEngine(document.querySelector('canvas'),{quality:'high',brightness:1.1});
@@ -45,7 +52,12 @@ try{
   renderer.info.autoReset=false;
   const ready=new Promise(resolve=>{THREE.DefaultLoadingManager.onLoad=resolve;});
   const world=new BunkerWorld(scene,{quality:'high'}),sim=new Simulation({world:world.collision});
-  const actors={actors:new Map(),grenades:new Map()};
+  const actors=new ActorSystem(scene,{quality:'high',simulation:sim,lamp:world.air.lamp});
+  // Fixed opening, advanced once without rendering intervening frames.
+  let state=77;
+  sim.random=()=>((state=(Math.imul(state,1664525)+1013904223)>>>0)/4294967296);
+  const signalman={id:701,appearanceSeed:113,type:'shambler',occupation:2,decay:2,
+    x:1,y:0,z:11.17,yaw:0,health:74,maxHealth:74,motion:0,phase:1,stride:0,poseTime:1.7};
   const lamp=new THREE.SpotLight(0xdce8db),target=new THREE.Object3D();
   lamp.position.set(.09,-.06,.05);target.position.set(0,-.75,-25);
   camera.add(lamp,target);lamp.target=target;
@@ -57,6 +69,13 @@ try{
     const [name,x,z,tx,tz,ty=sim.player.y]=views[current];
     camera.position.set(x,sim.player.y,z);camera.lookAt(tx,ty,tz);
     world.illuminate(lamp,torch,false);
+    if(name==='Contact'&&sim.round<1){
+      sim.start();sim._nextWave();
+      for(let i=0;i<195;i++)sim.update(.04);
+    }
+    const enemies=name==='Signalman'?[signalman]:name==='Contact'?sim.enemies:[];
+    if(actors.actors.size&&!actors.actors.has(enemies[0]?.id))actors.reset();
+    actors.update(0,{enemies,player:sim.player,time:sim.elapsed},camera);
     sim.power=power;world.syncBarricades(sim.barricades);world.syncStations(sim.stationStates());
     world.update(0,1,power,false,z,sim.vault);
     world.prepareView(camera,actors);

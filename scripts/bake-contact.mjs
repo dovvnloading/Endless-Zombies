@@ -82,5 +82,7 @@ for(const [i,{depth}] of fields.entries()){
   }
   for(let j=0;j<out.length;j++)out[j]=Math.round(out[j]*(1-[.74,.56,.43,.33][i]*depth[j]/255));
 }
+// Save the linear channel without expanding it into RGBA staging memory.
+// python -c "from PIL import Image; Image.frombytes('L',(1280,4096),open('contact.raw','rb').read()).save('assets/bunker-materials/contact.png',optimize=True)"
 writeFileSync('contact.raw',out);
 console.log('Ground visibility',W,H,out.reduce((a,b)=>a+(b<250),0),'affected texels');

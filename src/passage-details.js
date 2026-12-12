@@ -4,9 +4,10 @@ import { disc } from './receiving-hall.js';
 
 // Indexed cloth strips, in local coordinates for sector batching.
 function fabric(cols,rows,point){
-  const pos=[],uv=[],idx=[];
+  const pos=[],uv=[],idx=[],colors=[];
   for(let j=0;j<=rows;j++)for(let i=0;i<=cols;i++){
-    const [x,y,z,u,v]=point(i/cols,j/rows);
+    const [x,y,z,u,v,shade]=point(i/cols,j/rows);
+    if(shade!==undefined)colors.push(shade,shade,shade);
     pos.push(x,y,z);
     uv.push(u,v);
     if(i&&j){
@@ -17,6 +18,7 @@ function fabric(cols,rows,point){
   const geometry=new THREE.BufferGeometry();
   geometry.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
   geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  if(colors.length)geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
   geometry.setIndex(idx);
   geometry.computeVertexNormals();
   return geometry;
@@ -26,15 +28,16 @@ function fabric(cols,rows,point){
 // Model each depression and quilt seam, avoiding a field of little boxes.
 export function padding(w,x,z,side,length){
   const depth=length-.16;
-  const shape=fabric(40,18,(u,v)=>{
+  const shape=fabric(48,24,(u,v)=>{
     const a=Math.sin(Math.PI*u*8),b=Math.sin(Math.PI*v*6);
     const pinch=(1-a*a)*(1-b*b);
     const wrinkles=.003*Math.sin(94*u-51*v)*pinch;
-    const puff=.008+.040*Math.sqrt(Math.abs(a*b))-.012*pinch+wrinkles;
-    return [side*puff,(v-.5)*2.94,(.5-u)*side*depth,u*depth*.64,v*1.7];
+    const tuck=Math.pow(Math.abs(a*b),.48);
+    const puff=.002+.057*tuck-.016*pinch+wrinkles;
+    return [side*puff,(v-.5)*2.94,(.5-u)*side*depth,u*depth*.44,v*1.35,.46+.58*tuck-.32*pinch];
   });
   // Align the stitching tacks with the dimples between the steel edging.
-  w._mesh(shape,w.vault.felt,x+side*.294,1.75,z);
+  w._mesh(shape,w.vault.padding,x+side*.294,1.75,z);
   const cap=new THREE.SphereGeometry(.024,7,4);
   for(let i=1;i<8;i+=2)for(let j=1;j<6;j++){
     const nail=w._mesh(cap,w.receiving.brass,x+side*.302,.28+j*.49,z+depth*(i/8-.5));
