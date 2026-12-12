@@ -12,12 +12,16 @@ button[aria-pressed=true] { color:#ffc16e }
 <canvas aria-label="Bunker"></canvas>
 <nav><button id="render">Render High preview</button><output>Starts WebGL and prepares lighting on this device.</output></nav>
 <script type="module">
+import { infectedViews } from './review-infected.js';
 // A single stationary frame on request. Use the production camera, post,
 // light rig, station states and shadow bake without running a second game.
 const passages=location.search.includes('passages');
 const measureLights=new URLSearchParams(location.search).has('lighting');
 const district=passages||location.search.includes('district');
-const views=passages?[
+const firstView=new URLSearchParams(location.search).get('first');
+const infected=passages&&Object.hasOwn(infectedViews,firstView);
+const views=infected?Object.entries(infectedViews).map(([name,[height,cast]])=>
+  [name,1,12,1,cast[0].z,height,0]):passages?[
   ['Aprons',-.7,1.1,-5.18,-6.6,3.31,0],['Hooks',-7.5,-2,-6,-6,3.04,0],
   ['Receiver',3.77,-27.2,5.02,-35.65,3,1],['Wire',-10.91,-25.54,-10,-36,2.5,1],
   ['Weir',2.72,-52,-2.4,-53.2,.77,2],['Deep',-5.1,-51.94,-5,-53.56,.25,2],
@@ -56,7 +60,7 @@ const views=passages?[
   ['Pumps',.5,-42,-3,-52],['Bridge',1,-52,-11,-52],
   ['Listening',0,-66,0,-82],['Receiver',-3,-76,0,-84],['Discs',-12,-68.5,-12,-72],
 ];
-if(passages)views.push(['Furnace',4.5,-9.1,7,-15.2,2.1,0],['Gauge',-10.57,-51.36,-13.5,-52.82,2.1,2],['Switchboard',-11.07,-14,-14.35,-17.2,1.62,0],
+if(passages&&!infected)views.push(['Furnace',4.5,-9.1,7,-15.2,2.1,0],['Gauge',-10.57,-51.36,-13.5,-52.82,2.1,2],['Switchboard',-11.07,-14,-14.35,-17.2,1.62,0],
   ['Unlit',-.7,1.1,-5.18,-6.6,3.31,0],['Patient',-10.41,-12.8,-13.15,-15.19,1.4,0]);
 const bar=document.querySelector('nav'),label=document.querySelector('output');
 // Opening this helper is inert. Hosted review explicitly starts a single
@@ -154,9 +158,9 @@ try{
       sim.start();sim._nextWave();
       for(let i=0;i<195;i++)sim.update(.04);
     }
-    const enemies=name==='Signalman'?[signalman]:name==='Contact'?sim.enemies:
+    const enemies=infected?infectedViews[name][1]:name==='Signalman'?[signalman]:name==='Contact'?sim.enemies:
       name==='Patient'?[{...signalman,x:-13.15,z:-15.19,yaw:.78}]:[];
-    if(actors.actors.size&&!actors.actors.has(enemies[0]?.id))actors.reset();
+    if(actors.actors.size&&(infected||!actors.actors.has(enemies[0]?.id)))actors.reset();
     actors.update(0,{enemies,player:sim.player,time:sim.elapsed},camera);
     sim.power=power;world.syncBarricades(sim.barricades);world.syncStations(sim.stationStates());
     world.update(0,1,power,false,z,sim.vault,x,sim.route);
