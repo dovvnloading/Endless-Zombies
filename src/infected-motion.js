@@ -1,9 +1,11 @@
+import { poseBiped } from './infected-gait.js';
 import { getAnatomy } from './infected-anatomy.js';
 import { intersectContour } from './infected-contours.js';
 import { cellPresent, partMissing, damageGait, infectedSurfaceMaterial } from './infected-damage.js';
 import { sampleImpactReaction } from './impact-physics.js';
 
 const clamp = (v,a,b) => Math.max(a,Math.min(b,v));
+function smooth(x){x=clamp(x,0,1);return x*x*(3-2*x);}
 const leftDigits=['leftFinger0','leftFinger1','leftFinger2','leftFinger3'];
 const rightDigits=['rightFinger0','rightFinger1','rightFinger2','rightFinger3'];
 export const MAX_WOUNDS = 12;
@@ -22,125 +24,91 @@ export function sampleInfectedPose(model, enemy, time = 0, withImpact = true) {
   const t = enemy.poseTime ?? time, phase=model.phase;
   const g=(enemy.stride || 0)+phase, step=Math.sin(g), lift=Math.cos(g);
   const moving=clamp(enemy.motion || 0,0,1), breath=Math.sin(t*2.3+phase);
-  const recovery=clamp((enemy.attackPose || 0)/.38,0,1), swing=recovery*(2-recovery);
+  const recovery=clamp((enemy.attackPose || 0)/.38,0,1);
   const type=model.type, tilt=model.cant;
+  // Windup, release, strike and recovery meet at the same pose on either
+  // side of a simulation action change. Trigger time remains authoritative.
+  const tell=enemy.action==='heave'?1-enemy.actionTime/HEAVE_TELL:
+    enemy.action==='swipe'?1-enemy.actionTime/(enemy.actionDuration||.35):
+    !enemy.action&&!recovery?(enemy.attackPrep||0):0;
+  const release=smooth((tell-.57)/.43);
+  const load=smooth(tell/.54)*(1-release);
+  const swing=Math.max(release,smooth(recovery));
+  const follow=recovery?Math.sin(Math.PI*recovery)**2:0;
   if(type==='crawler') {
-    const pull=.5+.5*Math.cos(g*2);
-    chest.rx=1.05+pull*.09*moving; chest.ry=step*.115*moving; chest.rz=tilt*.5;
-    root.y+=pull*.035*moving; root.ry=-step*.06*moving;
-    head.rx=-.89+breath*.045-swing*.22; head.ry=step*.085; head.rz=model.side*.16;
-    jaw.rx=.21+.11*pull+swing*.36;
+    const beat=(enemy.stride||0)+(enemy.phase??phase)*.5;
+    const pull=Math.sin(beat*2)*moving, roll=Math.cos(beat)*moving;
+    const ambush=enemy.awareness?.state==='ambush'&&!enemy.action?1:0;
+    chest.rx=1.07+.082*pull+.095*ambush-.14*load+.066*swing;
+    chest.ry=-.177*roll;chest.rz=tilt*.39-.053*roll;
+    root.y+=.028*pull-.049*ambush+.039*load;
+    root.x+=.033*roll;root.ry=.087*roll;root.z+=.103*swing;
+    head.rx=-chest.rx-.057+.037*breath+.21*ambush-.18*load;
+    head.ry=.11*roll;head.rz=model.side*.089;
+    jaw.rx=(.236+.064*pull+.33*swing+.17*load)*(1-.53*ambush);
     for(const s of [-1,1]) {
-      const side=s<0?'left':'right', v=s*step*moving*(enemy.lameSide===s?.48:1);
+      const side=s<0?'left':'right', hurt=enemy.weakArm===s?.53:1;
       const arm=p(side+'Arm'), elbow=p(side+'Forearm'), hand=p(side+'Hand');
-      const down=root.y+chest.y+arm.y*Math.cos(chest.rx)-.077-.065*Math.max(0,s*lift)*moving;
-      const reach=.15+s*.048+.14*v+.16*swing;
+      const cycle=beat/(2*Math.PI)+(s<0?.5:0);
+      const u=cycle-Math.floor(cycle), flight=clamp((u-.57)/.43,0,1);
+      const up=Math.sin(Math.PI*flight)**2*moving, lead=s===model.side;
+      // Pull the grounded hand back beneath the shoulder while the other
+      // reaches over it. The advancing fingers clear the floor first.
+      const down=root.y+chest.y+arm.y*Math.cos(chest.rx)-.062-.122*up-(lead?.149*swing:0);
+      const reach=.089+(.29-u+smooth(flight))*.84*moving*hurt+(lead?.222*swing-.064*load:0);
       const bend=Math.acos(clamp((down*down+reach*reach-.28**2-.26**2)/(2*.28*.26),-1,1));
       const shoulder=-Math.atan2(reach,down)+Math.atan2(.26*Math.sin(bend),.28+.26*Math.cos(bend));
-      arm.rx=shoulder-chest.rx;arm.rz=s*.23;
-      elbow.rx=-bend;elbow.rz=-s*.14;
-      hand.rx=-1.40-shoulder+bend;hand.rz=-s*.13;
-      p(side+'Thigh').rx=1.34+.045*v; p(side+'Thigh').rz=s*.18;
-      p(side+'Shin').rx=.055+.04*v; p(side+'Foot').rx=1.48;
+      arm.rx=shoulder-chest.rx;arm.rz=s*(.157+.22*up);
+      elbow.rx=-bend;elbow.rz=-s*.145;
+      hand.rx=-1.46-shoulder+bend-.32*up;hand.rz=-s*.13;
+      p(side+'Thigh').rx=1.34+.10*s*roll; p(side+'Thigh').rz=s*(.21+.04*pull);
+      p(side+'Shin').rx=.12+.096*s*Math.sin(beat-.8)*moving; p(side+'Foot').rx=1.46;
     }
   } else if(type==='k9'){
-    const tell=enemy.action==='coil' ? 1-enemy.actionTime/POUNCE_TELL : 0;
-    const flight=enemy.action==='bound' ? clamp(1-enemy.actionTime/POUNCE_TIME,0,1) : 0;
-    const air=Math.sin(Math.PI*flight), landing=enemy.action==='recover' ? clamp(enemy.actionTime/.64,0,1) : 0;
-    root.y+=.033*(1-lift*lift)*moving-.125*tell+.32*air-.07*landing;
-    chest.rx=.07*step*moving+.19*tell-.26*air+.18*landing;
-    p('neck').rx=-.13+.085*lift*moving-.12*tell; head.rx=.07+.10*step*moving-.12*swing;
-    head.ry=.07*Math.sin(t*1.8+phase); jaw.rx=.19+breath*.11+air*.44+swing*.37;
-    p('tail').ry=step*.19; p('tail').rx=.18+tell*.40; p('tailTip').rx=.16+.13*lift;
+    const flight=enemy.action==='bound'?clamp(1-enemy.actionTime/POUNCE_TIME,0,1):0;
+    const coil=enemy.action==='coil'?smooth(1-enemy.actionTime/POUNCE_TELL):
+      enemy.action==='bound'?1-smooth(flight/.20):0;
+    const air=Math.sin(Math.PI*flight), landing=enemy.action==='recover'?smooth(enemy.actionTime/.64):0;
+    const bound=smooth((flight-.66)/.34)+landing;
+    root.y+=.041*step*step*moving-.122*coil+.32*air-.064*bound-.041*load;
+    root.z+=.104*swing-.07*coil;
+    chest.rx=.099*step*moving+.158*coil-.33*air+.127*bound+.13*load;
+    p('neck').rx=-.07+.078*lift*moving-.135*coil-.21*load+.15*swing;
+    head.rx=.028-.055*step*moving-.165*swing+.051*follow;
+    head.ry=.07*Math.sin(t*1.8+phase)+.19*(enemy.turnLean||0);
+    jaw.rx=.172+breath*.071+air*.45+load*.39+swing*.12+.146*coil;
+    p('tail').ry=.22*Math.sin(g-.48)*moving-.38*(enemy.turnLean||0);
+    p('tail').rx=.23+coil*.57-.29*air;
+    p('tailTip').rx=.16+.17*Math.cos(g-.93)*moving-.15*air;
     for(const s of [-1,1]){
-      const side=s<0?'left':'right', v=s*step*moving*(enemy.lameSide===s?.42:1);
-      p(side+'Arm').rx=v*.53+.33*tell-.94*air;
-      p(side+'Forearm').rx=-Math.max(0,v)*.48-.61*tell+.33*air;
-      p(side+'Hand').rx=-v*.2-.25*air;
-      p(side+'Thigh').rx=-v*.54-.66*tell+.85*air;
-      p(side+'Shin').rx=.16+Math.max(v,0)*.52+.89*tell-.50*air;
-      p(side+'Foot').rx=-.13-v*.18;
+      const side=s<0?'left':'right', speed=moving*(enemy.lameSide===s?.48:1);
+      const v=s*step*speed, liftFront=Math.max(0,-s*lift)*speed, liftRear=Math.max(0,s*lift)*speed;
+      const arm=p(side+'Arm'),fore=p(side+'Forearm'),thigh=p(side+'Thigh'),shin=p(side+'Shin');
+      arm.rx=v*.61+.57*liftFront+.54*coil-.98*air-.42*bound;
+      fore.rx=-.98*liftFront-1.21*coil-.36*air+.37*bound;
+      p(side+'Hand').rx=-arm.rx-fore.rx+.65*liftFront+.21*air;
+      thigh.rx=-v*.61-.50*liftRear-.85*coil+.82*air-.58*bound;
+      shin.rx=.98*liftRear+1.13*coil-.21*air+.82*bound;
+      p(side+'Foot').rx=-thigh.rx-shin.rx+.29*liftRear;
     }
   } else {
-    const runner=type==='runner', mutant=type==='mutant';
-    // A broken wrist hangs, a bad leg shortens the step on that side. Both persist on a survivor.
-    const crooked=model.injury==='brokenWrist' || model.second==='brokenWrist';
-    const tell=enemy.action==='heave' ? clamp(1-enemy.actionTime/HEAVE_TELL,0,1) : 0;
-    root.y+=Math.abs(step)*.025*moving; root.ry=step*.055*moving;
-    chest.rx=(runner?.24:mutant?.18:.075)+breath*.018+step*.025*moving;
-    chest.ry=step*.072*moving-tell*.65; chest.rz=tilt+(mutant?-.14:0)+lift*.042*moving;
-    head.rx=-chest.rx*.63+.043*breath; head.rz=model.side*(.055+model.rot*.022)+tilt;
-    head.ry=Math.sin(t*.88+phase)*.10; jaw.rx=.07+model.rot*.057+.045*breath+swing*.22;
-    if(model.injury==='tornJaw' || model.second==='tornJaw') { jaw.rz=model.side*.18; jaw.rx+=.19; }
-    for (const s of [-1,1]){
-      const side=s<0?'left':'right', arm=p(side+'Arm'), fore=p(side+'Forearm'), hand=p(side+'Hand');
-      const v=s*step*moving, leg=p(side+'Thigh'), weakLeg=enemy.lameSide===s;
-      const dropped=enemy.weakArm===s || (crooked && model.side===s);
-      const reach=(s<0?-.80:-.64)+(dropped?.46:0);
-      arm.rx=reach-.99*swing+v*(runner?.48:.21);
-      arm.rz=-s*(.14+tilt); arm.ry=s*.11;
-      fore.rx=(dropped?-.10:runner?-.62:-.29)-v*.15;
-      hand.rx=dropped?.66:.18; hand.rz=dropped?s*.29:0;
-      leg.rx=v*(runner?.68:.37)*(weakLeg?.38:1)-(weakLeg?.13:0);
-      p(side+'Shin').rx=Math.max(0,-v)*(runner?.78:.45)+(weakLeg?.25:0);
-      p(side+'Foot').rx=-leg.rx*.40;
-    }
-    if(type==='shambler'){
-      const side=model.side<0?'left':'right', other=model.side<0?'right':'left';
-      if(model.gaitStyle===0) {
-        chest.rx+=.19;head.rx-=.24;p(side+'Arm').rx-=.36;p(other+'Forearm').rx-=.35;
-      } else if(model.gaitStyle===1) {
-        chest.rz+=model.side*.115;p(side+'Thigh').rx*=.51;p(side+'Shin').rx+=.18;
-        p(other+'Arm').rz-=model.side*.22;head.ry+=model.side*.14;
-      } else if(model.gaitStyle===2) {
-        p(side+'Arm').rx+=.58;p(side+'Hand').rx+=.36;p(other+'Arm').rx-=.31;
-        chest.ry+=model.side*.15;head.rz+=model.side*.15;
-      } else {
-        chest.rx+=.09;p('leftForearm').rx-=.57;p('rightForearm').rx-=.32;
-        jaw.rx+=.15;head.ry+=Math.sin(t*.71+phase)*.12;
-      }
-    }
-    if(mutant){
-      const hammer=p('rightArm');
-      hammer.rx=-.15+step*.12*moving-tell*2.42-swing*1.62;
-      hammer.rz=-.24-.47*tell; p('rightForearm').rx=-.28-.78*tell+.13*swing;
-      p('leftArm').rx=-.90-.31*tell-.45*swing;
-      chest.rx-=tell*.21; head.ry+=tell*.21;
-    }
+    poseBiped(model,enemy,p,t,moving,breath,load,swing,follow);
   }
   if(type==='mutant'&&enemy.awareness?.callPose>0&&!enemy.action){
     const call=Math.sin(Math.PI*clamp(enemy.awareness.callPose/.65,0,1));
     jaw.rx+=.48*call;head.rx-=.27*call;chest.rx-=.10*call;
   }
-  if (enemy.awareness?.state === 'ambush' && !enemy.action && type==='crawler') {
-    // Settle into a tense, quiet low pose without changing the body radius.
-    head.rx+=.13;jaw.rx*=.5;chest.rx+=.07;
-  }
-  if(enemy.action==='reinforce'&&model.warden){
-    const raise=Math.min(1,clamp(1-enemy.actionTime/(enemy.actionDuration||1.35),0,1)*4);
-    p('rightArm').rx=-.70-raise*1.62;p('leftArm').rx=-.80-raise*1.62;
-    p('rightArm').rz=-.18-raise*.40;p('leftArm').rz=.18+raise*.40;
-    p('rightForearm').rx=-.30-raise*.62;p('leftForearm').rx=-.30-raise*.62;
-    chest.rx-=raise*.12;head.rx-=raise*.24;jaw.rx+=raise*.42;
-  }else if(enemy.action==='signal'&&type==='mutant'){
-    const lift=clamp(1-enemy.actionTime/.85,0,1);
-    p('rightArm').rx=-.35-2.15*lift;p('rightArm').rz=-.25-.40*lift;
-    p('rightForearm').rx=-.3-.45*lift;head.rx-=.20*lift;jaw.rx+=.55*lift;
-  }else if(enemy.action==='stalkhold'&&type==='runner'){
-    chest.rx+=.25;root.y-=.06;head.rx-=.16;head.ry+=.18*Math.sin(t*3);
-    p('leftArm').rx+=.25;p('rightArm').rx+=.25;
-  }
-  if (enemy.action === 'swipe') {
-    const tell = clamp(1-enemy.actionTime/(enemy.actionDuration || .35),0,1);
-    // Pull back before release. Both the renderer and analytic hit volumes
-    // sample these same joints, so the windup is physical, not cosmetic.
-    if (type === 'k9') { root.y -= .09*tell; chest.rx += .18*tell; jaw.rx += .30*tell; }
-    else if (type === 'crawler') { chest.rx -= .16*tell; head.rx -= .16*tell; jaw.rx += .26*tell; }
-    else {
-      chest.ry -= .38*tell; chest.rx -= .12*tell;
-      p('rightArm').rx += .70*tell; p('rightForearm').rx -= .62*tell;
-      jaw.rx += .22*tell;
+  if((enemy.action==='reinforce'&&model.warden)||(enemy.action==='signal'&&type==='mutant')){
+    const elapsed=1-enemy.actionTime/(enemy.actionDuration||1.35);
+    const raise=smooth(elapsed/.31)*(1-smooth((elapsed-.78)/.22));
+    for(const side of ['right','left']){
+      if(side==='left'&&enemy.action==='signal')continue;
+      const s=side==='right'?1:-1, arm=p(side+'Arm'),fore=p(side+'Forearm');
+      const lift=raise*(side==='left'?.90:1);
+      arm.rx+=(-2.71-arm.rx)*lift;arm.rz+=(s*.57-arm.rz)*lift;
+      fore.rx+=(-.5-fore.rx)*lift; p(side+'Hand').rx-=.29*lift;
     }
+    chest.rx-=raise*.13;head.rx-=raise*.24;jaw.rx+=raise*.42;
   }
   if(type!=='k9'){
     // A held, off-axis stare breaks into a short contraction. Jaw and
@@ -148,10 +116,10 @@ export function sampleInfectedPose(model, enemy, time = 0, withImpact = true) {
     // shared pose clock so the silhouette holds through pause and impacts.
     const cycle=(t*(.91+.061*model.gaitStyle)+phase) % 5.73;
     const twitch=clamp(cycle/.095,0,1)*clamp((.48-cycle)/.385,0,1);
-    const follow=clamp((cycle-.065)/.19,0,1)*clamp((.94-cycle)/.685,0,1);
-    const idle=(enemy.action?0:1)*(1-swing);
+    const delayed=clamp((cycle-.065)/.19,0,1)*clamp((.94-cycle)/.685,0,1);
+    const idle=(1-swing)*(1-load)*(1-.32*moving);
     const look=idle*twitch*twitch;
-    const spasm=idle*follow;
+    const spasm=idle*delayed;
     const side=model.side;
     head.ry+=side*(look*.205-spasm*.061);
     head.rz+=side*look*.104;
@@ -159,19 +127,21 @@ export function sampleInfectedPose(model, enemy, time = 0, withImpact = true) {
     jaw.rx+=spasm*.24+.039*Math.sin(t*4.57+phase);
     jaw.ry+=side*(spasm*.08+.018*breath);
     if(type!=='crawler'){
-      const roll=lift*moving*(type==='runner'?.011:.018);
-      root.x+=roll;
-      chest.rz+=roll*.68;
       p(side>0?'rightArm':'leftArm').rx-=spasm*.19;
     }
-    const curl=type==='crawler'?.045:.23+.11*breath+.24*spasm+.32*swing;
-    for(let i=0;i<leftDigits.length;i++){
-      const left=p(leftDigits[i]),right=p(rightDigits[i]);
-      left.rx=right.rx=curl*(.68+i*.24)+.06*Math.sin(phase+t*3.3+i);
-      left.rz=right.rz=(i-1.5)*(.042+.055*swing);
+    for(const s of [-1,1]){
+      const digits=s<0?leftDigits:rightDigits;
+      const weak=enemy.weakArm===s;
+      const curl=type==='crawler'?.04+.1*load:weak?.64:
+        .24+.086*breath+.22*spasm+.21*load-.18*swing+.29*follow+(s===model.side?.145:0);
+      for(let i=0;i<digits.length;i++){
+        const finger=p(digits[i]), order=s<0?3-i:i;
+        finger.rx=curl*(.64+.216*order)+.076*Math.sin(phase+t*3.3+i*.93+s);
+        finger.rz=(i-1.5)*(.033+.087*swing+.04*spasm);
+        finger.ry=s*.048*(order-1);
+      }
+      p(s<0?'leftThumb':'rightThumb').ry=s*(.47+curl*.57);
     }
-    p('rightThumb').ry=.46+curl*.44;
-    p('leftThumb').ry=-p('rightThumb').ry;
   }
   if(enemy.lostParts){
     const gait=damageGait(model,enemy);

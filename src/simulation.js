@@ -865,7 +865,9 @@ export class Simulation {
       }
       enemy.impactTime = Math.max(0,(enemy.impactTime || 0)-dt);
       enemy.specialCooldown = Math.max(0,(enemy.specialCooldown || 0)-dt);
-      enemy.motion = (enemy.motion || 0)*Math.exp(-dt*9);
+      const settling=Math.exp(-dt*12);
+      enemy.motion = (enemy.motion || 0)*settling;
+      enemy.turnLean = (enemy.turnLean||0)*settling;
       if(enemy.lostParts){
         enemy.damagePoseBlend=Math.min(1,(enemy.damagePoseBlend??1)+dt*4.5);
         if(enemy.damagePoseBlend===1){enemy.damagePoseFrom=null;enemy.damageHeightFrom=undefined;}
@@ -878,7 +880,9 @@ export class Simulation {
       // A committed attack retains its authored heading unless a hit explicitly interrupts it.
       advanceInfectedImpact(enemy,dt,(dx,dz)=>this._moveImpact(enemy,dx,dz),!enemy.action || enemy.action==='recover');
       enemy.attackTimer -= dt; enemy.stagger = Math.max(0, enemy.stagger - dt);
+      if(enemy.attackPose>0&&enemy.attackPose<=dt)enemy.strikeIndex=(enemy.strikeIndex||0)+1;
       enemy.attackPose = Math.max(0, (enemy.attackPose || 0) - dt);
+      enemy.attackPrep=0;
       const toPlayer = distance(enemy, this.player);
       const profile = SPECIES[enemy.type] || SPECIES.shambler;
       const damageModel=enemy.lostParts?getAnatomy(enemy):null;
@@ -901,6 +905,8 @@ export class Simulation {
       const closeContact=toPlayer<reach&&this._lineOpen(enemy,this.player,.05);
       let turned=false,facingReady=true;
       const face=angle=>{
+        const delta=Math.sin(angle-(enemy.yaw||0));
+        enemy.turnLean+=Math.max(-1,Math.min(1,delta*2.5))*(1-settling);
         enemy.yaw=turnToward(enemy.yaw||0,angle,personalityProfile(enemy).turn*dt);
         turned=true;return Math.cos(angle-enemy.yaw)>.86;
       };
@@ -919,6 +925,7 @@ export class Simulation {
         if(tacticalAI)enemy.aiStall=0;
         const barrierYaw=Math.atan2(barrier.x-enemy.x,barrier.z-enemy.z);
         if(sensoryAI){sense.pace=0;if(!face(barrierYaw))continue;}else enemy.yaw=barrierYaw;
+        enemy.attackPrep=Math.max(0,1-enemy.attackTimer/.36);
         if (enemy.attackTimer <= 0) {
           this._breakBarricade(barrier,'enemy',enemy);
           enemy.attackTimer = enemy.type === 'brute' ? 0.65 : 1.2; enemy.attackPose = 0.38;
@@ -947,6 +954,13 @@ export class Simulation {
             this._emit('meleetell',{enemyId:enemy.id,creature:enemy.type,anticipated:true,x:enemy.x,z:enemy.z});continue;
           }
         }
+      }
+      // In the opening rounds attacks connect on arrival. Start the pose
+      // on the approach without pausing pursuit or changing damage timing.
+      if(!advancedAI&&enemy.type!=='mutant'&&toPlayer<reach+enemy.speed*.65){
+        const remaining=Math.max(0,enemy.attackTimer,(toPlayer-reach)/Math.max(.1,enemy.speed));
+        if(remaining<MELEE_WINDUP[enemy.type]&&(closeContact||this._lineOpen(enemy,this.player,.05)))
+          enemy.attackPrep=1-remaining/MELEE_WINDUP[enemy.type];
       }
       const pounceReady=(!sensoryAI||Math.cos(Math.atan2(this.player.x-enemy.x,this.player.z-enemy.z)-enemy.yaw)>.985);
       if (enemy.type==='k9' && sees && facingReady && pounceReady && (!damageModel||canUseCreatureSpecial(damageModel,enemy)) && !enemy.specialCooldown && !enemy.stagger && toPlayer>=2.05 && toPlayer<=(advancedAI?4.30:4.65) &&
@@ -1081,7 +1095,7 @@ export class Simulation {
         }
       }
       enemy.stride=(enemy.stride||0)+travelled*(enemy.type==='crawler'||crawl?5.5:enemy.type==='k9'?5.9:4.2);
-      enemy.motion=Math.min(1,enemy.motion+travelled*6);
+      enemy.motion+=Math.min(1,travelled/Math.max(.0001,dt*.75))*(1-settling);
     }
     if(this.phase!=='gameover')for(const transfer of this._impactTransfers)this._transferBodyImpact(transfer);
     this._impactTransfers=null;
