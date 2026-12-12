@@ -4,6 +4,7 @@
  * Distributed under the repository's AGPL-3.0 license.
  */
 import { EncounterAudio } from './encounter-audio.js';
+import { TRENCH_TIMING, trenchReloadCues } from './weapon-motion.js';
 
 const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
 const randomBetween = (a, b) => a + Math.random() * (b - a);
@@ -22,9 +23,7 @@ const MAGAZINE_CUES = Object.freeze([
 
 function reloadCues(weaponId, rounds) {
   if (weaponId !== 'shotgun') return MAGAZINE_CUES;
-  return Array.from({ length: rounds }, (_, i) => ({
-    progress: 0.24 + (i + 0.72) * 0.52 / rounds, type: 'shell',
-  })).concat({ progress: 0.86, type: 'pump' });
+  return trenchReloadCues(rounds);
 }
 
 /**
@@ -50,6 +49,7 @@ export class AudioEngine {
     this.unhealthy = 0;
     this._unlocking = null;
     this.weaponHandling = null;
+    this.trenchShot = null;
   }
 
   async unlock() {
@@ -326,6 +326,39 @@ export class AudioEngine {
 
   resetWeaponHandling() {
     this.weaponHandling = null;
+    this.trenchShot = null;
+  }
+
+  _updateTrenchShot(weaponId, reloading, dt) {
+    const state=this.trenchShot;
+    if (!state) return;
+    if (weaponId!=='shotgun'||reloading||this.paused||this.disposed) {
+      this.trenchShot=null;return;
+    }
+    const previous=state.age;
+    state.age+=clamp(Number.isFinite(dt)?dt:0,0,.1);
+    // Advance the cursor even while muted; never replay missed mechanical cues.
+    const t=TRENCH_TIMING;
+    if (this._ready()) {
+      if(previous<t.pumpStart&&state.age>=t.pumpStart)this._trenchCue('open');
+      if(previous<t.eject&&state.age>=t.eject)this._trenchCue('eject');
+      if(previous<t.pumpLock&&state.age>=t.pumpLock)this._trenchCue('lock');
+    }
+    if(state.age>=t.pumpLock)this.trenchShot=null;
+  }
+
+  _trenchCue(type) {
+    if(type==='open'){
+      this.encounter?.play('pump-slide',.28,null,.055);
+      this._noise({type:'bandpass',frequency:1480,endFrequency:620,volume:.078,duration:.085,pan:-.12,wet:.12});
+      this._tone(230,{end:112,type:'triangle',volume:.045,duration:.06,wet:.10});
+    }else if(type==='eject'){
+      this._tone(970,{end:520,type:'triangle',volume:.029,duration:.05,pan:.34,wet:.14});
+      this._noise({type:'highpass',frequency:2600,volume:.024,duration:.045,pan:.44,wet:.20});
+    }else if(type==='lock'){
+      this._noise({type:'bandpass',frequency:1900,endFrequency:700,volume:.074,duration:.044,pan:-.06,wet:.11});
+      this._tone(310,{end:122,type:'triangle',volume:.052,duration:.065,wet:.10});
+    }
   }
 
   /**
@@ -333,9 +366,10 @@ export class AudioEngine {
    * Nothing is scheduled ahead: cancellation and pause leave no future reload
    * sounds behind, and a seek or resumed frame never replays missed phases.
    */
-  updateWeapon({ weaponId = 'pistol', reloading = false, reloadProgress = 0, reloadRounds = 6 } = {}) {
+  updateWeapon({ weaponId = 'pistol', reloading = false, reloadProgress = 0, reloadRounds = 6 } = {}, dt = 0) {
+    this._updateTrenchShot(weaponId,reloading,dt);
     if (!reloading || !Number.isFinite(reloadProgress)) {
-      this.resetWeaponHandling();
+      this.weaponHandling = null;
       return;
     }
     const progress = clamp(reloadProgress, 0, 1);
@@ -360,7 +394,49 @@ export class AudioEngine {
   _weaponCue(type, weaponId) {
     const mechanical = { remove: 'mag-out', seat: 'mag-seat', action: 'bolt-travel', shell: 'shell-feed', pump: 'pump-slide' };
     this.encounter?.play(mechanical[type], type === 'shell' ? .19 : .26, null, .055, false, weaponId === 'smg' ? .88 : 1);
-    const weight = weaponId === 'smg' ? 0.82 : 1;
+    if (weaponId==='shotgun') {
+      if(type==='shell'){
+        this._noise({type:'bandpass',frequency:1820,endFrequency:910,volume:.043,duration:.042,pan:-.16,wet:.045});
+        this._tone(710,{end:265,type:'triangle',volume:.028,duration:.045,pan:-.12,wet:.045});
+      }else if(type==='pump'){
+        this._noise({kind:'pink',type:'bandpass',frequency:1260,endFrequency:640,volume:.070,duration:.085,wet:.07});
+        this._tone(260,{end:118,type:'triangle',volume:.052,duration:.055,wet:.07});
+      }
+      return;
+    }
+    if (weaponId === 'pistol') {
+      // Close, distinct hand contacts layered under the existing recorded cue.
+      // All voices begin at the visual phase crossing, never in the future.
+      if (type === 'remove') {
+        this._noise({kind:'pink',type:'bandpass',frequency:1350,endFrequency:580,volume:.043,duration:.075,pan:-.14,wet:.045});
+        this._tone(355,{end:155,type:'triangle',volume:.022,duration:.044,pan:-.10,wet:.04});
+      } else if (type === 'seat') {
+        this._noise({type:'bandpass',frequency:2400,endFrequency:870,volume:.061,duration:.045,pan:-.06,wet:.06});
+        this._tone(480,{end:142,type:'triangle',volume:.043,duration:.055,wet:.055});
+        this._noise({kind:'brown',frequency:260,endFrequency:105,volume:.026,duration:.065,wet:.035});
+      } else if (type === 'action') {
+        this._noise({type:'highpass',frequency:3100,endFrequency:1250,volume:.052,duration:.055,pan:.08,wet:.065});
+        this._tone(825,{end:220,type:'triangle',volume:.033,duration:.045,pan:.08,wet:.05});
+      }
+      return;
+    }
+    if (weaponId === 'smg') {
+      // Lower, heavier close-up hand contacts under the recorded foley.
+      // These events are synchronous with the animation phase cursor.
+      if (type === 'remove') {
+        this._noise({kind:'pink',type:'bandpass',frequency:920,endFrequency:410,volume:.046,duration:.085,pan:-.17,wet:.05});
+        this._tone(210,{end:92,type:'triangle',volume:.035,duration:.055,wet:.06});
+      } else if (type === 'seat') {
+        this._noise({type:'bandpass',frequency:1480,endFrequency:710,volume:.065,duration:.052,pan:-.12,wet:.08});
+        this._tone(285,{end:118,type:'triangle',volume:.047,duration:.068,wet:.065});
+        this._noise({kind:'brown',frequency:240,endFrequency:90,volume:.028,duration:.063,wet:.04});
+      } else if (type === 'action') {
+        this._noise({type:'bandpass',frequency:1840,endFrequency:650,volume:.055,duration:.078,pan:.12,wet:.065});
+        this._tone(490,{end:147,type:'triangle',volume:.042,duration:.051,pan:.12,wet:.06});
+      }
+      return;
+    }
+    const weight = 1;
     if (type === 'remove') {
       this._noise({ kind: 'pink', type: 'bandpass', frequency: 1150 * weight, endFrequency: 540, volume: 0.043, duration: 0.065, pan: -0.12, wet: 0.06 });
       this._tone(270 * weight, { end: 115, type: 'triangle', volume: 0.025, duration: 0.045, wet: 0.06 });
@@ -479,16 +555,38 @@ export class AudioEngine {
     const shotgun = /shotgun|trench|m1897/.test(id);
     const smg = /smg|mp40|mp-40|submachine/.test(id);
     const pitch = randomBetween(0.94, 1.06);
-    this._noise({ volume: shotgun ? 0.46 : smg ? 0.27 : 0.33, duration: shotgun ? 0.31 : 0.13, frequency: shotgun ? 4800 : 5900, endFrequency: 680, wet: 0.65, rate: pitch });
-    this._noise({ kind: 'brown', volume: shotgun ? 0.36 : 0.2, duration: shotgun ? 0.45 : 0.21, frequency: 350, endFrequency: 90, wet: 0.5 });
-    this._tone((shotgun ? 102 : 155) * pitch, { end: 43, volume: shotgun ? 0.35 : 0.23, duration: shotgun ? 0.25 : 0.12, wet: 0.3 });
-    this._noise({ type: 'highpass', frequency: 6000, volume: 0.10, duration: 0.025, wet: 0.25 });
-    // A dry bolt close to the listener and a brighter spent casing to the right.
-    this._tone(smg ? 1320 : 1850, { end: 610, type: 'triangle', volume: 0.025, duration: 0.035, delay: 0.055, pan: 0.22, wet: 0.1 });
-    this._tone(randomBetween(3200, 4100), { end: 2300, volume: 0.022, duration: 0.095, delay: shotgun ? 0.38 : 0.24, pan: 0.6, wet: 0.7 });
-    if (shotgun) {
-      this._noise({ type: 'bandpass', frequency: 1500, volume: 0.10, duration: 0.13, delay: 0.31, pan: 0.2, wet: 0.2 });
-      this._tone(310, { end: 125, type: 'triangle', volume: 0.075, duration: 0.06, delay: 0.48, wet: 0.2 });
+    if(shotgun){
+      // The existing recorded report provides the room identity; transient,
+      // weight and short decay layers are tuned beneath it. Mechanical foley
+      // is emitted by the shared phase clock, not queued on this shot.
+      this._noise({type:'highpass',frequency:5100,endFrequency:2200,volume:.15,duration:.032,wet:.24,rate:pitch});
+      this._noise({frequency:3850,endFrequency:480,volume:.32,duration:.21,wet:.64,rate:pitch});
+      this._noise({kind:'brown',frequency:310,endFrequency:76,volume:.25,duration:.27,wet:.46});
+      this._tone(96*pitch,{end:43,volume:.24,duration:.18,wet:.32});
+      this._noise({kind:'pink',type:'bandpass',frequency:940,endFrequency:210,volume:.072,duration:.21,wet:.65});
+      return;
+    }
+    if (smg) {
+      // Short envelopes retain a distinct pulse under the recorded report
+      // without stacking long synthetic tails during sustained automatic fire.
+      this._noise({type:'highpass',frequency:4700,endFrequency:2050,volume:.108,duration:.023,wet:.18,rate:pitch});
+      this._noise({frequency:3200,endFrequency:740,volume:.195,duration:.074,wet:.47,rate:pitch});
+      this._noise({kind:'brown',frequency:290,endFrequency:85,volume:.135,duration:.105,wet:.36});
+      this._tone(126*pitch,{end:54,volume:.105,duration:.073,wet:.23});
+      this._noise({type:'bandpass',frequency:1880,endFrequency:810,volume:.049,duration:.039,delay:.026,pan:.19,wet:.09});
+      this._tone(randomBetween(2650,3250),{end:1850,type:'triangle',volume:.013,duration:.057,delay:.12,pan:.51,wet:.45});
+      return;
+    }
+    if (!shotgun && !smg) {
+      // The production report supplies the room identity; these quieter layers
+      // add a sharp transient, compact body, and close mechanical tail.
+      this._noise({type:'highpass',frequency:5200,endFrequency:2300,volume:.145,duration:.025,wet:.22,rate:pitch});
+      this._noise({frequency:3700,endFrequency:720,volume:.23,duration:.105,wet:.54,rate:pitch});
+      this._noise({kind:'brown',frequency:305,endFrequency:82,volume:.18,duration:.145,wet:.42});
+      this._tone(143*pitch,{end:54,type:'sine',volume:.15,duration:.105,wet:.21});
+      this._noise({type:'bandpass',frequency:2250,endFrequency:1050,volume:.046,duration:.037,delay:.037,pan:.14,wet:.09});
+      this._tone(randomBetween(3050,3700),{end:1620,type:'triangle',volume:.017,duration:.073,delay:.18,pan:.58,wet:.46});
+      return;
     }
   }
 
@@ -589,7 +687,11 @@ export class AudioEngine {
     this.encounter?.event(event);
     const type = typeof event === 'string' ? event : event.type;
     // Keep the cursor correct even before audio unlocks or while it is paused.
-    if (type === 'reload') {
+    if (type === 'shoot') {
+      const weaponId=event.weaponId||event.weapon?.id||event.weapon||'pistol';
+      this.trenchShot=weaponId==='shotgun'&&!this.paused?{age:0}:null;
+    } else if (type === 'reload') {
+      this.trenchShot=null;
       const weaponId = event.weaponId || event.weapon?.id || event.weapon || 'pistol';
       this.weaponHandling = { weaponId, progress: 0, cues: null };
     } else if (type === 'reloaded' || type === 'switch' || type === 'gameover'
@@ -616,7 +718,7 @@ export class AudioEngine {
         break;
       case 'shoot':
         if (event.upgraded) this._tone(715, { end: 195, type: 'triangle', cutoff: 1600, volume: .055, duration: .115, wet: .38 });
-        if (event.ammo === 0) this._noise({ type:'bandpass', frequency:2340, endFrequency:920, volume:.06, duration:.07, delay:.11, wet:.05 });
+        if (event.ammo === 0 && (event.weaponId || event.weapon?.id || event.weapon) !== 'shotgun') this._noise({ type:'bandpass', frequency:2340, endFrequency:920, volume:.06, duration:.07, delay:.11, wet:.05 });
         this._shot(event.weaponId || event.weapon?.id || event.weapon || 'pistol');
         break;
       case 'reload':
@@ -724,7 +826,15 @@ export class AudioEngine {
         break;
       case 'melee':
         if (!this._limited('melee', 0.2)) break;
-        this._noise({ kind: 'pink', type: 'bandpass', frequency: 1250, endFrequency: 420, volume: 0.13, attack: 0.02, duration: 0.17, pan: -0.12, wet: 0.12 });
+        // Close cloth and air layers share the confirmed melee event. A hit
+        // gets a short muted contact accent under the existing recording;
+        // a miss gets only the longer passing-air gesture.
+        this._noise({kind:'pink',type:'bandpass',frequency:870,endFrequency:390,volume:.045,duration:.073,pan:-.21,wet:.06});
+        this._noise({kind:'pink',type:'highpass',frequency:2350,endFrequency:640,volume:event.hit?.069:.105,attack:.008,duration:event.hit?.095:.15,pan:.04,wet:.11});
+        if(event.hit){
+          this._noise({kind:'brown',frequency:410,endFrequency:110,volume:.065,duration:.08,wet:.12});
+          this._tone(185,{end:85,type:'triangle',volume:.027,duration:.05,wet:.09});
+        }
         break;
       case 'gameover':
         this._tone(92.5, { end: 27.5, type: 'sawtooth', cutoff: 240, volume: 0.08, attack: 0.08, duration: 3.2, wet: 1.4 });
