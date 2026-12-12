@@ -209,16 +209,18 @@ export class RenderEngine {
     const r=this.renderer, target=r.getRenderTarget(), cameraMask=this.camera.layers.mask;
     const rig=weapon.lightingRig, visible=rig.visible;
     const flash=new THREE.Mesh(weapon.flash.geometry,weapon.flash.material);
-    rig.visible=true;
+    const melee=weapon.meleeView, meleeVisible=melee.visible;
+    rig.visible=true; melee.visible=true;
     try{
       this.camera.layers.set(0);
       r.setRenderTarget(this.sceneTarget);
       return Promise.all([
         r.compileAsync(actors.combatEffectPrograms(),this.camera,this.scene,signal),
         r.compileAsync(flash,this.viewCamera,this.viewScene,signal),
+        r.compileAsync(melee,this.viewCamera,this.viewScene,signal),
       ]);
     }finally{
-      rig.visible=visible;
+      rig.visible=visible; melee.visible=meleeVisible;
       this.camera.layers.mask=cameraMask;
       r.setRenderTarget(target);
     }

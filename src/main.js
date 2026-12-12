@@ -735,7 +735,7 @@ function frame(now){
         const handling={weaponId:sim.weapon.id,ammo:sim.weapon.ammo,aiming,moving:sim.player.moving,sprinting:sim.player.sprinting,
           reloading:sim.reloadTimer>0,reloadProgress:sim.reloadTimer?1-sim.reloadTimer/sim.reloadDuration:0,
           reloadRounds,yaw,pitch,time:renderTime};
-        weaponView.update(dt,handling);audio.updateWeapon(handling);
+        weaponView.update(dt,handling);audio.updateWeapon(handling,dt);
         if(audio.encounter && audio.encounter.aiming!==handling.aiming){
           audio.encounter.aiming=handling.aiming;audio.event({type:'aim'});
         }
