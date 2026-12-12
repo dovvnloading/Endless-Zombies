@@ -494,6 +494,7 @@ export function lightNorthWing(w) {
     const light = new THREE.SpotLight(f.color, f.intensity, f.reach, .74, .74, 2);
     light.position.set(f.x, f.y - .19, f.z);
     light.target.position.set(...f.target);
+    w.fixedSpots.push(light);
     w.scene.add(light, light.target);
   }
 }

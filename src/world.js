@@ -964,6 +964,7 @@ export class BunkerWorld {
     inspectionLamp.position.set(-16.68,3.94,8.70);
     inspectionLamp.target.position.set(-17.44,1.95,6.84);
     scene.add(inspectionLamp,inspectionLamp.target);
+    this.fixedSpots=[];
     lightNorthWing(this);
     const southernLights=lightReceivingHall(this);
     lightWaterworks(this,[...southernLights.spots,inspectionLamp],southernLights.bounce);

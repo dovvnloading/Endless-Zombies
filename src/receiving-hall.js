@@ -847,6 +847,7 @@ export function lightReceivingHall(w) {
     light.position.set(f.x,f.y-.115,f.z); light.target.position.set(...f.target);
     w.scene.add(light,light.target);
     if(f.z>0) southernSpots.push(light);
+    else w.fixedSpots.push(light);
   }
   const booth=new THREE.PointLight(0xffc78a,4,4.2,2);
   booth.position.set(7.66,2.67,3.69);w.scene.add(booth);

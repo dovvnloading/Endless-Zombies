@@ -5,6 +5,10 @@ import { deflateSync } from 'node:zlib';
 import * as THREE from '../vendor/three.module.js';
 import { BunkerWorld } from '../src/world.js';
 import { probes as g,tileOrigin } from '../src/irradiance-grid.js';
+import { atlasWidth } from '../src/lamp-layout.js';
+import { staticCasters } from './static-casters.mjs';
+import { bakeLamps } from './bake-lamps.mjs';
+import { coverageGrid } from './bake-cavity.mjs';
 
 const W=g.width,H=g.height,D=g.depth,layer=W*D,N=layer*H;
 const solid=new Uint8Array(N);
@@ -25,7 +29,12 @@ class Architecture extends BunkerWorld {
 }
 const bunker=new Architecture(new THREE.Scene(),{gore:false});
 bunker.root.updateMatrixWorld(true);
-const m=new THREE.Matrix4(),bounds=new THREE.Box3();
+const fixed=bakeLamps(bunker);
+const fixedStride=1+3*atlasWidth,fixedPixels=Buffer.alloc(fixedStride*atlasWidth);
+for(let y=0;y<atlasWidth;y++)
+  fixed.copy(fixedPixels,y*fixedStride+1,y*atlasWidth*3,(y+1)*atlasWidth*3);
+writePng('lamps',atlasWidth,atlasWidth,3,fixedPixels);
+const cavities=coverageGrid();
 function occupy(b){
   const a=b.min,c=b.max;
   const dx=c.x-a.x,dy=c.y-a.y,dz=c.z-a.z;
@@ -38,22 +47,14 @@ function occupy(b){
   for(let y=y0;y<y1;y++)for(let z=z0;z<z1;z++)
     solid.fill(1,voxel(x0,y,z),voxel(x1,y,z));
 }
-bunker.root.traverse(obj=>{
-  if(!obj.isMesh||!obj.castShadow||obj.userData.dynamic||obj.material.transparent||
-     !obj.material.isMeshStandardMaterial||obj.material===bunker.mat.blood||obj.material===bunker.mat.goreBone)return;
-  const geometry=obj.geometry;
-  if(!geometry.boundingBox)geometry.computeBoundingBox();
-  if(obj.isInstancedMesh){
-    for(let i=0;i<obj.count;i++){
-      obj.getMatrixAt(i,m);
-      occupy(bounds.copy(geometry.boundingBox).applyMatrix4(m.premultiply(obj.matrixWorld)));
-    }
-  }else if(geometry.type==='CylinderGeometry'||geometry.type==='BoxGeometry'){
-    // A bounding box is a poor fit for a long diagonal strut or cable.
-    const {parameters:p}=geometry;
-    if(p.radiusTop<.13||p.width<.12||p.depth<.12)return;
-    occupy(bounds.copy(geometry.boundingBox).applyMatrix4(obj.matrixWorld));
-  }
+staticCasters(bunker,(geo,matrix,bounds,obj)=>{
+  cavities.stamp(geo,matrix);
+  // Only give bulky, axis-aligned geometry an opaque interior. A diagonal
+  // cable's enclosing box can cover an otherwise perfectly open doorway.
+  const m=matrix.elements;
+  if(Math.abs(m[0]*m[2])>.001||Math.abs(m[4]*m[5])>.001||Math.abs(m[5]*m[6])>.001)return;
+  if(obj.isInstancedMesh||geo.type==='BoxGeometry'||geo.type==='CylinderGeometry'&&geo.parameters.radiusTop>=.13)
+    occupy(bounds);
 });
 solid.fill(1,0,2*layer);
 console.log('Occupied probes',solid.reduce((a,b)=>a+b,0),'of',N);
@@ -166,7 +167,8 @@ for(let y=0;y<H;y++)for(let z=0;z<D;z++)for(let x=0;x<W;x++){
   data[i*4]=r*reflectance+Math.min(.24,red[i]);
   data[i*4+1]=greenSum*reflectance+Math.min(.24,green[i]);
   data[i*4+2]=b*reflectance+Math.min(.24,blue[i]);
-  data[i*4+3]=Math.max(.26,Math.min(1,1.21-a/rays.length*1.63));
+  const broad=Math.max(.26,Math.min(1,1.21-a/rays.length*1.63));
+  data[i*4+3]=broad*cavities.visibility(x,y,z);
 }
 // One cell of dilation inside solid surfaces for the hardware interpolation.
 // The amplitude is square-root encoded, preserving dim values in RGBA8.
@@ -185,10 +187,13 @@ for(let y=0;y<H;y++){
       r+=w*data[4*k];gr+=w*data[4*k+1];b+=w*data[4*k+2];a+=w*data[4*k+3];weight+=w;
     }
     if(weight>0){
-      const encode=n=>Math.round(255*Math.sqrt(clamp(n/(weight*g.ceiling),1)));
+      const ao=solid[i]?.78*a/weight:.61*data[4*i+3]+.39*a/weight;
+      // Resolve the diffuse visibility response here, once. Alpha retains
+      // a separate, softer response for the direct beam and live highlights.
+      const encode=n=>Math.round(255*Math.sqrt(clamp(n*(.26+.74*ao)/(weight*g.ceiling),1)));
       pixels[pos]=encode(r);pixels[pos+1]=encode(gr);pixels[pos+2]=encode(b);
-      pixels[pos+3]=Math.round(255*a/weight*(solid[i]?.78:1));
-    }else pixels[pos+3]=82;
+      pixels[pos+3]=Math.round(255*(.31+.69*ao));
+    }else pixels[pos+3]=136;
   }
 }
 function chunk(name,payload){
@@ -201,14 +206,17 @@ function chunk(name,payload){
   block.writeUInt32BE((~crc)>>>0,block.length-4);
   return block;
 }
-const header=Buffer.alloc(13);
-header.writeUInt32BE(row);header.writeUInt32BE(rows,4);header[8]=8;header[9]=6;
-// PNG Sub predictor along each horizontal row.
-for(let y=0;y<rows;y++){
-  pixels[y*stride]=1;
-  for(let k=stride-1;k>=5;k--)pixels[y*stride+k]-=pixels[y*stride+k-4];
+function writePng(name,width,height,channels,bytes){
+  const header=Buffer.alloc(13),line=1+channels*width;
+  header.writeUInt32BE(width);header.writeUInt32BE(height,4);header[8]=8;header[9]=channels===4?6:2;
+  // PNG Sub predictor along each horizontal row.
+  for(let y=0;y<height;y++){
+    bytes[y*line]=1;
+    for(let k=line-1;k>channels;k--)bytes[y*line+k]-=bytes[y*line+k-channels];
+  }
+  const png=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),
+    chunk('IDAT',deflateSync(bytes,{level:9})),chunk('IEND',Buffer.alloc(0))]);
+  writeFileSync('assets/bunker-materials/'+name+'.png',png);
+  console.log('Wrote',width,'by',height,name,'in',png.length,'bytes');
 }
-const png=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),
-  chunk('IDAT',deflateSync(pixels,{level:9})),chunk('IEND',Buffer.alloc(0))]);
-writeFileSync('assets/bunker-materials/return.png',png);
-console.log('Wrote',row,'by',rows,'probes in',png.length,'bytes');
+writePng('return',row,rows,4,pixels);

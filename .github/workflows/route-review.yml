@@ -43,7 +43,9 @@ jobs:
           if-no-files-found: error
           retention-days: 2
   routes:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[route-review]') || contains(github.event.head_commit.message, '[district-review]') || contains(github.event.head_commit.message, '[district-bake]') || contains(github.event.head_commit.message, '[passage-bake]') || contains(github.event.head_commit.message, '[play-check]') || contains(github.event.head_commit.message, '[passage-review]')
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[route-review]') || contains(github.event.head_commit.message, '[district-review]') || contains(github.event.head_commit.message, '[district-bake]') || contains(github.event.head_commit.message, '[passage-bake]') || contains(github.event.head_commit.message, '[play-check]') || contains(github.event.head_commit.message, '[passage-review]') || contains(github.event.head_commit.message, '[lighting-only]')
+    env:
+      LIGHT_ONLY: ${{ contains(github.event.head_commit.message, '[lighting-only]') }}
     concurrency:
       group: pages-${{ github.ref }}
       cancel-in-progress: false
@@ -60,23 +62,26 @@ jobs:
         if: inputs.passages || inputs.views || contains(github.event.head_commit.message, '[passage-review]')
         run: node --test --test-concurrency=1 tests/passage-*.test.js tests/signal-route.test.js
       - run: npm install --ignore-scripts --no-save --package-lock=false --no-audit --no-fund playwright-core@1.56.1
+        if: env.LIGHT_ONLY != 'true'
       - name: Bake expanded lighting and contact fields
-        if: inputs.bake || contains(github.event.head_commit.message, '[district-bake]') || contains(github.event.head_commit.message, '[passage-bake]')
+        if: env.LIGHT_ONLY == 'true' || inputs.bake || contains(github.event.head_commit.message, '[district-bake]') || contains(github.event.head_commit.message, '[passage-bake]')
         run: |
           python3 -m pip install --disable-pip-version-check Pillow==11.3.0
           node scripts/bake-contact.mjs
           python3 -c "from PIL import Image; Image.frombytes('L',(2432,4096),open('contact.raw','rb').read()).save('assets/bunker-materials/contact.png',optimize=True)"
           node scripts/bake-bunker.mjs
       - uses: actions/upload-artifact@v4
-        if: inputs.bake || contains(github.event.head_commit.message, '[district-bake]') || contains(github.event.head_commit.message, '[passage-bake]')
+        if: env.LIGHT_ONLY == 'true' || inputs.bake || contains(github.event.head_commit.message, '[district-bake]') || contains(github.event.head_commit.message, '[passage-bake]')
         with:
           name: district-light
           path: |
             assets/bunker-materials/return.png
             assets/bunker-materials/contact.png
+            assets/bunker-materials/lamps.png
           if-no-files-found: error
           retention-days: 2
       - name: Render in one browser on the runner
+        if: env.LIGHT_ONLY != 'true'
         env:
           PASSAGES: ${{ inputs.passages || contains(github.event.head_commit.message, '[passage-review]') || contains(github.event.head_commit.message, '[passage-bake]') }}
           PLAY: ${{ contains(github.event.head_commit.message, '[play-check]') }}
@@ -99,7 +104,7 @@ jobs:
             node scripts/render-routes.mjs
           fi
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && env.LIGHT_ONLY != 'true'
         with:
           name: route-stills
           path: route-review/

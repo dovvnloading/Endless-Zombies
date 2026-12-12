@@ -522,6 +522,7 @@ export function lightWaterworks(w,southernSpots,southernBounce) {
   const clerestory=new THREE.SpotLight(0xb6d6e1,40,14,.9,.76,2);
   clerestory.position.set(-3.42,5.79,-62.55);clerestory.target.position.set(-1.8,1.22,-55.6);
   w.scene.add(clerestory,clerestory.target);
+  w.fixedSpots.push(meterLight,clerestory);
 }
 
 export function updateWaterworksLights(w,z,x=0) {
