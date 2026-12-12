@@ -85,7 +85,7 @@ export function receivingMaterials() {
         // Grazing reflection of the open roof, interrupted by the crane
         // girders. Project onto the roof plane from the actual eye height.
         vec2 slab=vMapUv/.39;
-        if(slab.y>-22. && slab.y<12. && film>.02){
+        if(slab.x<18. && slab.y>-22. && slab.y<12. && film>.02){
           vec3 n=inverseTransformDirection(normal,viewMatrix);
           vec3 sight=normalize(vec3(slab.x,.04,slab.y)-cameraPosition);
           vec3 reflected=reflect(sight,normalize(mix(vec3(0.,1.,0.),n,.58)));
@@ -97,7 +97,7 @@ export function receivingMaterials() {
         }
         // Project the actual clerestory onto the wet concrete. Only rays
         // that reach the glazing above the north threshold return light.
-        if(slab.y<-40. && slab.y>-63. && film>.05){
+        if(slab.x<18. && slab.y<-40. && slab.y>-63. && film>.05){
           vec3 n=inverseTransformDirection(normal,viewMatrix);
           vec3 sight=normalize(vec3(slab.x,.046,slab.y)-cameraPosition);
           vec3 r=reflect(sight,normalize(mix(vec3(0.,1.,0.),n,.21)));
@@ -108,7 +108,16 @@ export function receivingMaterials() {
           float bars=smoothstep(.01,.15,abs(fract((wall.x+9.56)/.573+.5)-.5));
           outgoingLight+=vec3(.035,.075,.10)*light*film*(.23+.77*bars);
         }
-        vec2 footprint=(slab+vec2(20.,104.))/vec2(40.,128.);
+        if(slab.x>18. && slab.y>-22.){
+          vec3 n=inverseTransformDirection(normal,viewMatrix);
+          vec3 sight=normalize(vec3(slab.x,.04,slab.y)-cameraPosition);
+          vec3 reflected=reflect(sight,normalize(mix(vec3(0.,1.,0.),n,.48)));
+          vec2 over=slab+reflected.xz*7.5/max(.02,reflected.y);
+          float silhouette=smoothstep(1.6,2.94,length(over-vec2(36.,0.)));
+          float glow=pow(1.-max(.0,-sight.y),3.);
+          outgoingLight+=vec3(.026,.048,.065)*(.25+film)*glow*silhouette;
+        }
+        vec2 footprint=(slab+vec2(20.,104.))/vec2(76.,128.);
         outgoingLight*=texture2D(floorContact,footprint).r;
       #endif
       #include <opaque_fragment>

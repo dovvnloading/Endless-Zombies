@@ -22,7 +22,7 @@ import { kiln, serviceWindows, returnLeak, weatherGlass } from './plant-effects.
 import { buildPassages } from './passage-details.js';
 import { rubble } from './spall.js';
 import { exit, sectorAt, sectors } from './signal-route.js';
-import { districtLayout } from './district-layout.js';
+import { assembleDistrict, updateDistrict } from './district.js';
 
 // Original procedural environment. No asset downloads or runtime dependencies.
 const BOX = new THREE.BoxGeometry(1, 1, 1);
@@ -185,8 +185,7 @@ export class BunkerWorld {
     this.setGore(gore);
     this._mergeStaticMeshes();
     assembleVault(this);
-    this.doors=districtLayout(this);
-    this._flushBatches(decalReceivers);
+    assembleDistrict(this);
     this.distantSurfaces = [...new Set(Object.values(this.vault).map(value => value.isTexture ? value : value.map))];
     this.nextDistantSurface = 0;
     this._separateMaterialVariants();
@@ -201,10 +200,12 @@ export class BunkerWorld {
     });
     // Layer 2 contains the stationary geometry used to bake local-light shadows.
     this.root.traverse(object => { if (!object.userData.dynamic && !object.userData.dynamicShadow) object.layers.enable(2); });
-    this.visibility=new BunkerVisibility([...this.root.children,...this.vaultGroup.children],[
+    this.visibility=new BunkerVisibility([...this.root.children,...this.vaultGroup.children,
+      ...this.relief.children,...this.eastGroup.children],[
       {z:WING.join,left:-18.7,right:18.7,height:9,doors:NORTH_PORTALS},
       {z:WATERWORKS.join-.22,left:WING.west,right:WING.east,height:6.6,doors:pumpDoors},
       {z:VAULT.join-.20,left:-14.42,right:8.92,height:8,doors:vaultDoors},
+      ...[-22,-63].map(z=>({z,left:18,right:54,height:7,doors:[25,48].map(x=>({x,width:4,height:3.65}))})),
     ]);
     this.setQuality(quality);
   }
@@ -823,6 +824,8 @@ export class BunkerWorld {
 
   footSurface(x, z) {
     if (onWaterworksBridge(x,z)) return 'rail';
+    if(x>18&&z>-22)return 'water';
+    if(x>18&&z<-22&&z>-63&&(Math.abs(x-31)<1.32||Math.abs(x-42)<1.32))return 'rail';
     if (z >= -21.5 && z <= 17.5 && Math.abs(Math.abs(x) - 2.4) <= .28) return 'rail';
     for (const p of this.puddles) {
       if (((x-p.x)/p.width)**2 + ((z-p.z)/p.length)**2 <= 1) return 'water';
@@ -1078,11 +1081,12 @@ export class BunkerWorld {
     }
   }
 
-  update(dt, time, power = false, reducedMotion = false, viewZ = 0, vaultState = null) {
+  update(dt, time, power = false, reducedMotion = false, viewZ = 0, vaultState = null, viewX = 0, route = null) {
     dt = Math.max(0, Math.min(Number(dt) || 0, 0.1));
     time = Number(time) || 0;
-    updateWaterworksLights(this,viewZ);
-    this.vaultGroup.visible=viewZ < -38;
+    updateWaterworksLights(this,viewZ,viewX);
+    updateDistrict(this,dt,viewX,viewZ,route,reducedMotion);
+    this.vaultGroup.visible=viewZ < -38&&viewX<48;
     if(this.vaultGroup.visible){
       this.vaultParticles.update(dt,reducedMotion,vaultState);
       const handleAngle=vaultState?.pulse>0 ? -.92 : .42;

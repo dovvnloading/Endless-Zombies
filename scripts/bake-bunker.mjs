@@ -71,7 +71,7 @@ function source(position,color,power,reach,target,angle=Math.PI){
 const rig=lamp=>source(lamp.position.toArray(),lamp.color,lamp.intensity,lamp.distance,
   lamp.target?.position.toArray(),lamp.angle);
 bunker.scene.traverse(l=>{if(l.isPointLight||l.isSpotLight)rig(l);});
-for(const pair of bunker.pumpLightPairs)for(const zone of ['north','vault']){
+for(const pair of bunker.pumpLightPairs)for(const zone of ['north','vault','ward','platform','court']){
   const l=pair[zone];source(l.position.toArray(),l.color,l.intensity,l.distance,l.target?.toArray(),l.angle);
 }
 // Wide, dim area sources through the broken glazing. Sample along the
@@ -91,6 +91,19 @@ for(let i=0;i<7;i++)for(const s of [-1,1]){
   const z=-65.2-i*6.05;
   source([s*8.2,6.69,z],i%2?0xe4ac76:0x98c6da,30,9,[s*6.2,1,z],1.29);
 }
+for(const x of [21,31,41,51])for(let j=0;j<6;j++){
+  const z=-66.7-6.71*j;
+  if((x+j)%4!==0)source([x,4.51,z],j%2?0xeabd88:0xb1d7e6,23,8,[x,0,z],1.23);
+}
+for(const z of [-98,-85,-72])source([53.45,3.5,z],0xa4c8db,60,11,[47,1,z],1.28);
+for(const x of [24,37.71,51])for(const z of [-56,-43,-30])
+  source([x,4.13,z],x>48?0xb3d3e9:0xffc790,38,9,[x,0,z],1.32);
+for(const z of [-56,-52,-48])for(const s of [-1,1])
+  source([31+1.72*s,2.3,z],0xffb26d,11,6,[31+5*s,.1,z],1.42);
+for(const z of [-18,-9,0,9,18])source([52.36,6.11,z],0xb9deeb,65,16,[48,0,z],1.1);
+for(const x of [22,30,38,46])for(const z of [-16,-7,2,11,19])
+  source([x,8.8,z],0x91b3d7,66,16,[x-2,0,z+2],1.29);
+for(const x of [9.5,13,16.9])source([x,2.87,-30],0xecc088,16,4,[x,0,-30],1.39);
 const dir=new THREE.Vector3(),golden=Math.PI*(3-Math.sqrt(5));
 const samples=42000;
 for(const {position:[px,py,pz],color,power,reach,angle,rotation,aperture} of lamps){

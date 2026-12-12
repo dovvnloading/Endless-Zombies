@@ -16,7 +16,7 @@ class Architecture extends BunkerWorld {
 }
 const world=new Architecture(new THREE.Scene(),{gore:false});
 world.root.updateMatrixWorld(true);
-const ppm=32,W=40*ppm,H=128*ppm;
+const ppm=32,W=76*ppm,H=128*ppm;
 const fields=[.119,.29,.71,1.54].map(y=>({y,depth:new Uint8Array(W*H)}));
 const point=new THREE.Vector3(),mat=new THREE.Matrix4();
 function raster(geometry,matrix){
@@ -83,6 +83,6 @@ for(const [i,{depth}] of fields.entries()){
   for(let j=0;j<out.length;j++)out[j]=Math.round(out[j]*(1-[.74,.56,.43,.33][i]*depth[j]/255));
 }
 // Save the linear channel without expanding it into RGBA staging memory.
-// python -c "from PIL import Image; Image.frombytes('L',(1280,4096),open('contact.raw','rb').read()).save('assets/bunker-materials/contact.png',optimize=True)"
+// python -c "from PIL import Image; Image.frombytes('L',(2432,4096),open('contact.raw','rb').read()).save('assets/bunker-materials/contact.png',optimize=True)"
 writeFileSync('contact.raw',out);
 console.log('Ground visibility',W,H,out.reduce((a,b)=>a+(b<250),0),'affected texels');

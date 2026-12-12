@@ -524,10 +524,11 @@ export function lightWaterworks(w,southernSpots,southernBounce) {
   w.scene.add(clerestory,clerestory.target);
 }
 
-export function updateWaterworksLights(w,z) {
+export function updateWaterworksLights(w,z,x=0) {
   if(!w.pumpLightPairs) return;
-  const zone=z < -63 ? 'vault' : z < -29 ? 'north' : 'south';
-  const fade=Math.min(1,Math.abs(z+29)/3,Math.abs(z+63)/2.5);
+  const zone=x>18 ? (z < -63 ? 'ward' : z < -22 ? 'platform' : 'court')
+    : z < -63 ? 'vault' : z < -29 ? 'north' : 'south';
+  const fade=Math.min(1,Math.abs(x-18)/2,Math.abs(z+(x>18?22:29))/3,Math.abs(z+63)/2.5);
   if(w.lightZone===zone && w.zoneLightFade===fade) return;
   for(const pair of w.pumpLightPairs) {
     const {light}=pair, rig=pair[zone];

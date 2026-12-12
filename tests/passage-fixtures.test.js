@@ -89,7 +89,7 @@ test('the pressure leak and window shadows use the reduced-motion air clock',()=
 
 test('ground contact sheet covers the whole hall at 32 texels per metre in one channel',()=>{
   const png=readFileSync(new URL('../assets/bunker-materials/contact.png',import.meta.url));
-  assert.equal(png.readUInt32BE(16),40*32);
+  assert.equal(png.readUInt32BE(16),76*32);
   assert.equal(png.readUInt32BE(20),128*32);
   assert.equal(png[24],8);
   assert.equal(png[25],0);

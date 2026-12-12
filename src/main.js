@@ -273,10 +273,10 @@ function onGameEvent(event){
 function updateHud(){
   if(!sim)return;
   const s=sim.snapshot();
-  const sector=world.locationLabel(sim.player.z,sim.vault);
+  const sector=world.locationLabel(sim.player.z,sim.vault,sim.player.x);
   if(el['sector-name'].textContent!==sector){
     el['sector-name'].textContent=sector;
-    el['sector-name'].closest('.hud-location').classList.toggle('has-vault-cue',sector!==world.locationLabel(sim.player.z));
+    el['sector-name'].closest('.hud-location').classList.toggle('has-vault-cue',sector!==world.locationLabel(sim.player.z,null,sim.player.x));
   }
   let opticsStatus=`NIGHT VISION · ${s.kills}/${s.nightVisionGoal} ELIMINATIONS`;
   if(s.nightVisionUnlocked){
@@ -760,7 +760,7 @@ function frame(now){
     const redraw=mode==='playing'||!engine.frameReady;
     if(redraw){
       world.syncBarricades(sim.barricades);
-      world.update(visualDt,renderTime,sim.power,settings.reducedMotion,engine.camera.position.z,sim.vault);
+      world.update(visualDt,renderTime,sim.power,settings.reducedMotion,engine.camera.position.z,sim.vault,engine.camera.position.x,sim.route);
       const combatStart=measure?performance.now():0;
       actors.update(visualDt,{enemies:sim.enemies,projectiles:sim.projectiles,pickups:sim.pickups,player:sim.player,time:renderTime},engine.camera);
       if(measure)combatSamples.push(performance.now()-combatStart);

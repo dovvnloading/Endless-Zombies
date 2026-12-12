@@ -14,7 +14,17 @@ button[aria-pressed=true] { color:#ffc16e }
 <script type="module">
 // A single stationary frame on request. Use the production camera, post,
 // light rig, station states and shadow bake without running a second game.
-const views=location.search.includes('routes')?[
+const district=location.search.includes('district');
+const views=district?[
+  ['Lock',1,-15,0,-22,2.35,0],['Relay',.7,-24.5,0,-29.4,1.84,1],
+  ['Intake',-10.5,-43,-12,-48,1.7,2],['Crossing',12.22,-84.2,20.7,-86.8,2,4],
+  ['Theatre',37,-71,36,-81,2.5,4],['Office',32.53,-82.42,31,-87.16,1.59,4],
+  ['Beds',20.83,-86.32,24,-91,1.28,4],['Isolation',45.6,-91.83,47,-97,1.69,4],
+  ['Platform',26.8,-61.39,33,-46,2.98,5],['Coaches',36,-47.5,32,-53,1.79,5],
+  ['Signal',45.3,-34.37,50,-27.65,2.24,5],['Tunnel',19.94,-31.3,11,-29.43,1.72,5],
+  ['Court',25.4,-19.85,35.2,1,4.63,6],['Mast',34,11,36,0,3.1,6],
+  ['Storm',47.48,5.43,34.31,-2.63,3.74,6],['ReturnGate',24,-16.2,17.9,-15.7,2.12,7],
+]:location.search.includes('routes')?[
   ['Stores',-10,14.5,-15,10.5,.95],['Sacks',12.7,5.6,13.1,1.8,1],
   ['Pier',-6.9,-5,-11.6,-12.4,2.1],['Window',12.1,-5.9,17.7,-8.5,1.75],
   ['Apron',5.7,-6,-1,-2,.8],['Roof',1.3,-3,3,-10,10],
@@ -64,7 +74,14 @@ try{
   THREE.DefaultLoadingManager.onLoad=undefined;
   const buttons=[];
   function draw(){
-    const [name,x,z,tx,tz,ty=sim.player.y]=views[current];
+    const [name,x,z,tx,tz,ty=sim.player.y,stage=0]=views[current];
+    if(district){
+      if(sim.route.stage!==stage){sim.route.stage=stage;sim._syncDoors();}
+      power=stage>0;
+      sim.route.done={call:name==='Isolation',mast:name==='Mast'};
+      sim.route.hold=name==='Mast'?13:0;
+      sim.route.departure=stage>5?10:0;
+    }
     camera.position.set(x,sim.player.y,z);camera.lookAt(tx,ty,tz);
     world.illuminate(lamp,torch,false);
     if(name==='Contact'&&sim.round<1){
@@ -75,7 +92,7 @@ try{
     if(actors.actors.size&&!actors.actors.has(enemies[0]?.id))actors.reset();
     actors.update(0,{enemies,player:sim.player,time:sim.elapsed},camera);
     sim.power=power;world.syncBarricades(sim.barricades);world.syncStations(sim.stationStates());
-    world.update(0,1,power,false,z,sim.vault);
+    world.update(0,1,power,false,z,sim.vault,x,sim.route);
     world.prepareView(camera,actors);
     if(world.hasPendingStaticShadows())engine.bakeStaticShadows();
     renderer.info.reset();engine.render(1,0);

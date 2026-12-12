@@ -20,14 +20,18 @@ try{
   });
   page.on('pageerror',err=>{console.error(err);failures.push(err.message);});
   page.on('response',r=>{if(r.status()>=400&&!r.url().endsWith('favicon.ico'))failures.push(r.url());});
-  await page.goto('http://127.0.0.1:8796/scripts/sector-review.html?routes');
+  const district=process.argv.includes('--district');
+  await page.goto('http://127.0.0.1:8796/scripts/sector-review.html?'+(district?'district':'routes'));
   await page.getByRole('button',{name:'Render High preview'}).click();
   const status=page.locator('output');
   const results=[];
-  for(const name of ['Stores','Sacks','Window','Pier','Roof','Cable','Return','Outlet','Screen','Aisle','Signalman','Contact']){
-    if(name!=='Stores')await page.getByRole('button',{name,exact:true}).click();
+  const views=district?['Lock','Relay','Intake','Crossing','Theatre','Office','Beds','Isolation','Platform',
+    'Coaches','Signal','Tunnel','Court','Mast','Storm','ReturnGate']:
+    ['Stores','Sacks','Window','Pier','Roof','Cable','Return','Outlet','Screen','Aisle','Signalman','Contact'];
+  for(const name of views){
+    if(name!==views[0])await page.getByRole('button',{name,exact:true}).click();
     await page.waitForFunction(view=>document.querySelector('output').textContent.startsWith(view+' · '),name,
-      {timeout:name==='Stores'?240000:60000});
+      {timeout:name===views[0]?240000:60000});
     const note=await status.innerText();
     results.push(note);console.log(note);
     const nav=await page.getByRole('navigation').boundingBox();
