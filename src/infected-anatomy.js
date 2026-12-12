@@ -1,4 +1,5 @@
 import { partBit } from './infected-damage.js';
+import { contourFor } from './infected-contours.js';
 import { WARDEN_ARMOR } from './horde-tactics.js';
 // One set of bone-local solids drives both the character mesh and bullet intersections.
 // Forward is +Z. All measurements are in metres.
@@ -73,6 +74,20 @@ export function getAnatomy(enemy) {
   for(let i=0;i<model.bones.length;i++){
     const part=model.bones[i];part.mask=partBit(i)|(part.parent>=0?model.bones[part.parent].mask:0);
     for(const cell of part.cells)cell.mask=part.mask;
+    part.surfaces=part.cells.filter(c=>!c.interior);
+    for(const {section,basis:b} of part.surfaces){
+      if(!section)continue;
+      const shape=contourFor(section);
+      section.hx=section.w*shape.rx;
+      section.hy=section.h*shape.ry;
+      section.hz=section.d*shape.rz;
+      const center=[section.x,section.y,section.z];
+      for(let k=0;k<3;k++){
+        const extent=Math.abs(b[k])*section.hx+Math.abs(b[k+3])*section.hy+Math.abs(b[k+6])*section.hz;
+        part.min[k]=Math.min(part.min[k],center[k]-extent);
+        part.max[k]=Math.max(part.max[k],center[k]+extent);
+      }
+    }
   }
   models.set(enemy, model);
   return model;
@@ -95,6 +110,7 @@ function sculptor(m, rand) {
     const basis = [cz,sz,0, -sz*cx,cz*cx,sx, sz*sx,-cz*sx,cx];
     const hand = /^left(?:Hand|Finger|Thumb)/.test(name) ? 1 : /^right(?:Hand|Finger|Thumb)/.test(name) ? 2 : 0;
     const cell = { x,y,z,w,h,d,color,finish,gore,clean,gear,hand,stump,cap,basis,rotated: !!(rz||rx), bone: m.parts[name] };
+    if(options.contour)cell.section={kind:options.contour,x,y,z,w,h,d};
     const xyz = [x,y,z];
     for (let k=0;k<3;k++) {
       const r = (Math.abs(basis[k])*w+Math.abs(basis[k+3])*h+Math.abs(basis[k+6])*d)*.5;
@@ -102,25 +118,38 @@ function sculptor(m, rand) {
       part.max[k] = Math.max(part.max[k],xyz[k]+r);
     }
     part.cells.push(cell); m.cells.push(cell);
+    return cell;
   }
-  // Three stepped widths cut the corners from a single anatomical cross-section.
+  // Each continuous section has the same damage flags and bone across all
+  // of its cells. Keep the solids for hit queries and detached fragments,
+  // but give the renderer one outer surface without the buried partitions.
+  function section(first,kind,x,y,z,w,h,d) {
+    const cell=m.cells[first];
+    cell.section={kind,x,y,z,w,h,d};
+    for(let i=first+1;i<m.cells.length;i++)m.cells[i].interior=true;
+    return cell;
+  }
   function course(name,x,y,z,w,h,d,color,options) {
+    const first=m.cells.length;
     box(name,x,y,z,w*.73,h,d,color,options);
     for (const s of [-1,1]) box(name,x+s*w*.4325,y,z,w*.135,h,d*.77,color,options);
+    return section(first,'band',x,y,z,w,h,d);
   }
   // Stepped meat, skull and muscle volumes taper toward each attachment.
   // Cut three different cross-sections instead of inflating a soldier's uniform.
   function mass(name,x,y,z,w,h,d,color,options) {
+    const first=m.cells.length;
     course(name,x,y-h*.34,z,w*.82,h*.32,d*.81,color,options);
     course(name,x,y,z,w,h*.37,d,color,options);
     course(name,x,y+h*.34,z-d*.025,w*.87,h*.32,d*.87,color,options);
+    return section(first,'muscle',x,y,z,w,h,d);
   }
   function eye(name,x,y,z,w,h,d,color) { m.eyes.push({bone:m.parts[name],x,y,z,w,h,d,color}); }
-  return { m,rand,joint,box,course,mass,eye };
+  return { m,rand,joint,box,course,mass,eye,section };
 }
 
 function buildHuman(a) {
-  const {m,joint,box,course,mass,eye,rand} = a, [cloth,shade,light] = m.uniform, [skin,shadow,pale] = m.skin;
+  const {m,joint,box,course,mass,eye,rand,section} = a, [cloth,shade,light] = m.uniform, [skin,shadow,pale] = m.skin;
   const crawl = m.type === 'crawler', mutant = m.type === 'mutant', w = m.build;
   const swollen = m.rot === 1 ? 1.13 : m.rot === 3 ? .88 : 1;
   joint('pelvis',null,0,crawl ? .205 : mutant ? .90 : .89,crawl ? -.16 : 0,'torso');
@@ -134,30 +163,40 @@ function buildHuman(a) {
   course('torso',0,.305,-.012,.49*w,.103,.268,light);
   course('neck',0,.04,0,.129,.16,.13,shadow);
   // Mandible, cheek bones and brow frame a recessed mouth and recessed sockets.
+  const skull=m.cells.length;
   mass('head',0,.154,-.013,.262*swollen,.15,.245,skin);
   mass('head',0,.23,-.019,.236*swollen,.075,.217,pale);
   course('head',0,.087,-.012,.24,.103,.212,shadow);
   box('head',0,.076,.104,.113,.053,.043,skin);
-  box('head',0,.113,.121,.041,.073,.051,pale);
-  box('head',-.006,.081,.142,.063,.028,.035,shadow);
-  box('head',0,.024,.078,.172,.086,.088,0x271f21);
+  section(skull,'skull',0,.153,-.010,.262*swollen,.232,.254);
+  const detail=(...args)=>{
+    const cell=box(...args);
+    section(m.cells.length-1,cell.color===boneWhite?'tooth':'tissue',cell.x,cell.y,cell.z,cell.w,cell.h,cell.d);
+  };
+  detail('head',-.003,.115,.121,.036,.092,.046,pale,{rx:-.34});
+  detail('head',-.006,.084,.139,.056,.032,.040,skin,{rz:m.cant});
+  detail('head',0,.028,.083,.154,.083,.083,0x21191b);
   const jawSide = (m.injury === 'tornJaw' || m.second === 'tornJaw') ? m.side*.025 : 0;
-  course('jaw',jawSide,-.037,.032,.176,.06,.135,skin);
-  box('jaw',jawSide,-.027,.101,.127,.03,.022,shadow);
+  course('jaw',jawSide,-.037,.035,.169,.058,.167,skin).section.kind='chin';
+  detail('jaw',jawSide,-.023,.107,.119,.021,.028,shadow);
   for (const s of [-1,1]) {
-    box('head',s*.078,.139,.108,.093,.047,.035,0x393b36,{rz:s*-.08});
-    box('head',s*.077,.173,.115,.113,.026,.040,pale,{rz:s*.10});
-    box('head',s*.094,.111,.12,.064,.017,.022,shadow,{rz:-s*.15});
-    box('head',s*.021,.076,.158,.013,.013,.009,0x39332e);
-    box('head',s*.102,.085,.093,.061,.047,.052,skin,{rz:s*-.25});
-    box('head',s*.136,.118,-.01,.034,.075,.043,shadow,{rz:s*-.09});
-    box('jaw',s*.08,-.001,.009,.035,.063,.079,skin,{rz:s*-.12});
-    eye('head',s*.076,.135,.131,.035,.020,.014,m.rot === 1 ? 0xffdc8a : 0xffb34e);
+    const droop=s===m.side ? -.004 : .002;
+    detail('head',s*.061,.135+droop,.100,.083,.056,.035,0x2e2828,{rz:s*.12});
+    detail('head',s*.059,.161+droop,.104,.098,.027,.044,skin,{rz:s*.23+m.cant});
+    detail('head',s*.065,.117+droop,.110,.067,.012,.021,shadow,{rz:-s*.13});
+    detail('head',s*.014-.006,.077,.155,.013,.009,.009,0x211e1c,{rz:s*.27});
+    detail('head',s*.085,.095,.087,.063,.041,.055,skin,{rz:s*.41});
+    detail('head',s*.061,.071,.104,.022,.064,.023,shadow,{rz:s*.48});
+    detail('head',s*.128*swollen,.118,-.012,.038,.071,.039,shadow,{rz:-s*.12});
+    detail('jaw',s*.070+jawSide*.5,-.002,.007,.038,.079,.082,skin,{rz:-s*.24});
+    eye('head',s*.058,.134+droop,.119,.037,s===m.side?.014:.019,.016,m.rot===1?0xc8c398:0xbcb99e);
   }
-  for (let j=0;j<6;j++) {
-    if (j === m.rot+1) continue;
-    box('head',(j-2.5)*.023,.045,.127,.017,.023+(j%2)*.008,.013,boneWhite);
-    if(j%2===0) box('jaw',(j-2.3)*.021,-.003,.098,.015,.025,.011,boneWhite);
+  for (let j=0;j<9;j++) {
+    const k=j-4,arc=.0013*k*k;
+    if(j!==m.rot+1 && (m.rot<3 || j!==6))
+      detail('head',k*.013,.044-.002*Math.sin(j*5),.129-arc,.012,.019+(j%3)*.004,.014,boneWhite,{rz:k*.07+m.cant});
+    if(j!==3 && j!==7)
+      detail('jaw',jawSide+k*.012,-.009,.111-arc,.010,.017+(j%2)*.004,.011,boneWhite,{rz:-k*.06});
   }
   for (const s of [-1,1]) {
     const side = s<0?'left':'right', arm=side+'Arm', fore=side+'Forearm', hand=side+'Hand';
@@ -177,11 +216,11 @@ function buildHuman(a) {
       const x=(f-1.5)*(heavy?.044:.025), len=(heavy?.157:.071)+rand()*.024;
       const digit=side+'Finger'+f,base=heavy?-.106:-.082;
       joint(digit,hand,x,base,.021,armRegion);
-      box(digit,0,-len/2,0,heavy?.035:.021,len,.031,shadow,{rx:-.17,rz:(f-1.5)*.055});
-      box(digit,(f-1.5)*.004,-len,.012,heavy?.025:.016,.025,.026,m.rot===3?boneWhite:pale);
+      box(digit,0,-len/2,0,heavy?.035:.021,len,.031,shadow,{rx:-.17,rz:(f-1.5)*.055,contour:'digit'});
+      box(digit,(f-1.5)*.004,-len,.012,heavy?.025:.016,.025,.026,m.rot===3?boneWhite:pale,{rx:-.48,contour:'digit'});
     }
     joint(side+'Thumb',hand,s*(heavy?.11:.063),-.041,.019,armRegion);
-    box(side+'Thumb',0,0,0,.036,.071,.045,skin,{rz:s*.46});
+    box(side+'Thumb',0,0,0,.036,.071,.045,skin,{rz:s*.46,contour:'digit'});
     if(!crawl) {
       const stump=s<0?1:2, wrist=heavy?-.45:-.26;
       course(fore,0,wrist+.009,.009,heavy?.142:.098,.046,heavy?.121:.082,shadow,{stump});
@@ -307,7 +346,7 @@ function dress(a) {
 
 function trauma(a) {
   const {m,box,course,rand} = a, s=m.side, [skin,shadow,pale]=m.skin;
-  const exposed={gore:true,finish:.34}, rag={gore:true,finish:.65};
+  const exposed={gore:true,finish:.34,contour:'tissue'}, rag={gore:true,finish:.65,contour:'digit'};
   const has = name => m.injury===name || m.second===name;
   const faceTrauma=has('splitBrow')||has('missingCheek')||has('tornJaw');
   if(faceTrauma || m.rot>=2) {
@@ -322,12 +361,12 @@ function trauma(a) {
   // Deep rot changes the face planes, the neckline and the hands even at a distance.
   if(m.rot===1) {
     course('neck',.014,.016,.008,.18,.106,.157,shadow);
-    for(const sign of [-1,1]) box('head',sign*.093,.067,.102,.071,.063,.047,pale,{rz:sign*.19});
+    for(const sign of [-1,1]) box('head',sign*.091,.069,.097,.069,.058,.047,pale,{rz:sign*.32,contour:'tissue'});
   } else if(m.rot>=2) {
     for(let j=0;j<4;j++) {
       const x=s*(.017+j*.026);
-      box('head',x,.212-j*.011,.092+j*.002,.039,.033,.018,j%2?shadow:pale,{rz:s*.2});
-      box('neck',s*(.016+j*.012),.048,.059,.009,.084,.012,j%2?pale:shadow,{rz:s*-.20});
+      box('head',x,.212-j*.011,.092+j*.002,.039,.033,.018,j%2?shadow:pale,{rz:s*.2,contour:'tissue'});
+      box('neck',s*(.016+j*.012),.048,.059,.009,.084,.012,j%2?pale:shadow,{rz:s*-.20,contour:'digit'});
     }
     if(m.rot===3) for(const side of ['left','right']) {
       for(let j=0;j<3;j++) box(side+'Hand',(j-1)*.027,-.052,.045,.012,.079,.009,boneWhite,rag);
@@ -337,21 +376,21 @@ function trauma(a) {
   // Some scalps are bare, others retain wet wisps and an uneven hairline.
   if(m.role==='patient' || m.role==='signalman' || m.type==='mutant') {
     for(let j=0;j<9;j++) {
-      const a=j*.60+.46, x=.108*Math.cos(a), z=-.018+.094*Math.sin(a);
+      const a=j*.60+.46, x=.089*Math.cos(a), z=-.018+.082*Math.sin(a);
       if(m.rot>=2 && j%3===0) continue;
-      box('head',x,.241+rand()*.014,z,.051,.031+rand()*.046,.049,
-        j%3===0?0x676452:0x4c4b40,{rz:(rand()-.5)*.26});
+      box('head',x,.236+rand()*.011,z,.042,.034+rand()*.047,.034,
+        j%3===0?0x575141:0x34352e,{rz:(rand()-.5)*.75,rx:-.44,contour:'hair'});
     }
   }
   if(has('splitBrow') || has('missingCheek')) {
-    const cheek=has('missingCheek'), y=cheek?.073:.194;
-    box('head',s*.091,y,.128,.095,.083,.016,deep,{...exposed,rz:s*-.27});
-    for(let j=0;j<5;j++) box('head',s*(.052+j*.016),y+(j%2)*.011,.14,.012,.048+rand()*.026,.009,j%2?muscle:tendon,{...exposed,rz:s*.29});
-    box('head',s*.102,y+.033,.147,.061,.016,.011,boneWhite,{...rag,rz:s*-.24});
+    const cheek=has('missingCheek'), y=cheek?.077:.187;
+    box('head',s*.079,y,.106,.084,.075,.028,deep,{...exposed,rz:s*-.27});
+    for(let j=0;j<5;j++) box('head',s*(.049+j*.013),y+(j%2)*.008,.123-j*.003,.012,.038+rand()*.019,.012,j%2?muscle:tendon,{...exposed,rz:s*.29});
+    box('head',s*.088,y+.024,.118,.047,.013,.013,boneWhite,{...rag,rz:s*-.24});
   }
   if(has('wrappedEye')) {
     course('head',0,.147,-.008,.28,.042,.246,0x96917c);
-    for(let j=0;j<3;j++) box('head',s*.067,.142+j*.013,.147,.117,.018,.018,j===1?0xaaac96:0xc2bca4,{rz:s*.15});
+    for(let j=0;j<3;j++) box('head',s*.063,.131+j*.013,.127,.107,.018,.014,j===1?0xaaac96:0xc2bca4,{rz:s*.15,contour:'digit'});
     m.eyes = m.eyes.filter(e=>Math.sign(e.x)!==s);
   }
   if(has('openRibs') || m.type==='crawler') {

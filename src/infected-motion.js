@@ -1,4 +1,5 @@
 import { getAnatomy } from './infected-anatomy.js';
+import { intersectContour } from './infected-contours.js';
 import { cellPresent, partMissing, damageGait, infectedSurfaceMaterial } from './infected-damage.js';
 import { sampleImpactReaction } from './impact-physics.js';
 
@@ -139,6 +140,39 @@ export function sampleInfectedPose(model, enemy, time = 0, withImpact = true) {
       jaw.rx += .22*tell;
     }
   }
+  if(type!=='k9'){
+    // A held, off-axis stare breaks into a short contraction. Jaw and
+    // shoulder follow the neck at different speeds. All channels use the
+    // shared pose clock so the silhouette holds through pause and impacts.
+    const cycle=(t*(.91+.061*model.gaitStyle)+phase) % 5.73;
+    const twitch=clamp(cycle/.095,0,1)*clamp((.48-cycle)/.385,0,1);
+    const follow=clamp((cycle-.065)/.19,0,1)*clamp((.94-cycle)/.685,0,1);
+    const idle=(enemy.action?0:1)*(1-swing);
+    const look=idle*twitch*twitch;
+    const spasm=idle*follow;
+    const side=model.side;
+    head.ry+=side*(look*.205-spasm*.061);
+    head.rz+=side*look*.104;
+    head.rx+=look*.123-spasm*.079;
+    jaw.rx+=spasm*.24+.039*Math.sin(t*4.57+phase);
+    jaw.ry+=side*(spasm*.08+.018*breath);
+    if(type!=='crawler'){
+      const roll=lift*moving*(type==='runner'?.011:.018);
+      root.x+=roll;
+      chest.rz+=roll*.68;
+      p(side>0?'rightArm':'leftArm').rx-=spasm*.19;
+    }
+    for(const name of ['left','right']){
+      const s=name==='left'?-1:1;
+      const curl=type==='crawler'?.045:.23+.11*breath+.24*spasm+.32*swing;
+      for(let i=0;i<4;i++){
+        const finger=p(name+'Finger'+i);
+        finger.rx=curl*(.68+i*.24)+.06*Math.sin(phase+t*3.3+i);
+        finger.rz=(i-1.5)*(.042+.055*swing);
+      }
+      p(name+'Thumb').ry=s*(.46+curl*.44);
+    }
+  }
   if(enemy.lostParts){
     const gait=damageGait(model,enemy);
     if(type==='k9'&&gait.mode==='low'){
@@ -273,23 +307,36 @@ export function intersectInfected(enemy, origin, ray, limit, shotCache) {
     const du=m[0]*dx+m[1]*dy+m[2]*dz,dv=m[3]*dx+m[4]*dy+m[5]*dz,dw=m[6]*dx+m[7]*dy+m[8]*dz;
     const lo=part.min,hi=part.max;
     if(slab(u,v,w,du,dv,dw,...lo,...hi,nearest)===Infinity) continue;
-    for(const cell of part.cells) {
+    for(const cell of part.surfaces) {
       if(!cellPresent(cell,enemy,true,true))continue;
-      const a=u-cell.x,b=v-cell.y,d=w-cell.z, basis=cell.basis;
+      const section=cell.section, center=section||cell;
+      const a=u-center.x,b=v-center.y,d=w-center.z, basis=cell.basis;
       let ex=a,ey=b,ez=d, vx=du,vy=dv,vz=dw;
       if(cell.rotated){
         ex=basis[0]*a+basis[1]*b+basis[2]*d; ey=basis[3]*a+basis[4]*b+basis[5]*d; ez=basis[6]*a+basis[7]*b+basis[8]*d;
         vx=basis[0]*du+basis[1]*dv+basis[2]*dw; vy=basis[3]*du+basis[4]*dv+basis[5]*dw; vz=basis[6]*du+basis[7]*dv+basis[8]*dw;
       }
-      const t=slab(ex,ey,ez,vx,vy,vz,-cell.w/2,-cell.h/2,-cell.d/2,cell.w/2,cell.h/2,cell.d/2,nearest);
+      const hx=section?section.hx:cell.w/2,hy=section?section.hy:cell.h/2,hz=section?section.hz:cell.d/2;
+      let t=slab(ex,ey,ez,vx,vy,vz,-hx,-hy,-hz,hx,hy,hz,nearest);
       if(t>=nearest) continue;
-      const at=[(ex+t*vx)/cell.w,(ey+t*vy)/cell.h,(ez+t*vz)/cell.d];
-      let axis=Math.abs(at[1])>Math.abs(at[0]) ? 1 : 0;
-      if(Math.abs(at[2])>Math.abs(at[axis])) axis=2;
-      const sign=Math.sign(at[axis])||1, j=axis*3;
+      let nx,ny,nz;
+      if(section){
+        const contact=intersectContour(section,ex,ey,ez,vx,vy,vz,nearest);
+        if(!contact)continue;
+        t=contact.t;
+        nx=basis[0]*contact.nx+basis[3]*contact.ny+basis[6]*contact.nz;
+        ny=basis[1]*contact.nx+basis[4]*contact.ny+basis[7]*contact.nz;
+        nz=basis[2]*contact.nx+basis[5]*contact.ny+basis[8]*contact.nz;
+      }else{
+        const at=[(ex+t*vx)/cell.w,(ey+t*vy)/cell.h,(ez+t*vz)/cell.d];
+        let axis=Math.abs(at[1])>Math.abs(at[0]) ? 1 : 0;
+        if(Math.abs(at[2])>Math.abs(at[axis])) axis=2;
+        const sign=Math.sign(at[axis])||1, j=axis*3;
+        nx=sign*basis[j];ny=sign*basis[j+1];nz=sign*basis[j+2];
+      }
       nearest=t;
       hit={ distance:t, bone:i, region:part.region, gear:cell.gear, material:infectedSurfaceMaterial(model,cell), color:cell.clean??cell.color, x:u+du*t,y:v+dv*t,z:w+dw*t,
-        nx:sign*basis[j], ny:sign*basis[j+1], nz:sign*basis[j+2], side:ox+dx*t<0?-1:1 };
+        nx,ny,nz,side:ox+dx*t<0?-1:1 };
     }
   }
   if(hit){

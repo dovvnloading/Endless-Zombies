@@ -1,4 +1,5 @@
 import * as THREE from '../vendor/three.module.js';
+import { infectedEyeMaterial } from './infected-eyes.js';
 import { createInfectedActor, poseInfectedActor, finishInfectedPose, syncInfectedSurface, syncInfectedHeadScale, loadInfectedSurfaces, infectedFloorOffset } from './infected-mesh.js';
 import { getWeaponProfile, sampleReloadPose, sampleShotPose, ShotMotion, pistolReloadDetails, mp40ReloadDetails, sampleTrenchEjecta } from './weapon-motion.js';
 import { buildServicePistol, disposeServicePistol, samplePistolEjecta } from './service-pistol.js';
@@ -154,7 +155,7 @@ export class ActorSystem {
     this.simulation = simulation;this.onContact=onContact;
     this.infectedSurfaces = loadInfectedSurfaces();
     this.scene = scene; this.gore = gore; this.quality = quality; this.reducedMotion = false; this.actors = new Map(); this.retired = new Set();
-    this.materials = { eyes: new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }) };
+    this.materials = { eyes: infectedEyeMaterial() };
     this.particles = []; this.sparks = []; this.smoke = []; this.puddles = []; this.tracers = []; this.shockwaves = []; this.grenades = new Map(); this.pickups = new Map(); this.time = 0;
     this.particlePool = [];
     this.fragments=new VoxelFragments(scene,simulation,quality);
