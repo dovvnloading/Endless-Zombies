@@ -4,6 +4,8 @@ import { cellPresent, partMissing, damageGait, infectedSurfaceMaterial } from '.
 import { sampleImpactReaction } from './impact-physics.js';
 
 const clamp = (v,a,b) => Math.max(a,Math.min(b,v));
+const leftDigits=['leftFinger0','leftFinger1','leftFinger2','leftFinger3'];
+const rightDigits=['rightFinger0','rightFinger1','rightFinger2','rightFinger3'];
 export const MAX_WOUNDS = 12;
 export const POUNCE_TELL = .54, POUNCE_TIME = .38, HEAVE_TELL = .87;
 
@@ -162,16 +164,14 @@ export function sampleInfectedPose(model, enemy, time = 0, withImpact = true) {
       chest.rz+=roll*.68;
       p(side>0?'rightArm':'leftArm').rx-=spasm*.19;
     }
-    for(const name of ['left','right']){
-      const s=name==='left'?-1:1;
-      const curl=type==='crawler'?.045:.23+.11*breath+.24*spasm+.32*swing;
-      for(let i=0;i<4;i++){
-        const finger=p(name+'Finger'+i);
-        finger.rx=curl*(.68+i*.24)+.06*Math.sin(phase+t*3.3+i);
-        finger.rz=(i-1.5)*(.042+.055*swing);
-      }
-      p(name+'Thumb').ry=s*(.46+curl*.44);
+    const curl=type==='crawler'?.045:.23+.11*breath+.24*spasm+.32*swing;
+    for(let i=0;i<leftDigits.length;i++){
+      const left=p(leftDigits[i]),right=p(rightDigits[i]);
+      left.rx=right.rx=curl*(.68+i*.24)+.06*Math.sin(phase+t*3.3+i);
+      left.rz=right.rz=(i-1.5)*(.042+.055*swing);
     }
+    p('rightThumb').ry=.46+curl*.44;
+    p('leftThumb').ry=-p('rightThumb').ry;
   }
   if(enemy.lostParts){
     const gait=damageGait(model,enemy);

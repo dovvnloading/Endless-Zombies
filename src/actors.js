@@ -151,11 +151,11 @@ function showInstances(mesh, count) {
 }
 
 export class ActorSystem {
-  constructor(scene, { quality = 'high', gore = true, simulation = null, onContact = null } = {}) {
+  constructor(scene, { quality = 'high', gore = true, simulation = null, onContact = null, lamp } = {}) {
     this.simulation = simulation;this.onContact=onContact;
     this.infectedSurfaces = loadInfectedSurfaces();
     this.scene = scene; this.gore = gore; this.quality = quality; this.reducedMotion = false; this.actors = new Map(); this.retired = new Set();
-    this.materials = { eyes: infectedEyeMaterial() };
+    this.materials = { eyes: infectedEyeMaterial(lamp) };
     this.particles = []; this.sparks = []; this.smoke = []; this.puddles = []; this.tracers = []; this.shockwaves = []; this.grenades = new Map(); this.pickups = new Map(); this.time = 0;
     this.particlePool = [];
     this.fragments=new VoxelFragments(scene,simulation,quality);

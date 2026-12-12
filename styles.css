@@ -947,7 +947,11 @@ body:is([data-mode="playing"], [data-mode="paused"], [data-mode="dead"]) #damage
   color: var(--paper);
   font: 10px/1.2 var(--mono);
   pointer-events: none;
-  white-space: nowrap;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  text-align: center;
+  white-space: normal;
+  text-wrap: balance;
 }
 
 #look-pad, #move-pad, .touch-button { position: absolute; pointer-events: auto; touch-action: none; }

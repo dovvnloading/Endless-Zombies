@@ -415,8 +415,41 @@ function receivingBooth(w) {
   plate(w,x-.72,.98,back-.083,.54,.73,'manifest',Math.PI);
 }
 
+// Reuse the original medicine chest and cross. Keep the pulls shallow
+// so the treatment aisle and sill stay clear.
+function medicineChest(w){
+  const a=w.receiving;
+  w._box(0,.143,20.638,1.4,.259,.433,a.cast,.78);
+  w._box(0,.247,20.623,1.53,.079,.507,a.iron);
+  w._box(0,2.193,20.62,1.54,.048,.545,a.enamel,1.11);
+  w._box(0,1.204,20.386,1.466,1.858,.018,a.seal);
+  w._box(0,1.475,20.37,1.342,1.241,.024,a.enamel,1.16);
+  w._box(0,1.35,20.356,.808,.787,.014,a.iron,.74);
+  w._box(0,1.35,20.348,.763,.739,.012,a.plaster,1.37);
+  for(const side of [-1,1]){
+    w._box(side*.704,1.196,20.366,.067,1.87,.042,a.enamel);
+    for(const y of [.427,.685]){
+      w._box(side*.333,y,20.366,.649,.238,.032,a.enamel,side*y<-.5?.79:.97);
+      w._box(side*.333,y,20.346,.245,.081,.016,a.cast,.61);
+      w._box(side*.333,y+.021,20.332,.21,.023,.023,a.worn);
+    }
+    for(let j=0;j<4;j++){
+      const y=1.834+j*.056;
+      w._box(side*.299,y,20.353,.46,.027,.015,a.seal);
+      w._box(side*.299,y+.015,20.342,.475,.022,.024,a.worn,.69);
+    }
+    for(const y of [.938,1.771]){
+      w._box(side*.661,y,20.34,.076,.145,.024,a.oxide);
+      w._box(side*.678,y,20.324,.031,.15,.024,a.iron);
+    }
+  }
+  for(const y of [1.238,1.476])w._box(-.525,y,20.339,.086,.06,.042,a.cast);
+  w._box(-.525,1.357,20.314,.036,.266,.035,a.brass);
+}
+
 function infirmary(w) {
   const a=w.receiving,m=w.mat;
+  medicineChest(w);
   // Recessed enamel panels and tiled lining pick out the treatment bay against
   // the brick shell. The open approach to the medic remains on the rail axis.
   for(const [x,width] of [[-1.7,5.7],[4.66,6.82],[9.65,3]]) {

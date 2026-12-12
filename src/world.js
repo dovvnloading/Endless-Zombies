@@ -416,17 +416,28 @@ export class BunkerWorld {
         const mesh = new THREE.InstancedMesh(geometry, material, batch.length);
         mesh.name = `Voxel batch / ${batch.length} cells`;
         mesh.matrixAutoUpdate = false;
+        // Compute both bounds during the upload. These are unit boxes
+        // scaled and turned around Y. Read back the packed float values
+        // so the bounds also include rounding of the instance positions.
+        const bounds=mesh.boundingBox=new THREE.Box3();
+        const {min,max}=bounds,values=mesh.instanceMatrix.array;
         batch.forEach((c, i) => {
           dummy.position.set(c.x, c.y, c.z);
           dummy.scale.set(c.sx, c.sy, c.sz);
           dummy.rotation.set(0, c.rotation, 0);
           dummy.updateMatrix();
           mesh.setMatrixAt(i, dummy.matrix);
+          const k=i*16,x=values[k+12],y=values[k+13],z=values[k+14];
+          const dx=(Math.abs(values[k])+Math.abs(values[k+8]))*.5;
+          const dy=Math.abs(values[k+5])*.5;
+          const dz=(Math.abs(values[k+2])+Math.abs(values[k+10]))*.5;
+          min.set(Math.min(min.x,x-dx),Math.min(min.y,y-dy),Math.min(min.z,z-dz));
+          max.set(Math.max(max.x,x+dx),Math.max(max.y,y+dy),Math.max(max.z,z+dz));
           color.setRGB(c.tint, c.tint, c.tint);
           mesh.setColorAt(i, color);
         });
         mesh.castShadow = true; mesh.receiveShadow = true;
-        mesh.computeBoundingSphere();
+        mesh.boundingSphere=bounds.getBoundingSphere(new THREE.Sphere());
         if(essential<batch.length)this.detailBatches.push({mesh,essential,full:batch.length});
         this.root.add(mesh); this.instances.push(mesh);
       }

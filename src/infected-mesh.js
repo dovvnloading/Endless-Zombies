@@ -97,6 +97,13 @@ if(tile>=1. && tile<=4.){
 }else if(tile==5.){
   diffuseColor.rgb*=.34+.90*fleck+.36*field.b;
   diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(1.13,.72,.68),field.g*.65);
+}else if(tile==7.){
+  float oxides=smoothstep(.39,.79,field.g+field.b*.24);
+  diffuseColor.rgb*=.34+.89*fleck+.38*irregular;
+  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.074,.035,.017)*(.39+fleck),oxides*.81);
+  float chip=smoothstep(.54,.73,field.b)*smoothstep(.34,.8,fleck);
+  diffuseColor.rgb+=chip*vec3(.137,.129,.113);
+  relief-=.0017*oxides+.0011*chip;
 }else{
   diffuseColor.rgb*=.52+.58*fleck+.22*irregular;
   diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.52,.46,.39),field.g*.65);

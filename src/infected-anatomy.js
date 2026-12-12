@@ -120,9 +120,8 @@ function sculptor(m, rand) {
     part.cells.push(cell); m.cells.push(cell);
     return cell;
   }
-  // Each continuous section has the same damage flags and bone across all
-  // of its cells. Keep the solids for hit queries and detached fragments,
-  // but give the renderer one outer surface without the buried partitions.
+  // Each section shares one damage state. Fragments keep the individual
+  // solids while rendering and hit queries use their common outer shell.
   function section(first,kind,x,y,z,w,h,d) {
     const cell=m.cells[first];
     cell.section={kind,x,y,z,w,h,d};
@@ -158,9 +157,11 @@ function buildHuman(a) {
   joint('head','neck',0,.083,.02,'head');
   joint('jaw','head',0,.039,.035,'head');
   course('pelvis',0,.0,0,.37*w,.19,.25,shade);
+  const jacket=m.cells.length;
   course('torso',0,.032,0,.36*w*swollen,.225,.25,cloth);
   course('torso',0,.19,-.006,.46*w,.20,.285,cloth);
   course('torso',0,.305,-.012,.49*w,.103,.268,light);
+  section(jacket,'jacket',0,.14,-.003,.495*w,.455,.291);
   course('neck',0,.035,0,.151,.171,.143,shadow).section.kind='throat';
   for(const s of [-1,1])box('neck',s*.043,.034,.057,.019,.143,.029,skin,{rz:-s*.21,contour:'tissue'});
   // Mandible, cheek bones and brow frame a recessed mouth and recessed sockets.
@@ -206,13 +207,13 @@ function buildHuman(a) {
     joint(arm,'torso',s*(heavy?.335:.273)*w,.285,-.004,armRegion);
     joint(fore,arm,0,heavy?-.41:-.28,0,armRegion);
     joint(hand,fore,0,heavy?-.45:-.26,.014,armRegion);
-    mass(arm,0,-.067,0,heavy?.29:.174,.17,heavy?.32:.195,heavy?shadow:cloth);
-    course(arm,0,heavy?-.25:-.195,0,heavy?.22:.144,heavy?.26:.14,heavy?.26:.157,heavy?skin:shade);
+    mass(arm,0,-.046,0,heavy?.29:.183,.224,heavy?.32:.197,heavy?shadow:cloth).section.kind='shoulder';
+    course(arm,0,heavy?-.266:-.198,0,heavy?.22:.144,heavy?.317:.18,heavy?.26:.157,heavy?skin:shade).section.kind='wrist';
     const bare = crawl || heavy || m.role==='patient' || s===m.side;
     mass(fore,0,-.073,0,heavy?.22:.139,.16,heavy?.23:.145,bare?skin:cloth);
-    course(fore,0,heavy?-.275:-.181,0,heavy?.153:.106,heavy?.25:.122,heavy?.18:.116,bare?shadow:shade);
+    course(fore,0,heavy?-.275:-.188,0,heavy?.169:.119,heavy?.27:.155,heavy?.18:.128,bare?shadow:shade).section.kind='wrist';
     box(fore,-s*.027,-.118,.068,.021,.118,.013,bare?pale:light,{rz:-s*.13});
-    course(hand,0,-.048,.004,heavy?.177:.109,heavy?.153:.105,heavy?.13:.081,skin);
+    course(hand,0,-.048,.004,heavy?.177:.109,heavy?.153:.105,heavy?.13:.081,skin).section.kind='palm';
     for (let f=0;f<4;f++) {
       const x=(f-1.5)*(heavy?.044:.025), len=(heavy?.157:.071)+rand()*.024;
       const digit=side+'Finger'+f,base=heavy?-.106:-.082;
@@ -240,8 +241,8 @@ function buildHuman(a) {
     } else {
       course(shin,0,crawl?-.107:-.176,0,.152,crawl?.22:.36,.164,shade);
       course(shin,0,crawl?-.148:-.29,0,.161,crawl?.13:.17,.178,leather);
-      course(foot,0,-.029,.046,.174,.115,.266,black);
-      box(foot,0,-.083,.052,.177,.029,.275,0x33332c);
+      course(foot,0,-.029,.046,.174,.115,.266,black).section.kind='boot';
+      box(foot,0,-.083,.052,.177,.029,.275,0x33332c,{contour:'band'});
       for (let i=0;i<3;i++) box(shin,0,-(crawl?.118:.253)-i*.028,.092,.074,.012,.012,0x817663,{rz:(i%2-.5)*.32});
     }
   }
@@ -265,9 +266,11 @@ function dress(a) {
   const strap = (x,angle,color) => box('torso',x,.167,.147,.046,.355,.022,color,{rz:angle});
   // A garment has a back and a side silhouette as well as a front.
   if (role==='sentry' || m.type==='brute') {
-    course('head',0,.231,-.012,.349,.064,.306,0x68715b,helmet);
+    const shell=m.cells.length;
+    course('head',0,.231,-.012,.349,.064,.306,0x4d594b,helmet);
     course('head',0,.278,-.025,.293,.067,.262,0x535e4d,helmet);
     course('head',0,.319,-.030,.218,.033,.196,0x7d8169,helmet);
+    a.section(shell,'shell',0,.263,-.014,.347,.165,.32);
     for(const s of [-1,1]) box('head',s*.133,.093,.026,.015,.189,.025,leather,{rz:s*.12,gear:1});
     strap(-.107,.3,leather);
     for(const s of [-1,1]) {
@@ -284,7 +287,7 @@ function dress(a) {
       strap(s*.13,s*-.18,0xc1c3ad);
       box('pelvis',s*.082,-.125,.136,.151,.208,.025,0xa6ad9c,{rz:s*.045});
     }
-    box('leftArm',0,-.112,0,.181,.072,.193,0xc0bca5);
+    course('leftArm',0,-.112,0,.185,.072,.199,0xc0bca5);
     box('leftArm',-.092,-.11,0,.008,.045,.019,0x78463b);
     box('leftArm',-.093,-.11,0,.008,.016,.050,0x78463b);
     box('torso',0,.061,-.147,.36,.042,.022,light);
@@ -323,7 +326,7 @@ function dress(a) {
     box('torso',-.079,.223,.165,.072,.042,.01,0xd0c8a8);
   } else {
     course('head',0,.249,-.015,.289,.073,.238,0x5b6670,{gear:1});
-    box('head',0,.22,.118,.239,.02,.114,shade,{gear:1,rx:.05});
+    box('head',0,.22,.118,.239,.02,.114,shade,{gear:1,rx:.05,contour:'band'});
     strap(.103,.35,0x75644f);
     box('torso',-.139,.177,.153,.124,.116,.026,shade);
     box('torso',-.165,.249,.154,.013,.079,.013,buckle);
@@ -426,7 +429,7 @@ function trauma(a) {
 
 function buildMutation({m,box,course,mass}) {
   // The receiver coils fused into one shoulder and pulled the spine off-centre.
-  const wet={finish:.37}, exposed={gore:true,finish:.33};
+  const wet={finish:.37}, exposed={gore:true,finish:.33,contour:'tissue'};
   m.scars.head=[.085,.105,.10,.13];m.scars.rightArm=[.038,-.06,.119,.155];
   m.scars.rightForearm=[.017,-.11,.09,.18];m.scars.torso=[.138,.338,.147,.21];
   mass('torso',.104,.277,-.012,.56,.284,.337,0x807760);
@@ -434,8 +437,8 @@ function buildMutation({m,box,course,mass}) {
   mass('rightArm',.034,-.035,-.006,.324,.241,.31,0x91765e);
   for(let j=0;j<5;j++) {
     const x=.035+j*.063, y=.442+Math.sin(j*.71)*.089;
-    box('torso',x,y,-.073,.059,.151+(j%2)*.048,.079,0xab9f85,{rz:-.18-j*.13});
-    box('torso',x-.01,y+.083,-.074,.032,.054,.041,0xd0bb94,{rz:-.24-j*.13});
+    box('torso',x,y,-.073,.059,.151+(j%2)*.048,.079,0xab9f85,{rz:-.18-j*.13,contour:'tissue'});
+    box('torso',x-.01,y+.083,-.074,.032,.054,.041,0xd0bb94,{rz:-.24-j*.13,contour:'hair'});
     box('torso',.08+j*.031,.239+j*.021,.172,.034,.129,.037,j%2?tendon:muscle,{...exposed,rz:-.44});
   }
   for(let j=0;j<4;j++) {
@@ -455,8 +458,8 @@ function buildMutation({m,box,course,mass}) {
     box('rightForearm',.015+(j-2)*.029,-.298,.082,.017,.18-j*.012,.025,j%2?tendon:muscle,{rz:-.16+j*.045,clean:0x777966,finish:.36});
   }
   for(let j=0;j<3;j++) {
-    box('jaw',-.052+j*.041,-.092,.068,.025,.111-j*.013,.041,tendon,{gore:true,rz:-.11+j*.14});
-    box('head',-.095+j*.031,.03,.135,.026,.058-j*.012,.026,boneWhite,{rz:-.29+j*.09});
+    box('jaw',-.052+j*.041,-.092,.068,.025,.111-j*.013,.041,tendon,{gore:true,rz:-.11+j*.14,contour:'tissue'});
+    box('head',-.095+j*.031,.03,.135,.026,.058-j*.012,.026,boneWhite,{rz:-.29+j*.09,contour:'tooth'});
   }
   for(let j=0;j<5;j++) {
     box('head',.083+j*.009,.104-j*.023,.112,.063,.041,.034,j%2?0x9a8977:0xb8a991,{rz:-.42});
@@ -483,43 +486,42 @@ function buildHound({m,joint,box,course,mass,eye}) {
   course('torso',0,-.013,-.098,.213,.181,.305,dark);
   mass('torso',0,.037,.079,.37,.283,.354,hide);
   course('torso',0,.139,.104,.241,.094,.309,ridge);
-  course('neck',0,.045,.061,.198,.186,.231,hide);
+  course('neck',0,.045,.061,.198,.186,.231,hide).section.kind='throat';
   mass('head',0,.036,.029,.239,.153,.209,hide);
   mass('head',0,-.004,.143,.163,.086,.169,ridge);
   course('head',0,-.014,.227,.115,.054,.077,dark);
-  box('head',0,-.003,.264,.098,.041,.022,0x302e2c,{finish:.28});
-  course('jaw',0,-.033,.095,.132,.061,.211,0x635249);
+  box('head',0,-.003,.264,.098,.041,.022,0x302e2c,{finish:.28,contour:'palm'});
+  course('jaw',0,-.033,.095,.132,.061,.211,0x635249).section.kind='chin';
   box('jaw',0,-.001,.101,.099,.018,.168,0x834e50,{finish:.33,clean:dark});
   for(const s of [-1,1]) {
     const ear=s===m.side?.78:1;
-    box('head',s*.084,.108,-.029,.087,.085,.072,hide,{rz:-s*.33});
-    box('head',s*.104,.157,-.037,.06,.078*ear,.049,hide,{rz:-s*.38});
-    box('head',s*.123,.179+.029*ear,-.044,.032,.053*ear,.029,dark,{rz:-s*.43});
-    box('head',s*.091,.13,.008,.039,.068,.009,0x73564d,{rz:-s*.29});
-    box('head',s*.079,.056,.101,.061,.032,.035,black,{rz:-s*.14});
-    eye('head',s*.082,.058,.12,.033,.017,.017,0xff783e);
+    box('head',s*.088,.125,-.027,.101,.122,.079,hide,{rz:-s*.33,contour:'hair'});
+    box('head',s*.106,.179,-.041,.062,.101*ear,.046,dark,{rz:-s*.39,contour:'hair'});
+    box('head',s*.091,.132,.005,.048,.092,.014,0x73564d,{rz:-s*.29,contour:'hair'});
+    box('head',s*.079,.056,.101,.063,.037,.037,black,{rz:-s*.14,contour:'tissue'});
+    eye('head',s*.082,.058,.12,.033,.017,.017,0xe2a269);
     mass('head',s*.092,-.005,.054,.075,.093,.109,hide);
     for(let j=0;j<3;j++) box('neck',s*(.096+j*.009),.074-j*.034,.032-j*.021,.041,.112,.067,j%2?dark:hide,{rz:s*(.35+j*.11),rx:-.21});
-    box('head',s*.071,-.057,.184,.027,.065,.032,boneWhite,{rz:s*.11,rx:.10});
-    box('head',s*.071,-.09,.18,.015,.025,.021,boneWhite,{rz:s*.16});
-    box('head',s*.085,.079,.088,.075,.019,.059,ridge,{rz:s*.15});
+    box('head',s*.071,-.057,.184,.027,.065,.032,boneWhite,{rz:s*.11,rx:.10,contour:'tooth'});
+    box('head',s*.071,-.09,.18,.015,.025,.021,boneWhite,{rz:s*.16,contour:'tooth'});
+    box('head',s*.085,.079,.088,.075,.019,.059,ridge,{rz:s*.15,contour:'tissue'});
     for(let j=0;j<4;j++) {
       const z=.097+j*.040;
-      box('head',s*(.068-j*.004),-.052,z,.016,j===2?.064:.026,.019,boneWhite);
-      box('jaw',s*.052,-.001,z-.04,.014,.023,.016,boneWhite);
+      box('head',s*(.068-j*.004),-.052,z,.016,j===2?.064:.026,.019,boneWhite,{contour:'tooth'});
+      box('jaw',s*.052,-.001,z-.04,.014,.023,.016,boneWhite,{contour:'tooth',rx:Math.PI});
     }
     const side=s<0?'left':'right';
     const arm=side+'Arm', fore=side+'Forearm', hand=side+'Hand', thigh=side+'Thigh', shin=side+'Shin', foot=side+'Foot';
     joint(arm,'torso',s*.114,0,.092,arm); joint(fore,arm,0,-.277,-.042,arm); joint(hand,fore,0,-.237,.028,arm);
     joint(thigh,'pelvis',s*.099,.003,-.022,side+'Leg'); joint(shin,thigh,0,-.215,.056,side+'Leg'); joint(foot,shin,0,-.242,-.051,side+'Leg');
-    course(arm,0,-.103,-.011,.119,.258,.139,hide);
-    box(arm,0,-.231,-.034,.079,.099,.084,dark,{rx:.13});
-    course(fore,0,-.108,.002,.069,.248,.084,ridge);
+    course(arm,0,-.103,-.011,.119,.258,.139,hide).section.kind='shoulder';
+    box(arm,0,-.231,-.034,.079,.099,.084,dark,{rx:.13,contour:'tissue'});
+    course(fore,0,-.108,.002,.069,.248,.084,ridge).section.kind='wrist';
     mass(thigh,0,-.095,.017,.153,.229,.163,hide);
-    box(shin,0,-.082,-.038,.080,.193,.091,ridge,{rx:.39});
-    box(shin,0,-.189,-.068,.06,.112,.067,dark,{rx:-.15});
+    box(shin,0,-.082,-.038,.080,.193,.091,ridge,{rx:.39,contour:'wrist'});
+    box(shin,0,-.189,-.068,.06,.112,.067,dark,{rx:-.15,contour:'wrist'});
     for(const paw of [hand,foot]){
-      course(paw,0,-.012,.032,.101,.065,.152,dark);
+      course(paw,0,-.012,.032,.101,.065,.152,dark).section.kind='palm';
       for(let f=0;f<3;f++) box(paw,(f-1)*.029,-.036,.106,.018,.021,.035,boneWhite,{rx:.23});
     }
     for(let j=0;j<5;j++){
@@ -533,8 +535,8 @@ function buildHound({m,joint,box,course,mass,eye}) {
   for(let j=0;j<3;j++) box('neck',-.027,-.035-j*.032,.139,.029,.037,.013,steel,{gear:1,rz:(j%2-.5)*.6,finish:.35});
   for(let j=0;j<6;j++) {
     const z=-.22+j*.072, y=.125+.039*Math.sin(j*.6);
-    box('torso',0,y,z,.073,.079,.08,ridge,{rx:-.18});
-    box('torso',0,y+.054,z-.023,.035,.084,.043,boneWhite,{rx:-.52});
+    box('torso',0,y,z,.073,.079,.08,ridge,{rx:-.18,contour:'tissue'});
+    box('torso',0,y+.054,z-.023,.035,.084,.043,boneWhite,{rx:-.52,contour:'hair'});
   }
   box('tail',0,-.055,-.126,.067,.084,.278,hide,{rx:-.39});
   box('tailTip',0,-.051,-.094,.043,.055,.222,ridge,{rx:-.45});

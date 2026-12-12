@@ -53,6 +53,20 @@ function batch(z){
   return mesh;
 }
 
+test('batched wall and trim bounds match the geometry after nonuniform scale and rotation',()=>{
+  const world=Object.assign(Object.create(BunkerWorld.prototype),{root:new THREE.Group(),batches:new Map()});
+  const iron=new THREE.MeshStandardMaterial();
+  world._box(-10,.18,-5,.3,.46,3.8,iron,1,.32);
+  world._box(17.64,1.242,-19.83,4.78,3.52,.89,iron,1,-1.27);
+  world._flushBatches();
+  const [mesh]=world.instances,expected=mesh.boundingBox.clone();
+  mesh.computeBoundingBox();
+  assert.ok(mesh.boundingBox.min.distanceTo(expected.min)<1e-7);
+  assert.ok(mesh.boundingBox.max.distanceTo(expected.max)<1e-7);
+  for(const p of [expected.min,expected.max])assert.ok(mesh.boundingSphere.distanceToPoint(p)<1e-7);
+  mesh.dispose();mesh.geometry.dispose();iron.dispose();
+});
+
 test('fog culling only affects the view layer and respects the actual camera direction',()=>{
   assert.ok(bunkerFog.includes(fogEnd.toFixed(1)));
   const close=batch(-8),far=batch(-fogEnd-2),behind=batch(4),edge=batch(-fogEnd);

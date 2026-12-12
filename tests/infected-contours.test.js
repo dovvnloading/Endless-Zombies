@@ -31,7 +31,8 @@ test('each outer section has one damage state and closed, outward-facing caps',(
 
 test('the physical contour matches the rendered surface even along grazing rays',()=>{
   const shapes=new Set();
-  for(const bone of getAnatomy({type:'shambler',id:5}).bones){
+  const models=[getAnatomy({type:'shambler',id:5,occupation:0}),getAnatomy({type:'shambler',id:8,occupation:3})];
+  for(const bone of models.flatMap(model=>model.bones)){
     for(const {section} of bone.surfaces){
       if(!section)continue;
       const shape=contourFor(section);
@@ -55,6 +56,7 @@ test('the physical contour matches the rendered surface even along grazing rays'
       geometry.dispose();mesh.material.dispose();
     }
   }
+  for(const kind of ['shell','jacket','shoulder','lens'])assert.ok(shapes.has(contourFor({kind})));
 });
 
 test('outer surfaces save vertex uploads across the roster and preserve the eye and pose contracts',()=>{
