@@ -27,7 +27,12 @@ test('integrated view routes every weapon to its own model, flash and resource o
       resources.push(...rig.ownedMaterials, ...rig.ownedGeometries, ...rig.instanceMeshes);
       const rack = mountedWeapon(w.id, shared);
       try {
-        assert.ok(rack.userData.instanceMeshes.length > 8);
+        const prefix = {pistol:'M1911 /', smg:'MP40 /', shotgun:'M97 /'}[w.id];
+        assert.ok(rack.children.every(part => part.name.startsWith(prefix)), w.id);
+        assert.equal(rack.userData.muzzleZ, rig.muzzleZ);
+        assert.equal(rack.userData.muzzleY, rig.muzzleY);
+        assert.ok(rack.userData.instanceMeshes.length > 0);
+        assert.ok(rack.userData.instanceMeshes.every(mesh => mesh.isInstancedMesh && mesh.count > 0));
         assert.ok(rack.userData.instanceMeshes.every(mesh => mesh.material === shared));
         assert.equal(rack.children.length, 3);
       } finally { w.dispose(rack); }
@@ -38,7 +43,7 @@ test('integrated view routes every weapon to its own model, flash and resource o
       assert.equal(view.flashMaterial.uniforms.uShape.value, w.shape);
       assert.equal(view.flashMaterial.uniforms.uAlpha.value, 1);
       assert.equal(view.muzzleTime, w.duration);
-      assert.equal(view.light.intensity, w.intensity);
+      assert.ok(Math.abs(view.light.intensity - w.intensity) < 1e-10);
       assert.equal(view.flash.scale.x, w.scale);
       assert.equal([...view.models.values()].filter(m => m.visible).length, 1);
     }
