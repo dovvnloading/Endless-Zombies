@@ -20,7 +20,7 @@ class Architecture extends BunkerWorld {
   _debris(){}
   _atmosphere(){}
   _indirectLight(){}
-  _mergeStaticMeshes(){}
+  _mergeStaticMeshes(){this.mergedBatches=[];}
   setQuality(){}
 }
 const bunker=new Architecture(new THREE.Scene(),{gore:false});
@@ -50,8 +50,6 @@ bunker.root.traverse(obj=>{
     }
   }else if(geometry.type==='CylinderGeometry'||geometry.type==='BoxGeometry'){
     // A bounding box is a poor fit for a long diagonal strut or cable.
-    const {x,y,z}=obj.scale;
-    if(Math.min(x,y,z)<=0)return;
     const {parameters:p}=geometry;
     if(p.radiusTop<.13||p.width<.12||p.depth<.12)return;
     occupy(bounds.copy(geometry.boundingBox).applyMatrix4(obj.matrixWorld));
