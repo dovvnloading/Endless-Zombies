@@ -479,7 +479,7 @@ export class Simulation {
       else if(type==='explosion')this._recordNoise(detail,'explosion');
       else if(type==='melee')this._recordNoise(this.player,'melee');
       else if(type==='repair')this._recordNoise(detail,'repair');
-      else if(type==='infectedcall')this._recordNoise(detail,'call',detail.enemyId);
+      else if(type==='infectedcall'||type==='routedisturbance')this._recordNoise(detail,'call',detail.enemyId);
     }
     this.onEvent({ ...detail, type });
   }
@@ -1054,6 +1054,7 @@ export class Simulation {
         }
       }
       const pull = enemy.type==='crawler'||crawl ? .82+.44*Math.sin(enemy.stride*2+enemy.phase) : 1;
+      if(this.route?.purge>0&&enemy.x>-8&&enemy.x<2&&Math.abs(enemy.z+52)<1.23)pace*=.36;
       const step = Math.min(length, enemy.speed * (enemy.lameSide && !crawl ? .64 : 1) * (damageModel?limbMovementScale(damageModel,enemy):1) * pull * pace * dt);
       // Keep crowd steering bounded so it cannot overpower pursuit.
       const separationLength = Math.hypot(separationX, separationZ);

@@ -34,7 +34,7 @@ async function play(page){
     await page.keyboard.press('Escape');
     await page.locator('#return-menu').click();
     await page.locator('#menu:not(.hidden)').waitFor();
-    await writeFile(folder+'/frames.txt','Started, paused, resized, resumed, returned to menu.\\n');
+    await writeFile(folder+'/frames.txt','Started, paused, resized, resumed, returned to menu.\n');
   }catch(error){
     console.error((await page.locator('body').innerText()).slice(0,600));
     await frame('Failure');throw error;
@@ -60,7 +60,7 @@ async function inspect(page){
   await page.getByRole('button',{name:'Render High preview'}).click();
   const status=page.locator('output');
   const results=[];
-  const views=district?['Lock','Relay','Intake','Crossing','Theatre','Office','Beds','Isolation','Platform',
+  const views=district?['Lock','Relay','Intake','Steam','Crossing','Theatre','Office','Beds','Isolation','Platform',
     'Coaches','Signal','Tunnel','Court','Mast','Storm','ReturnGate']:
     ['Stores','Sacks','Window','Pier','Roof','Cable','Return','Outlet','Screen','Aisle','Signalman','Contact'];
   for(const name of views){

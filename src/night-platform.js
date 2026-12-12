@@ -2,6 +2,7 @@ import * as THREE from '../vendor/three.module.js';
 import { coaches, luggage } from './district-layout.js';
 import { clockwork, strut, plate } from './receiving-hall.js';
 import { conduit } from './rigging.js';
+import { shadowGlass } from './plant-effects.js';
 
 // A shallow barrel profile, continuous along the length of the car.
 function roof(w,x,z){
@@ -50,22 +51,32 @@ function coach(w,x,z,lit,passing=false){
       const pz=z+(j-3.5)*1.32;
       const luminous=lit&&j%3!==1;
       w._box(px,2.35,pz,.087,.85,1.12,a.iron);
-      w._box(px+s*.053,2.35,pz,.04,.72,1.02,luminous?m.lamp:a.seal,.49+.073*(j%3));
+      if(luminous){
+        const pane=w._mesh(new THREE.PlaneGeometry(1.02,.72),w.coachPane,px+s*.052,2.35,pz);
+        pane.rotation.y=s*Math.PI/2;pane.castShadow=false;
+      }else w._box(px+s*.053,2.35,pz,.04,.72,1.02,a.seal,.71);
       w._box(px+s*.085,2.52,pz,.055,.05,1.04,a.cast);
       w._box(px+s*.032,2.38,pz+.65,.089,1.01,.158,frame);
       w._box(px+s*.023,1.43,pz,.055,.78,.073,a.iron);
-      if(luminous&&(j===2||j===6)){
-        const head=w._mesh(new THREE.SphereGeometry(.17,10,8),a.seal,px+s*.082,2.32,pz-.079);
-        head.scale.set(.26,1.22,1);
-        const body=w._mesh(new THREE.SphereGeometry(.34,10,7),a.seal,px+s*.078,2.01,pz);
-        body.scale.set(.15,.63,1);
+      for(const t of [-1,1]){
+        w._box(px+s*.076,2.35,pz+t*.537,.062,.84,.058,a.oxide);
+        if(!passing)for(const h of [1.16,1.79,2.88])w._box(px+s*.064,h,pz+t*.46,.032,.034,.035,a.brass);
       }
+      w._box(px+s*.072,1.972,pz,.114,.06,1.16,a.oxide);
     }
     for(const h of [.84,1.87,2.875,3.2])w._box(px,h,z,.102,.052,12.41,h===1.87?a.ochre:a.iron);
     const end=z+s*6.14;
     w._box(x,2.05,end,2.97,2.48,.104,frame);
     w._box(x,1.99,end+s*.06,1.16,2.29,.093,a.cast);
-    w._box(x,2.38,end+s*.116,.81,.71,.044,lit?m.lamp:a.seal,.45);
+    w._box(x,2.38,end+s*.116,.81,.71,.044,a.seal);
+    for(const dx of [-.27,0,.27])w._box(x+dx,2.38,end+s*.145,.217,.64,.02,lit?m.lamp:a.iron,.22);
+    for(const h of [.73,1.05,2.88])w._box(x,h,end+s*.12,2.86,.074,.12,a.oxide);
+    for(const t of [-1,1]){
+      w._pipe([x+t*.96,.79,end],[x+t*.96,.79,end+s*.29],.166,a.cast);
+      w._pipe([x+t*.96,.79,end+s*.29],[x+t*.96,.79,end+s*.33],.241,a.worn);
+      conduit(w,[[x+t*1.32,1.93,end+s*.16],[x+t*1.21,1.34,end+s*.19],
+        [x+t*.95,1.04,end+s*.191],[x+t*.49,1.26,end+s*.16]],.027,a.cable);
+    }
     for(const t of [-1,1]){
       w._pipe([x+t*.71,1.32,end+s*.12],[x+t*.71,2.66,end+s*.12],.034,a.brass);
       w._pipe([x+t*.92,1.68,end],[x+t*.92,1.68,end+s*.14],.124,a.cast);
@@ -120,6 +131,7 @@ function canopy(w){
 export function buildPlatform(w){
   const a=w.receiving,m=w.mat;
   canopy(w);
+  w.coachPane=shadowGlass(w,true);
   for(const x of [31,42,57]){
     const len=x===57?79:40;
     for(let z=-42-len/2;z<-42+len/2;z+=.83)

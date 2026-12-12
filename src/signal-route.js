@@ -6,6 +6,7 @@ export const sectors = [
 ];
 export const relaySeconds=7;
 export const broadcastSeconds=20;
+export const departureSeconds=5.6;
 export const spur={z:-30,half:1.43};
 export const exit={z:-15.6,half:1.65};
 export const wardDoors=[-86.37,-68.2];
@@ -43,12 +44,13 @@ export const operations=[
 ];
 
 export function newRoute(){
-  return {stage:0,done:{},hold:0,inside:false,signal:0,alert:0,departure:0,ring:0};
+  return {stage:0,done:{},hold:0,inside:false,signal:0,alert:0,departure:0,ring:0,purge:0,callDelay:0};
 }
 
 export function action(s,route){
   const {done,stage}=route;
   if(s.stage<stage||done[s.id]){
+    if(s.id==='depart'&&stage===s.stage)return {enabled:false,status:'online',prompt:'TRAIN DEPARTING'};
     const running=stage===s.stage&&(s.id==='mast'||s.id==='tune');
     return {enabled:false,status:'online',prompt:running?'SIGNAL ACTIVE':'COMPLETE'};
   }
@@ -63,11 +65,11 @@ export function action(s,route){
 const opened=[
   ['Power restored','Both doors to the transmitter are open.'],
   ['Carrier locked','The pump hall has unsealed.'],
-  ['Pressure released','Enter the vault through either airlock.'],
+  ['Pressure released','Steam slows the dead on the bridge. Enter either airlock.'],
   ['A call from Ward V','Follow the ringing through the east wall.'],
   ['Transfer accepted','Platform VI and the transmitter shortcut are open.'],
   ['Last departure','Both gates to the antenna court are open.'],
-  ['Signal sent','Freight shortcut open. Trauma protection restored. Survive the aftershock.'],
+  ['Signal sent','Freight shortcut open. Trauma protection online. Keep moving.'],
 ];
 const beats={
   tune:'Stay near the carrier while it tunes.',
@@ -76,6 +78,7 @@ const beats={
   call:'An empty bed is calling. Find 117 under the red lamp.',
   tag:'Take the wrist tag to the transfer desk.',
   points:'Line clear. Reach the signal box across the tracks.',
+  depart:'Stay alive until the last carriage clears the gates.',
   mast:'Hold the broadcast during live waves. Leaving the court pauses the signal.',
 };
 
@@ -83,7 +86,7 @@ function complete(sim){
   const r=sim.route;
   const [title,message]=opened[r.stage++];
   r.hold=0;r.inside=false;r.signal=4;
-  if(r.stage===6)r.departure=1;
+  if(r.stage===3)r.purge=9;
   if(r.stage===7){
     sim.player.maxHealth=Math.max(150,sim.player.maxHealth);
     sim.player.health=sim.player.maxHealth;
@@ -99,8 +102,9 @@ export function operate(sim,id){
   if(id==='power'){if(r.stage===0)complete(sim);return;}
   if(id==='playback'){if(r.stage===3)complete(sim);return;}
   r.done[id]=true;
+  if(id==='depart')sim._emit('departure');
   r.alert=8;
-  if(id==='admit'||id==='depart'||(r.stage===2&&r.done.feed&&r.done.bleed)){
+  if(id==='admit'||(r.stage===2&&r.done.feed&&r.done.bleed)){
     complete(sim);
     return;
   }
@@ -122,7 +126,18 @@ export function advanceRoute(sim,dt){
       r.ring=d<14?4.8:7;
     }
   }
-  if(r.departure>0)r.departure=Math.min(10,r.departure+dt);
+  r.purge=Math.max(0,r.purge-dt);
+  if(r.done.depart&&r.departure<9){
+    r.departure=Math.min(9,r.departure+dt);
+    if(r.stage===5&&r.departure+1e-8>=departureSeconds)complete(sim);
+  }
+  if(sim.phase==='wave'&&alarmSector(r)===sectorAt(sim.player.x,sim.player.z)){
+    r.callDelay-=dt;
+    if(r.callDelay<=0){
+      sim._emit('routedisturbance',{x:sim.player.x,z:sim.player.z});
+      r.callDelay=1.75;
+    }
+  }
   const tuning=r.stage===1&&r.done.tune, sending=r.stage===6&&r.done.mast;
   if(!tuning&&!sending)return;
   const p=sim.player;
@@ -167,7 +182,9 @@ export function objective(sim){
     }
     case 4:id=done.tag?'admit':done.call?'tag':'call';
       title=done.tag?'Deliver tag 117':done.call?'Find bed 117':'Answer night office';break;
-    case 5:id=done.points?'depart':'points';title=done.points?'Dispatch the train':'Throw west points';break;
+    case 5:id=done.points?'depart':'points';title=done.points?'Dispatch the train':'Throw west points';
+      if(done.depart){title='Train departing';progress=r.departure/departureSeconds;}
+      break;
     case 6:id='mast';title='Start distress call';
       if(done.mast){
         progress=hold/broadcastSeconds;

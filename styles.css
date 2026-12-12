@@ -532,11 +532,22 @@ body[data-mode="paused"] #hud { visibility: hidden; }
 .survey-sheet div span:first-child { color:var(--ready); }
 .survey-sheet div span:nth-child(2) { color:var(--amber); }
 #survey { width:100%; height:auto; margin: 7px 0; display: block; }
-@media (max-width: 735px) {
+@media (max-width: 735px) and (min-height: 501px), (max-width: 589px) {
   #pause-screen .comms-panel { display: grid; grid-template-columns: 1fr; width:min(100%,470px); padding: 16px; }
   .survey-sheet { grid-area: auto; }
   #pause-screen .panel-art { min-height: 72px; padding: 12px; }
   #pause-screen .panel-art h2 { font-size: 26px; }
+}
+@media (max-height: 500px) and (min-width: 590px) {
+  #pause-screen .comms-panel { padding: 14px; grid-template-columns: minmax(260px,.86fr) minmax(0,1fr); gap: 7px 12px; }
+  #pause-screen .panel-art { min-height: 72px; padding: 12px; }
+  #pause-screen .panel-art h2 { font-size: 26px; }
+  #pause-screen .panel-footer { gap: 5px; flex-wrap: wrap; }
+  #pause-screen .pause-hint { display:none; }
+  #pause-screen .button-pair { gap: 4px; }
+  #pause-screen .secondary-button { padding: 4px; font-size: 11px; }
+  .survey-sheet { padding: 6px; font-size: 10px; }
+  .survey-sheet div { font-size: 8px; }
 }
 @media (max-height: 500px), (max-width: 620px) {
   #route-status:not([hidden]) { font-size: 9px; padding: 2px 0; gap: 5px; }

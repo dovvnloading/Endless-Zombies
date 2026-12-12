@@ -1,7 +1,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { operations } from './signal-route.js';
 import { cabinet } from './district-layout.js';
-import { disc, rim, clockwork, plate } from './receiving-hall.js';
+import { disc, rim, plate } from './receiving-hall.js';
 import { conduit } from './rigging.js';
 
 const locks=[
@@ -18,6 +18,7 @@ const locks=[
 // Their instanced ribs travel together and never cast stale baked shadows.
 export function buildShutters(w){
   const root=w.root,a=w.receiving,m=w.mat;
+  const frames=new Map();
   w.leaves=[];
   for(const d of w.doors){
     const {x,z,side,height:h,width:b}=d;
@@ -49,8 +50,7 @@ export function buildShutters(w){
     w._flushBatches();
     group.traverse(o=>{o.userData.dynamic=true;o.castShadow=false;});
     w.root=root;root.add(group);
-    const frames=new Map();
-    // Keep frame cells away from the next shutter's private batch.
+    // Frame cells stay out of the next shutter's private batch.
     const cells=w.batches;
     w.batches=frames;
     for(const s of [-1,1]){
@@ -64,16 +64,12 @@ export function buildShutters(w){
       w._sign(title,side&&d.unlock===5?'SERVICE TUNNEL':'KALTVAR  /  RELIEF LINE',px,h+.55,pz,b-.25,.64,angle+(dir<0?Math.PI:0),{style:'wayfinding'});
     }
     w.batches=cells;
-    for(const [material,list] of frames){
-      const batch=w.doorFrames.get(material)||[];
-      batch.push(...list);w.doorFrames.set(material,batch);
-    }
-    const [lx,lz]=at(0,dir*.35);
+    const [lx,lz]=at(0,dir*.57);
     const light=w._mesh(new THREE.BoxGeometry(b*.43,.06,.085),m.orange,lx,h-.10,lz);
     light.rotation.y=angle;light.castShadow=false;light.userData.dynamic=true;
     w.leaves.push({d,group,light,travel:0});
   }
-  w.batches=w.doorFrames;
+  w.batches=frames;
   w._flushBatches();
 }
 
@@ -116,7 +112,7 @@ function control(w,s){
     conduit(w,[at(-.54,1.69,.26),at(-.68,1.35,.47),at(-.62,.98,.5),at(-.44,.89,.52),at(-.36,1.39,.27)],.018,a.cable);
     rim(w,...at(-.21,1.46,.41),.132,.021,a.brass,20);
     for(let k=0;k<10;k++)discAt(-.21+.095*Math.sin(k*.63),1.46+.095*Math.cos(k*.63),.407,.019,.02,a.dial);
-  }else if(s.id==='tag'||s.id==='admit'){
+  }else if(s.id==='admit'){
     plate(w,...at(-.19,1.683,.025),.79,.63,'photograph',yaw);
     box(-.19,1.32,.17,.48,.02,.24,a.dial);
     box(-.14,1.34,.19,.31,.016,.036,m.red);
@@ -134,8 +130,55 @@ function control(w,s){
   }
 }
 
+// A short-lived pressure discharge under the grated crossing. A single
+// instance buffer is reused each run and stays hidden in the dry state.
+function purgeJets(w){
+  const positions=[],uv=[],index=[];
+  for(let i=0;i<112;i++){
+    const x=(i%8+.5)*1.25-8,z=i%2?-51.15:-52.85;
+    for(const [u,v] of [[0,0],[1,0],[1,1],[0,1]]){
+      positions.push(x,i,z);uv.push(u,v);
+    }
+    const n=4*i;
+    index.push(n,n+1,n+2,n,n+2,n+3);
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setIndex(index);
+  g.boundingSphere=new THREE.Sphere(new THREE.Vector3(-3,.87,-52),6.2);
+  const steam=new THREE.ShaderMaterial({
+    transparent:true,depthWrite:false,
+    uniforms:{seconds:w.air?.time||{value:0},pressure:{value:0}},
+    vertexShader:`
+      uniform float seconds;
+      varying vec2 st;
+      varying float alpha;
+      void main(){
+        float k=position.y;
+        float t=fract(seconds*(.71+.09*cos(k))+k*.618);
+        vec3 p=vec3(position.x+sin(k)*t*.3,.12+t*1.62,position.z+sin(12.*k)*t*.46);
+        st=uv*2.-1.;
+        vec4 view=modelViewMatrix*vec4(p,1.);
+        view.xy+=st*vec2(.11+.77*t,.26+.72*t);
+        alpha=.14*(1.-t)*smoothstep(0.,.11,t)*smoothstep(.25,1.4,-view.z);
+        gl_Position=projectionMatrix*view;
+      }`,
+    fragmentShader:`
+      varying vec2 st;
+      varying float alpha;
+      uniform float pressure;
+      void main(){
+        float density=1.-smoothstep(.07,1.,dot(st,st));
+        gl_FragColor=vec4(.39,.55,.58,density*alpha*pressure);
+      }`
+  });
+  const jet=w._mesh(g,steam,0,0,0);
+  jet.userData.dynamic=true;jet.castShadow=jet.receiveShadow=jet.visible=false;
+  w.purgeJets=jet;
+}
 export function plantControls(w){
-  for(const s of operations)control(w,s);
+  purgeJets(w);
+  for(const s of operations)if(s.id!=='tag')control(w,s);
   const a=w.receiving,m=w.mat;
   // Repeated yellow station numbers and the lit run of cable tie the side
   // tunnel back to the original transmitter's inspection staging.
@@ -150,5 +193,4 @@ export function plantControls(w){
   for(const z of [-30.96,-30.76,-29.12])w._pipe([8.6,2.87,z],[18.8,2.87,z],.079,a.oxide);
   for(const z of [-31.29,-28.71])w._box(13.6,1.19,z,9.6,.065,.074,a.ochre);
   w._sign('SENDEHALLE II','SHORTCUT  /  TRANSMITTER',18.79,3.57,-30,2.7,.59,Math.PI/2,{style:'wayfinding'});
-  clockwork(w,0,4.92,-22.5,.53,true,1.6);
 }

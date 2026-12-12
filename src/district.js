@@ -1,5 +1,6 @@
 import * as THREE from '../vendor/three.module.js';
 import { buildWard } from './isolation.js';
+import { reliefTraces } from './relief-traces.js';
 import { buildPlatform } from './night-platform.js';
 import { buildCourt } from './antenna-court.js';
 import { buildShutters,plantControls } from './district-machinery.js';
@@ -38,7 +39,6 @@ export function assembleDistrict(w){
   bunker.add(w.relief);
   w.doors=districtLayout(w);
   w._flushBatches(w.decalReceivers);
-  w.doorFrames=new Map();
   buildShutters(w);
   plantControls(w);
   w._flushBatches(w.decalReceivers);
@@ -58,7 +58,7 @@ export function assembleDistrict(w){
       }
     }
   }
-  buildEnvironmentLayer(w,buildWard,buildPlatform,buildCourt);
+  buildEnvironmentLayer(w,buildWard,buildPlatform,buildCourt,reliefTraces);
   w._flushBatches(w.decalReceivers);
   w._mergeStaticMeshes();
   w.root=bunker;
@@ -75,17 +75,26 @@ export function assembleDistrict(w){
 export function updateDistrict(w,dt,x,z,route,reduced){
   if(!w.leaves)return;
   const stage=route?.stage??0;
+  const purge=route?.purge||0;
+  w.purgeJets.visible=purge>0;
+  if(purge>0){
+    w.purgeJets.material.uniforms.pressure.value=Math.min(1,purge*1.3);
+    w.purgeJets.geometry.setDrawRange(0,w.quality==='low'?336:672);
+  }
+  w.visibility.stage=stage;
   for(const leaf of w.leaves){
     const {group,d,light}=leaf;
     const open=stage>=d.unlock;
-    const nearby=Math.abs(x-d.x)<41&&Math.abs(z-d.z)<43;
+    // Shutters beyond a locked room are completely hidden by its walls.
+    const access=d.unlock===7||d.side&&d.unlock===5?0:d.unlock-1;
+    const nearby=stage>=access&&Math.abs(x-d.x)<46&&Math.abs(z-d.z)<46;
     if(!open||!nearby||reduced||!dt)leaf.travel=open?1:0;
     else if(leaf.travel<1)leaf.travel=Math.min(1,leaf.travel+dt*1.65);
     group.position.y=(d.height+.1)*leaf.travel;
     group.visible=nearby&&leaf.travel<1;
     light.visible=nearby;light.material=open?w.mat.green:w.mat.orange;
   }
-  w.eastGroup.visible=stage>=4&&x>-17;
+  w.eastGroup.visible=stage>=4&&x>-17.6;
   if(!w.eastGroup.visible)return;
   const signal=route?.done.mast;
   const sending=signal&&stage===6,live=stage===7;
@@ -95,11 +104,17 @@ export function updateDistrict(w,dt,x,z,route,reduced){
   for(let j=0;j<w.mastPips.length;j++)
     w.mastPips[j].material=progress*10>=j+1?w.mat.green:w.receiving.seal;
   w.beacon.material=live?w.mat.green:sending?w.mat.lamp:w.mat.orange;
+  for(const mesh of w.wristTag)mesh.visible=!route.done.tag;
   const call=stage===4&&route.done.call&&!route.done.tag;
-  w.bedLight.material=call?w.mat.orange:w.mat.red;
-  const travel=Math.max(0,(route?.departure||0)-1);
+  w.bedLight.material=call?w.callLamp:w.mat.red;
+  if(w.callActive!==call){
+    w.callActive=call;
+    w.wardTubes[0].color.copy(w.mat.lamp.color).multiplyScalar(call?.024:1);
+    w.wardTubes[1].color.copy(w.mat.coldGlass.color).multiplyScalar(call?.014:1);
+  }
+  const travel=route?.departure||0;
   w.departure.visible=z<-7&&z>-78&&x>14&&travel<8.5;
-  w.departure.position.z=reduced&&stage>=6?80:travel*travel*1.10;
+  w.departure.position.z=reduced?(stage>=6?80:0):travel*travel*1.10;
   if(w.lightZone==='ward'){
     const rig=w.pumpLightPairs;
     rig[2].light.color.setHex(call?0xf12a18:0xf68750);

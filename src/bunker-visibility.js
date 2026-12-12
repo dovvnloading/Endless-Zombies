@@ -60,6 +60,14 @@ export class BunkerVisibility {
   }
   visible(bounds){
     if(!this.frustum.intersectsBox(bounds))return false;
+    // Keep sky silhouettes and threshold frames. Interior batches are
+    // unnecessary until a door opens onto that part of the relief line.
+    if(this.stage!==undefined&&bounds.max.y<8.6){
+      if(this.stage<4&&this.eye.x<17.7&&bounds.min.x>18.71)return false;
+      if(this.stage<3&&this.eye.z>-63&&bounds.max.z<-63.68)return false;
+      if(this.stage<2&&this.eye.z>-40&&bounds.max.z<-40.68)return false;
+      if(this.stage<1&&this.eye.z>-22&&bounds.max.z<-22.65)return false;
+    }
     for(const wall of this.walls)if(blockedByWall(this.eye,bounds,wall))return false;
     return true;
   }

@@ -791,14 +791,18 @@ export class AudioEngine {
       case 'sectoropen': {
         this._noise({kind:'brown',frequency:410,endFrequency:89,volume:.11,duration:.74,attack:.06,wet:.56});
         this._noise({type:'bandpass',frequency:640,endFrequency:224,volume:.095,duration:.19,delay:.57,wet:.71});
-        if(event.stage===6){
-          // Steam whistle and wheel joints speed up with the departing train.
-          for(const frequency of [213,263,318])this._tone(frequency,{end:frequency*.92,type:'triangle',volume:.036,attack:.33,duration:2.8,pan:.47,wet:.83});
-          for(let i=0;i<9;i++)this._noise({type:'bandpass',frequency:370,endFrequency:190,volume:.048-i*.003,delay:Math.sqrt(i)*1.9,duration:.28,pan:.38,wet:.4});
-        }else if(event.stage===7){
+        if(event.stage===3)this._noise({kind:'pink',type:'bandpass',frequency:1970,endFrequency:450,
+          volume:.10,attack:.13,duration:3.3,wet:.69});
+        if(event.stage===7){
           for(const [i,frequency] of [392,523,659,784].entries())
             this._tone(frequency,{type:'triangle',volume:.043,delay:i*.34,attack:.05,duration:1.55,wet:.82});
         }
+        break;
+      }
+      case 'departure': {
+          // Steam whistle and wheel joints speed up with the departing train.
+          for(const frequency of [213,263,318])this._tone(frequency,{end:frequency*.92,type:'triangle',volume:.036,attack:.33,duration:2.8,pan:.47,wet:.83});
+          for(let i=0;i<9;i++)this._noise({type:'bandpass',frequency:370,endFrequency:190,volume:.048-i*.003,delay:Math.sqrt(i)*1.9,duration:.28,pan:.38,wet:.4});
         break;
       }
       case 'wardensignal': {

@@ -62,11 +62,12 @@ export function kiln(w){
 // Frosted safety glass in the bricked-up service passages. All four
 // lights share one opaque draw. The outline is projected behind the wire
 // grid, so a sidestep moves the visitor relative to the window bars.
-export function serviceWindows(w) {
+export function shadowGlass(w,carriage=false) {
   const material=new THREE.MeshBasicMaterial({color:0xffffff});
+  if(carriage)material.defines={CARRIAGE_PANE:1};
   const mist=turbulence();
   material.onBeforeCompile=shader=>{
-    shader.uniforms.seconds=w.air.time;
+    shader.uniforms.seconds=w.air?.time||{value:0};
     shader.uniforms.mist={value:mist};
     shader.vertexShader='varying vec2 paneUv; varying vec3 panePoint;\n'+shader.vertexShader
       .replace('#include <begin_vertex>',`#include <begin_vertex>
@@ -105,7 +106,11 @@ export function serviceWindows(w) {
         return min(smoothstep(-blur,blur,outline),smoothstep(-.014,.012,fingers));
       }
     `+shader.fragmentShader.replace('#include <color_fragment>',`
-      vec2 pane=(paneUv-.5)*vec2(3.59,2.23);
+      #ifdef CARRIAGE_PANE
+        vec2 pane=(paneUv-.5)*vec2(1.02,.72);
+      #else
+        vec2 pane=(paneUv-.5)*vec2(3.59,2.23);
+      #endif
       vec2 p=pane+panePoint.xz;
       float dirt=haze(p*3.)*.46+haze(p*15.)*.34+haze(p*67.)*.2;
       float t=seconds+panePoint.x*.71;
@@ -113,6 +118,14 @@ export function serviceWindows(w) {
       float trail=haze(p*vec2(85.,2.)+vec2(0.,seconds*.21));
       float bloom=smoothstep(0.,.45,1.-max(abs(paneUv.x-.5),abs(paneUv.y-.5))*2.);
       float shade=1.;
+      #ifdef CARRIAGE_PANE
+        // Backlit gauze keeps the figure entirely behind the window lip.
+        vec3 eye=cameraPosition-panePoint;
+        vec2 local=pane+vec2(eye.z*sign(eye.x),-eye.y)*.102/max(1.,abs(eye.x));
+        local.y+=.122;local.x+=.14+.067*sin(t*.64);
+        float passenger=visitor(local+.073*(dirt-.5),t,.019+.046*streaks);
+        shade=mix(.052+.21*dirt,1.,passenger);
+      #else
       if(panePoint.x*panePoint.z<0.){
         vec3 eye=cameraPosition-panePoint;
         vec2 parallax=vec2(-sign(panePoint.x)*eye.z,-eye.y)*.26/max(1.,abs(eye.x));
@@ -121,15 +134,27 @@ export function serviceWindows(w) {
         shade=visitor(local,t,.035+.13*away);
         shade=mix(shade,1.,.055+away*.67);
       }
+      #endif
       vec2 pitch=vec2(pane.x+pane.y,pane.x-pane.y)*13.;
       vec2 wire=abs(fract(pitch)-.5)/max(fwidth(pitch),vec2(.001));
       float screen=1.-.44*(1.-smoothstep(.07,.71,min(wire.x,wire.y)))
         *(1.-smoothstep(.17,.72,fwidth(pitch.x)));
       float bleed=.25+.36*streaks+.66*dirt+.18*trail;
       vec3 tint=panePoint.z<0.?vec3(.101,.217,.282):vec3(.26,.141,.056);
-      diffuseColor.rgb=tint*(.08+bloom)*bleed*screen*(.083+shade*.917);
+      #ifdef CARRIAGE_PANE
+        tint=vec3(.54,.287,.115);
+        float blind=smoothstep(.67,.69,paneUv.y);
+        diffuseColor.rgb=tint*(.13+.77*bloom)*bleed*(.16+.84*shade)*(1.-blind*.58);
+      #else
+        diffuseColor.rgb=tint*(.08+bloom)*bleed*screen*(.083+shade*.917);
+      #endif
     `);
   };
+  return material;
+}
+
+export function serviceWindows(w) {
+  const material=shadowGlass(w);
   for(const side of [-1,1])for(const z of [-8.25,7]){
     const pane=w._mesh(new THREE.PlaneGeometry(3.59,2.23),material,side*17.873,2.57,z);
     pane.rotation.y=-side*Math.PI/2;

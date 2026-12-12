@@ -17,7 +17,7 @@ button[aria-pressed=true] { color:#ffc16e }
 const district=location.search.includes('district');
 const views=district?[
   ['Lock',1,-15,0,-22,2.35,0],['Relay',.7,-24.5,0,-29.4,1.84,1],
-  ['Intake',-10.5,-43,-12,-48,1.7,2],['Crossing',12.22,-84.2,20.7,-86.8,2,4],
+  ['Intake',-10.5,-43,-12,-48,1.7,2],['Steam',4.5,-51.61,-7,-52,.87,3],['Crossing',12.22,-84.2,20.7,-86.8,2,4],
   ['Theatre',37,-71,36,-81,2.5,4],['Office',32.53,-82.42,31,-87.16,1.59,4],
   ['Beds',20.83,-86.32,24,-91,1.28,4],['Isolation',45.6,-91.83,47,-97,1.69,4],
   ['Platform',26.8,-61.39,33,-46,2.98,5],['Coaches',36,-47.5,32,-53,1.79,5],
@@ -80,8 +80,10 @@ try{
       power=stage>0;
       sim.route.done={call:name==='Isolation',mast:name==='Mast'};
       sim.route.hold=name==='Mast'?13:0;
+      sim.route.purge=name==='Steam'?5:0;
       sim.route.departure=stage>5?10:0;
     }
+    if(!district&&name!=='Contact')sim.route.stage=z<-63?3:z<-40?2:z<-22?1:0;
     camera.position.set(x,sim.player.y,z);camera.lookAt(tx,ty,tz);
     world.illuminate(lamp,torch,false);
     if(name==='Contact'&&sim.round<1){

@@ -34,6 +34,7 @@ function tower(w){
   const beacon=w._mesh(new THREE.SphereGeometry(.29,14,10),m.orange,36,27.58,0);
   w._pipe([36,25.85,0],[36,27.5,0],.091,a.iron);
   w._box(36,7.64,0,5.63,.16,5.6,a.tread);
+  for(const x of [34.46,37.54])w._pipe([x,7.59,2.69],[x,5.5,3.48],.056,a.iron);
   for(const dx of [-2.63,2.63])for(const dz of [-2.63,2.63]){
     w._pipe([36+dx,4.29,dz],[36+dx,7.64,dz],.043,a.cable);
     w._mesh(new THREE.ConeGeometry(.414,.33,16),a.enamel,36+dx,4.25,dz);
@@ -51,12 +52,12 @@ function tower(w){
   }
   w.mastPips=[];
   for(let i=0;i<10;i++){
-    const mesh=w._mesh(new THREE.BoxGeometry(.31,.111,.16),a.seal,34.29+i*.38,5.78,2.98);
+    const mesh=w._mesh(new THREE.BoxGeometry(.31,.111,.16),a.seal,34.29+i*.38,5.59,3.59);
     mesh.castShadow=false;mesh.userData.dynamic=true;w.mastPips.push(mesh);
   }
-  w._box(36,5.78,2.88,4.04,.25,.13,a.cast);
-  w._sign('NOTRUF   VII','HOLD THE COURT   /   STAY IN THE RING',36,6.66,2.67,3.47,.85,0,{style:'warning'});
-  w._box(36,6.66,2.59,3.64,.97,.13,a.oxide);
+  w._box(36,5.59,3.49,4.04,.25,.13,a.cast);
+  w._sign('NOTRUF   VII','HOLD THE COURT   /   STAY IN THE RING',36,6.36,3.59,3.47,.85,0,{style:'warning'});
+  w._box(36,6.36,3.51,3.64,.97,.13,a.oxide);
   beacon.userData.dynamic=true;w.beacon=beacon;
 }
 
@@ -138,9 +139,9 @@ export function buildCourt(w){
         float speed=9.+2.*sin(position.z*36.);
         float y=mod(position.y-seconds*speed,14.);
         float tail=mod(float(gl_VertexID),2.);
-        vec3 p=vec3(position.x+.13*y,y,position.z)+vec3(.056,.40,.01)*tail;
+        vec3 p=vec3(position.x+.13*y,y,position.z)+vec3(.037,.253,.007)*tail;
         vec4 view=modelViewMatrix*vec4(p,1.);
-        opacity=.29*(1.-tail*.96)*(1.-smoothstep(9.,28.,-view.z))*smoothstep(0.,2.,-view.z);
+        opacity=.18*(1.-tail*.96)*(1.-smoothstep(9.,28.,-view.z))*smoothstep(0.,2.,-view.z);
         gl_Position=projectionMatrix*view;
       }`,
     fragmentShader:`varying float opacity;

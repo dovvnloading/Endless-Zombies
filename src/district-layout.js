@@ -59,6 +59,8 @@ export function districtLayout(w,{open=false}={}){
   w._coverBox(13.6,-.155,spur.z,10.2,.38,2*spur.half,m.floor);
   w._coverBox(13.6,3.34,spur.z,10.2,.36,2*spur.half+.72,a.iron);
   for(const side of [-1,1])solid(13.6,spur.z+side*(spur.half+.18),10.2,.36,3.3,m.masonry);
+  // The two jambs of the old exhaust gallery now face the court.
+  for(let i=0;i<6;i++)w._solid(19.08,-9.1+i*5.21,.57,.8,9,0,true);
   // Outside of the original structure is visible from the antenna court.
   for(const [p,q] of [[-22,lo],[hi,21.4]])w._box(18.65,4.5,(p+q)/2,.12,9,q-p,m.masonry);
 
@@ -69,7 +71,9 @@ export function districtLayout(w,{open=false}={}){
   }
   for(const x of [24,48])for(const z of [-91,-84,-76])w._solid(x,z,2.55,1.17,1.15,0,true);
   solid(36,-94,6,.28,3.3,a.enamel);
-  solid(36,-80.7,2.4,1,.93,a.cast);
+  w._solid(36,-80.7,2.4,1,1.15,0,true);
+  w._boxSurface(36,1.02,-80.7,2.51,.21,1.08,0,'steel');
+  solid(36,-80.7,.61,.58,.94,a.enamel);
   for(const x of [32.5,39.5])solid(x,-74.2,3.85,.34,2.35,a.enamel);
   // Rail depot. Two stationary coaches, platform islands and luggage bays.
   for(const [x,z] of coaches)w._solid(x,z,3.1,12.4,3.8,0,true);
@@ -82,6 +86,10 @@ export function districtLayout(w,{open=false}={}){
   for(const [x,z] of screens)solid(x,z,6.2,.64,1.43,m.concrete);
   for(const s of operations){
     const {x,z,wide}=cabinet(s);
+    if(s.id==='tag'){
+      w._solid(x,z,2.55,1.17,1.15,0,true);
+      continue;
+    }
     const dx=wide?1.74:.74,dz=wide?.74:1.74;
     solid(x,z,dx,dz,1.26,a.cast);
   }

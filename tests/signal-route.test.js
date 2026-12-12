@@ -70,6 +70,11 @@ test('follow the HUD route from spawn through every station and back, with pause
     assert.equal(objective(sim).id,id);
     assert.equal(sim.interact().ok,true,id);
     assert.equal(sim.interact().ok,false,'duplicate '+id);
+    if(id==='depart'){
+      tick(sim,3);assert.equal(sim.route.stage,5);
+      assert.equal(guide.path(sim,'mast'),null);
+      tick(sim,2.6);assert.equal(sim.route.stage,6);
+    }
     if(id==='tune'){
       tick(sim,2);sim.pause(true);
       const saved=sim.route.hold;

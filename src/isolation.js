@@ -1,6 +1,8 @@
 // The relief ward. Its operating lamp still points at an empty table.
 import * as THREE from '../vendor/three.module.js';
 import { curtain,conduit } from './rigging.js';
+import { operations } from './signal-route.js';
+import { cabinet } from './district-layout.js';
 import { plate,clockwork,sheet,disc,rim } from './receiving-hall.js';
 
 function linen(w,x,z,occupied,phase){
@@ -64,6 +66,9 @@ function cot(w,x,z,i){
 
 function theatre(w){
   const a=w.receiving,m=w.mat,x=36,z=-80.7;
+  w._box(x,.17,z,1.92,.22,.94,a.cast);
+  for(let i=0;i<4;i++)w._box(x,.35+i*.14,z,.79,.064,.72,a.worn);
+  for(const dx of [-.86,.86])for(const dz of [-.41,.41])rim(w,x+dx,.14,z+dz,.102,.034,a.seal,12);
   w._box(x,.98,z,2.51,.12,1.08,m.porcelain);
   w._box(x,1.06,z,2.28,.09,.92,a.seal);
   w._box(x,1.116,z,.38,.02,.95,a.oxide);
@@ -125,6 +130,26 @@ export function buildWard(w){
     if(j!==1&&j!==5)curtain(w,x-.3,3.08,z-.82,3.85,2.81,0,a.cloth,j);
     for(const dx of [-1.85,1.85])w._pipe([x+dx-.3,3.11,z-.82],[x+dx-.3,6.68,z-.82],.022,a.iron);
   }
+  const tag=operations.find(s=>s.id==='tag');
+  const bed=cabinet(tag);
+  cot(w,bed.x,bed.z,6);
+  curtain(w,47.2,3.67,-98.24,5.2,3.18,0,a.cloth,54);
+  for(const dx of [-2.6,2.6])w._pipe([47.2+dx,3.72,-98.24],[47.2+dx,6.7,-98.24],.019,a.cable);
+  w._box(47,2.745,-97.3,2.72,.84,.092,a.oxide);
+  w._stationMarker(tag,47,2.745,-97.233);
+  for(const dx of [-1.1,1.1])w._pipe([47+dx,3.12,-97.31],[47+dx,6.65,-97.31],.015,a.iron);
+  const band=w._mesh(new THREE.TorusGeometry(.105,.029,6,18),m.bone,47.2,.994,-96.91);
+  band.rotation.x=Math.PI/2;
+  const label=w._mesh(new THREE.BoxGeometry(.14,.062,.034),m.red,47.16,1,-96.808);
+  band.userData.dynamic=label.userData.dynamic=true;
+  band.castShadow=label.castShadow=false;
+  w.wristTag=[band,label];
+  const file=w._mesh(new THREE.BoxGeometry(.55,.016,.4),a.timber,46.84,.974,-97.32);
+  file.rotation.y=.19;
+  plate(w,46.91,1.22,-97.65,.364,.45,'photograph');
+  w._box(46.91,1.22,-97.681,.39,.48,.051,a.timber);
+  w.callLamp=new THREE.MeshBasicMaterial({color:0xff2710,toneMapped:false});
+  w.wardTubes=[m.lamp.clone(),m.coldGlass.clone()];
   for(let i=0;i<6;i++){
     const z=-66.7-6.71*i;
     w._box(36,6.24,z,36,.42,.32,a.oxide);
@@ -134,7 +159,7 @@ export function buildWard(w){
       for(const s of [-1,1]){
         w._pipe([x+s*.93,4.89,z],[x+s*.93,6,z],.018,a.iron);
         w._pipe([x-1.09,4.715,z+s*.114],[x+1.09,4.715,z+s*.114],.044,
-          (x+i)%4===0?a.seal:i%2?m.lamp:m.coldGlass);
+          (x+i)%4===0?a.seal:w.wardTubes[i%2]);
       }
     }
   }
@@ -151,7 +176,7 @@ export function buildWard(w){
     w._sign(s<0?'NIGHT OFFICE':'ISOLATION 117',s<0?'RING ONCE':'RED LAMP',36+s*3.5,2.54,-74.417,3.5,.39,Math.PI,{style:'archive'});
   }
   // Torn call lead from the bedside crosses the sterile threshold.
-  conduit(w,[[47.8,1.97,-97.35],[48.2,1.23,-97.1],[48.43,.12,-96.8],[48,.064,-95.9],
+  conduit(w,[[48.11,1,-97.35],[48.26,.76,-97.1],[48.43,.12,-96.8],[48,.064,-95.9],
     [46.8,.061,-95.09],[45.2,.06,-95.4],[44.7,.061,-94.5],[44.4,.065,-93.6]],.025,a.cable,25);
   theatre(w);
   const lamp=w._mesh(new THREE.SphereGeometry(.21,14,10),m.red,47,3.41,-97.23);

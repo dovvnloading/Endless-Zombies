@@ -3,7 +3,7 @@ import { conduit } from './rigging.js';
 import { disc } from './receiving-hall.js';
 
 // Indexed cloth strips, in local coordinates for sector batching.
-function fabric(cols,rows,point){
+export function fabric(cols,rows,point){
   const pos=[],uv=[],idx=[],colors=[];
   for(let j=0;j<=rows;j++)for(let i=0;i<=cols;i++){
     const [x,y,z,u,v,shade]=point(i/cols,j/rows);
@@ -142,7 +142,7 @@ export function transcriptionSpill(w){
 
 // A soaked evacuation blanket hanging over a rail, folded down both
 // sides. Two separated folds leave a very different silhouette end-on.
-function blanket(w,x,y,z,length,width,phase){
+export function blanket(w,x,y,z,length,width,phase){
   const shape=fabric(30,26,(u,t)=>{
     const a=2*t-1,h=Math.abs(a);
     const fold=.054*Math.sin(u*26+h*3.5+phase)+.024*Math.sin(u*49-h*2+phase);

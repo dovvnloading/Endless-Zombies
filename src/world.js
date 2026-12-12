@@ -669,7 +669,7 @@ export class BunkerWorld {
       }
     }
     // Exterior silhouettes catch the moon through the missing roof.
-    for (const [x, z, h] of [[-23, -17, 16], [-22, 8, 13], [21, -24, 18], [24, 11, 14]]) {
+    for (const [x, z, h] of [[-23, -17, 16], [-22, 8, 13], [58, -19, 18], [34, 25, 14]]) {
       this._box(x, h / 2, z, 2.5, h, 3.0, m.grime, 0.5);
       this._box(x, h - 0.5, z, 3.1, 0.6, 3.7, m.concrete, 0.4);
     }
