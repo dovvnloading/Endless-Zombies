@@ -62,10 +62,11 @@ console.log('Occupied probes',solid.reduce((a,b)=>a+b,0),'of',N);
 // angular distribution is uniform in solid angle, using a Fibonacci spiral.
 // The ray length limit is local to each practical or aperture.
 const lamps=[];
+let aperture=false;
 function source(position,color,power,reach,target,angle=Math.PI){
   const axis=target?new THREE.Vector3(...target).sub(new THREE.Vector3(...position)).normalize():new THREE.Vector3(0,-1,0);
   const rotation=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,0,1),axis);
-  lamps.push({position,color:new THREE.Color(color),power,reach,rotation,angle});
+  lamps.push({position,color:new THREE.Color(color),power,reach,rotation,angle:target?angle:Math.PI,aperture});
 }
 const rig=lamp=>source(lamp.position.toArray(),lamp.color,lamp.intensity,lamp.distance,
   lamp.target?.position.toArray(),lamp.angle);
@@ -75,6 +76,7 @@ for(const pair of bunker.pumpLightPairs)for(const zone of ['north','vault']){
 }
 // Wide, dim area sources through the broken glazing. Sample along the
 // actual rows of windows and the spill from the mouth of the kiln.
+aperture=true;
 for(const x of [-11,-4,3,10]){
   source([x,7,-21.1],0x98bfdb,19,11,[x,2,-15],1.22);
   source([x,7,21.05],0x87aecb,14,10,[x,2,15],1.24);
@@ -83,11 +85,15 @@ for(const z of [-11,-6,-1,4])source([-2.2,8.6,z],0x94c5e8,47,13,[.6,0,z-1],.93);
 for(const x of [5.65,7,8.35])source([x,1.5,-14.91],0xff873b,7,6,[x,.7,-11],1.4);
 for(const z of [-25,-29,-33,-37])source([8.03,4.4,z],0x8fc7d1,14,10,[1,1,z],1.1);
 for(const x of [-8,-4,0,4])source([x,5.54,-62.46],0x9ad8e5,48,15,[x,1,-55],1.1);
-for(const z of [-67,-77,-89,-99])for(const s of [-1,1])
-  source([s*8.21,6.61,z],s<0?0xe4ac76:0x98c6da,22,10,[s*8,1,z],1.3);
+// Alternate warm and cold sources along the archive ceiling. Cast from
+// below the diffuser so that the shade cannot occlude its own opening.
+for(let i=0;i<7;i++)for(const s of [-1,1]){
+  const z=-65.2-i*6.05;
+  source([s*8.2,6.69,z],i%2?0xe4ac76:0x98c6da,30,9,[s*6.2,1,z],1.29);
+}
 const dir=new THREE.Vector3(),golden=Math.PI*(3-Math.sqrt(5));
 const samples=42000;
-for(const {position:[px,py,pz],color,power,reach,angle,rotation} of lamps){
+for(const {position:[px,py,pz],color,power,reach,angle,rotation,aperture} of lamps){
   const X=(px-g.x)*g.scale,Y=(py-g.y)*g.scale,Z=(pz-g.z)*g.scale;
   const arc=1-Math.cos(angle),flux=power*arc*2*Math.PI*g.scale**2/samples;
   for(let j=0;j<samples;j++){
@@ -98,7 +104,15 @@ for(const {position:[px,py,pz],color,power,reach,angle,rotation} of lamps){
       const x=Math.floor(X+dir.x*d),y=Math.floor(Y+dir.y*d),z=Math.floor(Z+dir.z*d);
       if(x<0||x>=W||y<0||y>=H||z<0||z>=D)break;
       const i=voxel(x,y,z);
-      if(!solid[i]){leftFixture=true;continue;}
+      if(!solid[i]){
+        leftFixture=true;
+        // Accumulate the broad penumbra of each aperture within the
+        // traversed air cells. Actual runtime bulbs only get faint spill.
+        // The .72 factor compensates for the ray's sub-cell stride.
+        const spill=flux*.72*(aperture?.047:.008)*(1-u*u)*(1-(d/(reach*g.scale))**4)**2;
+        red[i]+=color.r*spill;green[i]+=color.g*spill;blue[i]+=color.b*spill;
+        continue;
+      }
       if(!leftFixture&&d<2.2)continue;
       const incident=flux*(angle<Math.PI?1-u*u:1)*(1-(d/(reach*g.scale))**4)**2;
       red[i]+=color.r*incident;green[i]+=color.g*incident;blue[i]+=color.b*incident;
@@ -135,8 +149,10 @@ for(let y=0;y<H;y++)for(let z=0;z<D;z++)for(let x=0;x<W;x++){
     r+=Math.min(3,red[k])*q.fall;greenSum+=Math.min(3,green[k])*q.fall;b+=Math.min(3,blue[k])*q.fall;
     break;
   }
-  const reflectance=.48/rays.length;
-  data[i*4]=r*reflectance;data[i*4+1]=greenSum*reflectance;data[i*4+2]=b*reflectance;
+  const reflectance=.54/rays.length;
+  data[i*4]=r*reflectance+Math.min(.24,red[i]);
+  data[i*4+1]=greenSum*reflectance+Math.min(.24,green[i]);
+  data[i*4+2]=b*reflectance+Math.min(.24,blue[i]);
   data[i*4+3]=Math.max(.26,Math.min(1,1.21-a/rays.length*1.63));
 }
 // One cell of dilation inside solid surfaces for the hardware interpolation.
