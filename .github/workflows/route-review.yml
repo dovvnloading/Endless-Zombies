@@ -16,6 +16,23 @@ on:
 permissions:
   contents: read
 jobs:
+  imprints:
+    if: contains(github.event.head_commit.message, '[trace-atlas]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m pip install --disable-pip-version-check Pillow==11.3.0
+          python3 scripts/bake-imprints.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: imprints
+          path: assets/bunker-materials/imprints.png
+          if-no-files-found: error
+          retention-days: 2
   routes:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[route-review]') || contains(github.event.head_commit.message, '[district-review]') || contains(github.event.head_commit.message, '[district-bake]') || contains(github.event.head_commit.message, '[passage-bake]') || contains(github.event.head_commit.message, '[play-check]') || contains(github.event.head_commit.message, '[passage-review]')
     runs-on: ubuntu-latest
