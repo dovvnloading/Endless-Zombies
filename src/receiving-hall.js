@@ -229,6 +229,7 @@ export function plate(w, x, y, z, width, height, region, angle = 0) {
   const mesh = w._mesh(geometry,archive[region] ? w.receiving.archive : w.receiving.print,x,y,z);
   mesh.rotation.y = angle;
   mesh.castShadow = false;
+  return mesh;
 }
 
 export function sheet(w, x, y, z, width, height, mat, angle = 0, repeat = 1) {

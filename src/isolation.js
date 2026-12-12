@@ -83,15 +83,21 @@ export function buildWard(w){
   w._box(47,2.745,-97.3,2.72,.84,.092,a.oxide);
   w._stationMarker(tag,47,2.745,-97.233);
   for(const dx of [-1.1,1.1])w._pipe([47+dx,3.12,-97.31],[47+dx,6.65,-97.31],.015,a.iron);
-  const band=w._mesh(new THREE.TorusGeometry(.105,.029,6,18),m.bone,47.2,.993,-96.91);
+  // Keep a dark rim around the enamel tag when a close torch and the red
+  // emergency light coincide. The band still leaves with the pickup.
+  const band=w._mesh(new THREE.TorusGeometry(.105,.029,6,18),a.brass,47.2,.997,-96.91);
   band.rotation.x=Math.PI/2;
-  const label=w._mesh(new THREE.BoxGeometry(.14,.062,.034),m.red,47.16,1,-96.808);
+  const enamel=new THREE.MeshStandardMaterial({color:0x751811,roughness:.86,metalness:.04});
+  const label=w._mesh(new THREE.BoxGeometry(.14,.062,.034),enamel,47.16,1.005,-96.808);
   band.userData.dynamic=label.userData.dynamic=true;
   band.castShadow=label.castShadow=false;
   w.wristTag=[band,label];
   const file=w._mesh(new THREE.BoxGeometry(.55,.016,.4),a.timber,46.84,.974,-97.32);
   file.rotation.y=.19;
-  plate(w,46.91,1.22,-97.65,.364,.45,'photograph');
+  const photo=plate(w,46.91,1.22,-97.65,.364,.45,'photograph');
+  photo.material=a.archive.clone();
+  photo.material.color.setHex(0x75695a);
+  photo.material.roughness=1;
   w._box(46.91,1.22,-97.681,.39,.48,.051,a.timber);
   w.callLamp=new THREE.MeshBasicMaterial({color:0xff2710,toneMapped:false});
   w.wardTubes=[m.lamp.clone(),m.coldGlass.clone()];

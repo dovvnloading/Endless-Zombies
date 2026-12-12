@@ -117,7 +117,15 @@ export function sheetPoint(u,v,i,lift=0){
   const ends=ease((Math.abs(x)-1.019)/.033);
   h=h*(1-ends)+(.828-.021*Math.cos(4*line)-.112*skirt)*ends;
   h+=.014*gauss((t-.96)/.027);
-  const tint=(.8+.097*folds+.06*fan)*(1-.32*skirt)*(1-.15*gauss((x+.47)/.3));
+  let tint=(.8+.097*folds+.06*fan)*(1-.32*skirt)*(1-.15*gauss((x+.47)/.3));
+  // Sub-probe contact at the pillow welt and the turned-down blanket.
+  // Only the stationary pieces shade the ticking. The tag can be taken.
+  if(!occupied){
+    const pillow=(1-ease((Math.abs(x+.752)-.216)/.13))*(1-ease((Math.abs(z)-.284)/.17));
+    const tuck=ease((x-.22)/.18)*(1-ease((x-.94)/.13));
+    tint*=1-.56*pillow-.43*tuck;
+    if(i===6)tint*=1-.45*(1-ease((Math.abs(x+.16)-.21)/.16))*(1-ease((Math.abs(z+.1)-.16)/.12));
+  }
   if(Math.abs(x)<1.036&&Math.abs(z)<=half)h=Math.max(h,top+.018);
   return [x+.014*Math.sin(17*line+3*x)*skirt*(1-ends),h,z,u*1.37,v,tint];
 }

@@ -84,7 +84,9 @@ export function reliefTraces(w){
   conduit(w,[[19.11,4.32,-9],[19.67,3.39,-8.3],[19.3,3.61,-4.34],
     [19.8,2.67,-2.12],[19.38,4.15,1.2],[19.21,3.97,4.2]],.047,a.cable,33);
   if(w.air){
-    w._shaft([53.59,4.1,-97],[45,.15,-96],3.19,0x88b0cc,.12);
+    // The ward window's shaft dissipates at the rail. A wider cone cut
+    // across the pillow and hid the right curtain in a flat blue wedge.
+    w._shaft([53.59,4.1,-97],[47.64,.37,-96.84],1.84,0x88b0cc,.068);
     w._shaft([35.98,3.83,-80.4],[36,.75,-79.78],1.79,0xa1cfcb,.115);
     w._shaft([36.1,9.4,-48],[33.8,.21,-52.1],4.21,0x9aaec2,.119);
     w._shaft([51,5.46,-33],[46,.12,-32],2.75,0xb4cfdb,.064);

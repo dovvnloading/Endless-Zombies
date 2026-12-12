@@ -15,3 +15,5 @@ Use **Render route stills** with the bake option after changing the level. A bra
 Use `[passage-review] [measure-lights]` for a hosted comparison. A final commit trailer such as `Passage-views: Switchboard, Gauge, Shroud` limits which frames are rendered. The comparison releases the native shadow targets before measuring the production path. The counts in `lighting.json` cover shadow preparation and the number of active spotlights. They do not estimate frame rates on another GPU. Normal gameplay never runs this comparison.
 
 Adding `[lighting-qa]` checks runtime references, runs the full suite serially and stages the game before opening the hosted browser. For a change confined to the projection format, `[lighting-only] [lamps-only]` reuses the existing floor and probe fields.
+
+Combine `[play-check]` with `[passage-review]` to run a smoke test after the stills. The same tab leaves the review scene before loading the game, then returns to the menu and closes.

@@ -109,13 +109,15 @@ jobs:
           python3 -m http.server 8796 --bind 127.0.0.1 >"$RUNNER_TEMP/routes.log" 2>&1 &
           server=$!
           trap 'kill "$server"' EXIT
-          if [ "$PLAY" = true ]; then
-            node scripts/render-routes.mjs --play
-          elif [ "$PASSAGES" = true ] || [ -n "$PASSAGE_VIEWS" ]; then
+          if [ "$PASSAGES" = true ] || [ -n "$PASSAGE_VIEWS" ]; then
             if [ "$GITHUB_EVENT_NAME" = push ]; then
               export PASSAGE_VIEWS="$(git log -1 --format='%(trailers:key=Passage-views,valueonly)')"
             fi
-            node scripts/render-routes.mjs --passages
+            args=(--passages)
+            if [ "$PLAY" = true ]; then args+=(--play); fi
+            node scripts/render-routes.mjs "${args[@]}"
+          elif [ "$PLAY" = true ]; then
+            node scripts/render-routes.mjs --play
           elif [ "$DISTRICT" = true ]; then
             node scripts/render-routes.mjs --district
           else

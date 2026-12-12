@@ -35,7 +35,8 @@ async function play(page){
     await page.keyboard.press('Escape');
     await page.locator('#return-menu').click();
     await page.locator('#menu:not(.hidden)').waitFor();
-    await writeFile(folder+'/frames.txt','Started, paused, resized, resumed, returned to menu.\n');
+    const report=process.argv.includes('--passages')?'play.txt':'frames.txt';
+    await writeFile(folder+'/'+report,'Started, paused, resized, resumed, returned to menu.\n');
   }catch(error){
     console.error((await page.locator('body').innerText()).slice(0,600));
     await frame('Failure');throw error;
@@ -49,8 +50,12 @@ try{
   });
   page.on('pageerror',err=>{console.error(err);failures.push(err.message);});
   page.on('response',r=>{if(r.status()>=400&&!r.url().endsWith('favicon.ico'))failures.push(r.url());});
-  if(process.argv.includes('--play'))await play(page);
-  else await inspect(page);
+  if(process.argv.includes('--passages')||!process.argv.includes('--play'))await inspect(page);
+  if(process.argv.includes('--play')){
+    // Discard the still renderer before loading the live game in this tab.
+    if(process.argv.includes('--passages'))await page.goto('about:blank');
+    await play(page);
+  }
 }finally{
   await browser.close();
 }
