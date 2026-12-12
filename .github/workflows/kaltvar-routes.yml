@@ -1,26 +1,28 @@
-name: Kaltvar approach review
+name: Kaltvar floor visibility
 on:
   push:
     branches: [codex/kaltvar-dread]
     paths:
-      - scripts/pressure-review.mjs
+      - scripts/bake-contact.mjs
       - .github/workflows/kaltvar-routes.yml
 permissions:
   contents: read
 jobs:
-  comparison:
+  lighting:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - uses: actions/checkout@v4
-        with:
-          ref: ad1d3e1b11bbc8b64afece15bb40d6f399d016fe
-          path: comparison
+      - run: node scripts/bake-contact.mjs
       - run: |
-          cp scripts/bunker-fixture.mjs scripts/pressure-review.mjs comparison/scripts/
-          node comparison/scripts/pressure-review.mjs
-          node scripts/pressure-review.mjs
+          python -m pip install Pillow==11.3.0
+          python -c "from PIL import Image;Image.frombytes('L',(1280,4096),open('contact.raw','rb').read()).save('contact.png',optimize=True)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: floor
+          path: contact.png
+          if-no-files-found: error
+          retention-days: 1
