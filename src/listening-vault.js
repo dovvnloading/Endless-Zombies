@@ -1,6 +1,9 @@
 import * as THREE from '../vendor/three.module.js';
+import { wardDoors } from './signal-route.js';
+import { conduit, curtain } from './rigging.js';
+import { forgottenReceiver, padding, recorderFeed, transcriptionSpill } from './passage-details.js';
 import { assetUrl } from './asset-url.js';
-import { clockwork, disc, rim, sheet, strut } from './receiving-hall.js';
+import { clockwork, dialFace, disc, rim, sheet, strut } from './receiving-hall.js';
 import { VAULT, vaultStations } from './vault-layout.js';
 import { VaultParticles } from './vault-particles.js';
 import { buildArchiveDetails } from './environment-details.js';
@@ -10,6 +13,7 @@ import { buildArchiveLandmarks } from './environment-landmarks.js';
 import { buildArchiveDressing } from './environment-dressing.js';
 import { buildEnvironmentLayer } from './environment-quality.js';
 
+import { buildArchivePassage } from './archive-passage.js';
 const tau=Math.PI*2;
 // One lamp holds the receiver horn, two mark the lathes and one the rear
 // gallery. The remaining fill only separates the stacks from the dark.
@@ -42,9 +46,14 @@ export function vaultMaterials() {
   bell.vertexColors=true;
   bell.emissive.setHex(0x1a1008);
   const impression=load('patient-117');
+  const felt=finish('felt',.98,0,0x222128);
+  felt.side=THREE.DoubleSide;
+  const padding=felt.clone();
+  padding.vertexColors=true;
+  padding.emissive.setHex(0x0a0d12);
   const intakePhoto=new THREE.MeshStandardMaterial({map:impression,roughness:.88,emissiveMap:impression,emissive:0x312b25});
   return {wax:finish('wax',.43,.14,0x181110), paper:finish('traces',.92,0,0x28241e),
-    bronze,bell,impression,intakePhoto,felt:finish('felt',.98,0,0x222128),
+    bronze,bell,impression,intakePhoto,felt,padding,
     chart:finish('sound-figures',.91,0,0x37322b)};
 }
 
@@ -68,9 +77,23 @@ function chamber(w) {
   w._coverBox(-2.75,8.93,join-.2,23.34,1.86,.4,m.concrete);
   for(const side of [-1,1]){
     const x=side*east;
-    solid(w,x+side*.2,4.91,cz,.4,9.82,depth,m.concrete);
+    if(side<0)solid(w,x+side*.2,4.91,cz,.4,9.82,depth,m.concrete);
+    else {
+      let start=north;
+      for(const centre of wardDoors){
+        const end=centre-1.7;
+        solid(w,x+.2,4.91,(start+end)/2,.4,9.82,end-start,m.concrete);
+        w._coverBox(x+.2,6.635,centre,.4,6.37,3.4,m.concrete);
+        start=centre+1.7;
+      }
+      solid(w,x+.2,4.91,(start+join)/2,.4,9.82,join-start,m.concrete);
+    }
     for(let i=0;i<9;i++){
       const z=north+(i+.5)*depth/9;
+      if(side>0&&wardDoors.some(p=>Math.abs(z-p)<1.7+depth/18)){
+        w._box(x-.048,5.21,z,.09,2.78,depth/9-.12,v.felt);
+        continue;
+      }
       w._box(x-side*.048,3.65,z,.09,5.9,depth/9-.12,v.felt);
       w._box(x-side*.09,.48,z,.17,.88,depth/9-.04,a.timber);
       for(const y of [1.05,6.77]) w._box(x-side*.14,y,z,.24,.12,depth/9,a.brass);
@@ -90,18 +113,24 @@ function chamber(w) {
     for(const x of [-8.2,8.2]) {
       w._pipe([x,9.45,z],[x,7.35,z],.025,a.cable);
       w._box(x,7.13,z,1.42,.42,.55,a.oxide);
-      w._box(x,6.89,z,1.24,.064,.42,i%2?m.lamp:m.coldGlass);
+      for(const dz of [-.103,.103])
+        w._pipe([x-.61,6.889,z+dz],[x+.61,6.889,z+dz],.057,i%2?m.lamp:m.coldGlass);
+      for(const dx of [-.63,-.32,0,.32,.63])
+        w._box(x+dx,6.821,z,Math.abs(dx)>.6?.075:.024,.027,.51,a.iron);
+      for(const dz of [-.235,.235])w._box(x,6.86,z+dz,1.38,.127,.044,a.cast);
     }
   }
   // Two rows of acoustic partitions each have a fore, middle and rear crossover.
   for(const x of [-7.9,7.9]) for(const [z,d] of [[-74.6,6.4],[-92,8.4]]) {
     solid(w,x,1.68,z,.52,3.36,d,a.timber);
     for(const side of [-1,1]){
-      w._box(x+side*.28,1.75,z,.08,2.94,d-.16,v.felt);
+      padding(w,x,z,side,d);
       for(let j=0;j<5;j++)w._box(x+side*.34,1.7,z+(j/4-.5)*(d-.16),.08,3.28,.08,a.iron);
     }
     w._box(x,3.39,z,.72,.11,d+.1,a.brass);
   }
+  forgottenReceiver(w,7.58,-73.82,-1);
+  forgottenReceiver(w,-7.58,-90.98,1);
   for(const x of [-4.1,4.1]) {
     w._box(x,.046,-82,.15,.022,35.5,a.oxide);
     for(let i=0;i<27;i++)w._box(x,.062,-65.1-i*1.30,.16,.012,.27,a.ochre);
@@ -109,6 +138,44 @@ function chamber(w) {
 }
 
 // A flared, scalloped sheet-metal bell. Both the lip and its inner throat are open.
+// Suspended cradle around the mouth of the receiver. The outer bow is
+// carried from the roof, keeping both routes past the listening chairs open.
+function receiverCradle(w){
+  const a=w.receiving,v=w.vault;
+  const bow=(r,t,z)=>[r*Math.cos(t),4.17+r*Math.sin(t),z];
+  for(const [r,z,thick,finish] of [[5.01,-84.37,.127,a.cast],[4.68,-84.28,.046,a.brass],[5.01,-85.3,.105,a.iron]]){
+    conduit(w,Array.from({length:29},(_,i)=>bow(r,i*Math.PI/28,z)),thick,finish,48,8);
+  }
+  for(let i=0;i<=16;i++){
+    const t=i*Math.PI/16;
+    w._pipe(bow(4.68,t,-84.28),bow(5.01,t,-84.37),.043,v.bronze);
+    w._pipe(bow(5.01,t,-84.37),bow(5.01,t,-85.3),.058,a.cast);
+    disc(w,...bow(5.01,t,-84.24),.073,.052,a.brass,8);
+    if(i%3===2){
+      const p=bow(5.01,t,-84.37);
+      w._pipe(p,[p[0],9.7,p[2]],.036,a.cable);
+    }
+  }
+  for(const side of [-1,1]){
+    const x=side*5;
+    for(const z of [-84.37,-85.3]){
+      w._pipe([x,4.17,z],[x,9.6,z],.051,a.iron);
+      for(const h of [4.25,4.43,4.61])
+        w._mesh(new THREE.CylinderGeometry(.14,.18,.105,12),w.mat.porcelain,x,h,z);
+    }
+    for(let i=0;i<3;i++){
+      const drop=.24*i;
+      conduit(w,[[x,4.21,-84.4],[x*1.18,3.48-drop,-84.11],
+        [x*1.47,4.02-drop,-83.84],[x*1.66,6.93,-83.35]],.031+i*.006,i===1?a.brass:a.seal,16);
+    }
+    // Torn blankets hang in the tall bays, above the route signs.
+    curtain(w,side*8.21,8.04,-77.82,4.23,4.62,-side*.19,v.felt,side*.89);
+    curtain(w,side*8.41,8.04,-89.54,4.16,4.28,side*.13,v.felt,side*1.8);
+    for(const z of [-77.82,-89.54])
+      for(const dx of [-1.82,1.82])w._pipe([side*8.3+dx,8.09,z],[side*8.3+dx,9.77,z],.028,a.cable);
+  }
+}
+
 function receiver(w) {
   const a=w.receiving,v=w.vault;
   solid(w,0,.56,-87.8,6.2,1.08,6.35,a.cast);
@@ -241,31 +308,51 @@ function galleries(w) {
       w._box(x,1.38,front,4.88,2.48,.045,a.seal);
       for(let row=0;row<4;row++){
         for(let col=0;col<8;col++){
-          const px=x+(col-3.5)*.60,py=.50+row*.57;
-          if((col*3+row)%9===0)continue;
-          spools.push([px,py,front,face]);
+          const px=x+(col-3.5)*.60,py=.469+row*.57;
+          const bin=(col+row*8+Math.round(-z)*13+(face<0?11:0));
+          if(bin%11===0||bin%23===0){
+            w._box(px,py-.156,front+face*.15,.154,.07,.017,a.dial,.68);
+            continue;
+          }
+          // Some sleeves have been pulled forward to check the labels.
+          const lip=bin%13===0?.123:.054+.049*Math.sin(bin*385.23);
+          spools.push([px,py,front,face,lip]);
         }
-        w._box(x,.23+row*.57,front,4.98,.055,.25,a.brass);
+        w._box(x,.23+row*.57,front+face*.066,4.98,.055,.317,a.timber);
+        w._box(x,.23+row*.57,front+face*.23,4.92,.034,.025,a.brass);
       }
+      for(let i=-3;i<=3;i++)w._box(x+i*.60,1.352,front+face*.064,.047,2.26,.29,a.timber);
       if(face===1)w._box(x,2.86,z,5.2,.31,1.12,a.cast);
       w._sign(z<-94?'113 — 168':z<-80?'057 — 112':'001 — 056','STIMMEN  /  ARCHIV',x,2.86,front+face*.018,2.28,.30,face>0?0:Math.PI,{ style: 'archive' });
     }
   }
-  // Hundreds of identical sleeve ends share geometry and three instanced draws.
-  const sleeve=new THREE.CylinderGeometry(1,1,1,14), placement=new THREE.Object3D();
+  // The paper sleeves and their printed archive marks share one merged
+  // face batch per room. Keep the hubs and cylinders instanced.
+  spools.forEach(([x,y,z,face,lip],i)=>{
+    const paper=dialFace(.16,4+((i*3+Math.floor(i/5))%4));
+    const mesh=w._mesh(paper,a.faces,x,y,z+face*(.112+lip));
+    mesh.rotation.y=face<0?Math.PI:0;
+    mesh.rotation.z=Math.sin(i*79.3)*.38;
+    mesh.castShadow=false;
+  });
+  const placement=new THREE.Object3D();
   placement.rotation.x=Math.PI/2;
-  for(const [radius,depth,offset,material] of [[.207,.09,.055,v.wax],[.126,.016,.108,a.dial],[.035,.012,.124,a.seal]]){
+  for(const [radius,depth,offset,material] of [[.213,.12,.049,v.wax],[.035,.02,.121,a.seal]]){
+    const sleeve=new THREE.CylinderGeometry(1,1,1,material===v.wax?24:8);
     const ends=new THREE.InstancedMesh(sleeve,material,spools.length);
-    placement.scale.set(radius,depth,radius);
-    spools.forEach(([x,y,z,face],i)=>{
-      placement.position.set(x,y,z+face*offset);placement.updateMatrix();ends.setMatrixAt(i,placement.matrix);
+    spools.forEach(([x,y,z,face,lip],i)=>{
+      const extension=material===v.wax?lip:0;
+      placement.scale.set(radius,depth+extension,radius);
+      placement.position.set(x,y,z+face*(offset+lip-extension*.5));placement.updateMatrix();ends.setMatrixAt(i,placement.matrix);
+      if(material===v.wax)ends.setColorAt(i,new THREE.Color().setScalar(.52+.4*(i%7)/6));
     });
     ends.receiveShadow=true;ends.computeBoundingSphere();w.root.add(ends);
   }
   // East gallery: the paper runs down between actual rollers and into collection boxes.
+  transcriptionSpill(w);
   for(const z of [-71.8,-80.3,-96.8]){
     solid(w,16.94,1.22,z,1.0,2.44,4.4,a.cast);
-    for(const y of [1.56,3.01])sheet(w,16.40,y,z,3.64,1.42,v.paper,-Math.PI/2);
+    recorderFeed(w,z);
     for(const y of [.92,3.85]){
       w._pipe([16.39,y,z-2],[16.39,y,z+2],.135,a.timber);
       for(const end of [-1,1])disc(w,16.39,y,z+end*2.02,.18,.065,a.brass);
@@ -303,14 +390,38 @@ function galleries(w) {
   }
 }
 
+function masterCabinet(w){
+  const a=w.receiving,v=w.vault;
+  for(const x of [-1.398,1.398]){
+    for(const h of [.22,1.18])disc(w,x,h,-81.403,.059,.092,a.brass,8);
+    w._pipe([x,.05,-81.432],[x,1.32,-81.432],.052,v.bronze);
+    w._box(x,.129,-82.08,.19,.14,1.32,a.cast);
+  }
+  w._box(0,.225,-81.461,2.49,.254,.04,a.seal);
+  for(let i=0;i<25;i++)w._box(-1.19+i*.099,.228,-81.43,.039,.215,.055,a.iron);
+  w._box(0,1.394,-81.401,3.124,.052,.027,a.brass);
+  for(const x of [-.49,-.255,-.02]){
+    w._mesh(new THREE.CylinderGeometry(.079,.099,.112,16),a.seal,x,1.51,-81.73);
+    w._box(x,1.568,-81.69,.019,.008,.081,a.dial);
+    disc(w,x,1.535,-81.994,.058,.107,a.brass,10);
+    conduit(w,[[x,1.55,-82.01],[x,1.66,-82.18],[x-.12,1.52,-82.5],
+      [x-.19,1.49,-82.67]],.021,x===-.255?w.mat.red:a.cable);
+  }
+  for(const x of [.35,.73]){
+    w._box(x,1.513,-82.066,.086,.059,.74,v.bronze);
+    for(let i=-2;i<=2;i++)w._box(x,1.544,-82.066+i*.14,.052,.013,.016,a.worn);
+  }
+}
+
 export function buildListeningVault(w){
   const a=w.receiving;
   w.cuttingDrums=[];
-  chamber(w); receiver(w); galleries(w);
+  chamber(w); receiver(w); receiverCradle(w); galleries(w);
   for(const s of vaultStations.filter(s=>s.type==='cutter'))cuttingDesk(w,s);
   solid(w,0,.67,-82.1,2.95,1.34,1.26,a.enamel);
   w._coverBox(0,1.4,-82.1,3.12,.16,1.4,a.timber);
   w._coverBox(0,.86,-81.44,2.7,.89,.09,a.cast);
+  masterCabinet(w);
   clockwork(w,-.93,1.63,-81.75,.22,false,.72);
   const lever=new THREE.Group();
   lever.position.set(.54,1.48,-82.07);
@@ -338,7 +449,7 @@ export function assembleVault(w){
   vault.name='Hörarchiv IV';bunker.add(vault);w.root=vault;
   w.vault=vaultMaterials();
   buildListeningVault(w);
-  buildEnvironmentLayer(w,buildArchiveDetails,buildArchiveMacro,buildArchiveLandmarks,buildArchiveDressing);
+  buildEnvironmentLayer(w,buildArchivePassage,buildArchiveDetails,buildArchiveMacro,buildArchiveLandmarks,buildArchiveDressing);
   const receivers=[];
   w._flushBatches(null,receivers);
   buildWeathering(w,'archive',receivers);

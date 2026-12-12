@@ -1,0 +1,158 @@
+name: Render route stills
+on:
+  workflow_dispatch:
+    inputs:
+      passages:
+        type: boolean
+        default: false
+      views:
+        description: Optional comma-separated passage camera names
+        type: string
+        required: false
+      district:
+        type: boolean
+        default: false
+      bake:
+        type: boolean
+        default: false
+  push:
+    branches: [codex/kaltvar-dread]
+permissions:
+  contents: read
+jobs:
+  # Match pages.yml on this ref. A skipped review must not occupy the
+  # queue or displace a pending validation on an ordinary push.
+  imprints:
+    if: contains(github.event.head_commit.message, '[trace-atlas]')
+    concurrency:
+      group: pages-${{ github.ref }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m pip install --disable-pip-version-check Pillow==11.3.0
+          python3 scripts/bake-imprints.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: imprints
+          path: assets/bunker-materials/imprints.png
+          if-no-files-found: error
+          retention-days: 2
+  frames:
+    if: contains(github.event.head_commit.message, '[frame-check]')
+    concurrency:
+      group: pages-${{ github.ref }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 091866162e2f46db8570c99bad3b97d348238305
+          path: previous
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install --ignore-scripts --no-save --package-lock=false --no-audit --no-fund playwright-core@1.56.1
+      - name: Compare warm frames to the pre-bake revision
+        run: |
+          python3 -m http.server 8796 --bind 127.0.0.1 >"$RUNNER_TEMP/frames.log" 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          node scripts/render-routes.mjs --frame-check
+  routes:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[route-review]') || contains(github.event.head_commit.message, '[district-review]') || contains(github.event.head_commit.message, '[district-bake]') || contains(github.event.head_commit.message, '[passage-bake]') || contains(github.event.head_commit.message, '[play-check]') || contains(github.event.head_commit.message, '[passage-review]') || contains(github.event.head_commit.message, '[lighting-only]')
+    env:
+      LIGHT_ONLY: ${{ contains(github.event.head_commit.message, '[lighting-only]') }}
+      LIGHT_QA: ${{ contains(github.event.head_commit.message, '[lighting-qa]') }}
+    concurrency:
+      group: pages-${{ github.ref }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Validate and stage the baked game in sequence
+        if: env.LIGHT_QA == 'true'
+        run: |
+          npm run check
+          node --test --test-concurrency=1 tests/*.test.js > "$RUNNER_TEMP/game.tap" || {
+            grep -A 24 '^not ok' "$RUNNER_TEMP/game.tap"
+            exit 1
+          }
+          tail -n 10 "$RUNNER_TEMP/game.tap"
+          npm run build
+      - name: Verify passage events and geometry in sequence
+        if: env.LIGHT_QA != 'true' && (inputs.passages || inputs.views || contains(github.event.head_commit.message, '[passage-review]'))
+        run: node --test --test-concurrency=1 tests/passage-*.test.js tests/signal-route.test.js tests/*lighting.test.js tests/darkness.test.js tests/bunker-finish.test.js
+      - run: npm install --ignore-scripts --no-save --package-lock=false --no-audit --no-fund playwright-core@1.56.1
+        if: env.LIGHT_ONLY != 'true'
+      - name: Bake expanded lighting and contact fields
+        if: env.LIGHT_ONLY == 'true' || inputs.bake || contains(github.event.head_commit.message, '[district-bake]') || contains(github.event.head_commit.message, '[passage-bake]')
+        env:
+          LAMPS: ${{ contains(github.event.head_commit.message, '[lamps-only]') }}
+        run: |
+          if [ "$LAMPS" = true ]; then
+            node scripts/bake-bunker.mjs --lamps-only
+            exit 0
+          fi
+          python3 -m pip install --disable-pip-version-check Pillow==11.3.0
+          node scripts/bake-contact.mjs
+          python3 -c "from PIL import Image; Image.frombytes('L',(2432,4096),open('contact.raw','rb').read()).save('assets/bunker-materials/contact.png',optimize=True)"
+          node scripts/bake-bunker.mjs
+      - uses: actions/upload-artifact@v4
+        if: env.LIGHT_ONLY == 'true' || inputs.bake || contains(github.event.head_commit.message, '[district-bake]') || contains(github.event.head_commit.message, '[passage-bake]')
+        with:
+          name: district-light
+          path: |
+            assets/bunker-materials/return.png
+            assets/bunker-materials/contact.png
+            assets/bunker-materials/lamps.png
+          if-no-files-found: error
+          retention-days: 2
+      - name: Render in one browser on the runner
+        if: env.LIGHT_ONLY != 'true'
+        env:
+          PASSAGES: ${{ inputs.passages || contains(github.event.head_commit.message, '[passage-review]') || contains(github.event.head_commit.message, '[passage-bake]') }}
+          PLAY: ${{ contains(github.event.head_commit.message, '[play-check]') }}
+          PASSAGE_VIEWS: ${{ inputs.views }}
+          MEASURE_LIGHTS: ${{ contains(github.event.head_commit.message, '[measure-lights]') }}
+          DISTRICT: ${{ inputs.district || inputs.bake || contains(github.event.head_commit.message, '[district-review]') || contains(github.event.head_commit.message, '[district-bake]') || contains(github.event.head_commit.message, '[passage-bake]') }}
+        run: |
+          python3 -m http.server 8796 --bind 127.0.0.1 >"$RUNNER_TEMP/routes.log" 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          if [ "$PASSAGES" = true ] || [ -n "$PASSAGE_VIEWS" ]; then
+            if [ "$GITHUB_EVENT_NAME" = push ]; then
+              export PASSAGE_VIEWS="$(git log -1 --format='%(trailers:key=Passage-views,valueonly)')"
+            fi
+            args=(--passages)
+            if [ "$PLAY" = true ]; then args+=(--play); fi
+            node scripts/render-routes.mjs "${args[@]}"
+          elif [ "$PLAY" = true ]; then
+            node scripts/render-routes.mjs --play
+          elif [ "$DISTRICT" = true ]; then
+            node scripts/render-routes.mjs --district
+          else
+            node scripts/render-routes.mjs
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always() && env.LIGHT_ONLY != 'true'
+        with:
+          name: route-stills
+          path: route-review/
+          if-no-files-found: error
+          retention-days: 2

@@ -23,20 +23,20 @@ function advance(sim, seconds) {
   for(let t=0;t<seconds-1e-8;t+=.04) sim.update(Math.min(.04,seconds-t));
 }
 
-test('rounds 1–4 retain legacy schedules and later plans are finite, deterministic and distinct', () => {
+test('opening packs grow into finite, deterministic and distinct directed waves', () => {
   for(let round=1;round<=4;round++){
     assert.equal(createWavePlan(round),null);
     const {sim,events}=fixture(round);
     assert.equal(sim._director,null);
     assert.equal(sim.spawnTimer,.6);
-    assert.equal(sim.unspawned,6+3*(round-1));
+    assert.equal(sim.unspawned,12+4*(round-1));
     assert.equal(events.at(-1).horde,undefined);
   }
   assert.deepEqual([5,6,7].map(r=>encounterForRound(r).id),['hunt','breach','frequency']);
   for(let round=5;round<=500;round++){
     const plan=createWavePlan(round), slots=plan.groups.flatMap(group=>group.species);
     assert.deepEqual(plan,createWavePlan(round));
-    assert.equal(plan.total,Math.min(60,6+3*(round-1)));
+    assert.equal(plan.total,Math.min(60,12+4*(round-1)));
     assert.equal(slots.length,plan.total);
     assert.ok(plan.cadence>=.28);
     let offset=0;
@@ -371,14 +371,14 @@ test('spawn listeners observe the accepted slot and finite budget atomically',()
 test('HUD distinguishes living and pending contacts and does not promise an arrival during a hold or retry',()=>{
   const d=new HordeDirector(createWavePlan(5));
   const lull=d.view(4,2.1,0);
-  assert.deepEqual(hordeHud(lull,null),{primary:'14 LEFT · 0 ACTIVE',secondary:'HUNT 2/4 · LULL 3s',phase:'lull'});
+  assert.deepEqual(hordeHud(lull,null),{primary:'24 LEFT · 0 ACTIVE',secondary:'HUNT 2/7 · LULL 3s',phase:'lull'});
   assert.match(hordeHud(d.view(4,1.1,2),null).secondary,/INBOUND 2s/);
   assert.match(hordeHud(d.view(4,0,ALIVE_CAP),null).secondary,/HOLD$/);
   d.rejectSpawn();
   assert.match(hordeHud(d.view(4,.5,2),null).secondary,/RETRY$/);
   assert.match(hordeHud(d.view(d.plan.total,0,2),null).secondary,/SWEEP$/);
   assert.equal(hordeHud(null,encounterForRound(6)).secondary,'NEXT · THE BREACH');
-  assert.match(hordeWarningText(lull,'group'),/group 2 of 4 inbound/);
+  assert.match(hordeWarningText(lull,'group'),/group 2 of 7 inbound/);
   assert.match(hordeWarningText(lull,'capacity'),/reinforcements resuming/);
 });
 

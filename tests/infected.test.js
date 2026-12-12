@@ -27,11 +27,13 @@ test('waves introduce all new threats and cycle distinct first-wave walker occup
   const {sim}=arena();
   for(const [round,slot,type] of [[1,2,'crawler'],[2,2,'k9'],[3,1,'mutant']]){
     sim.enemies.length=0;sim.round=round;sim.waveSlot=0;
-    const group=Array.from({length:6},()=>sim._spawnEnemy());
+    const group=Array.from({length:round===1?12:6},()=>sim._spawnEnemy());
     assert.equal(group[slot].type,type);
     if(round===1) {
       const walkers=group.filter(e=>e.type==='shambler');
-      assert.equal(new Set(walkers.map(e=>getAnatomy(e).role)).size,5);
+      assert.deepEqual(group.flatMap((e,i)=>e.type==='runner'?[i]:[]),[1,6,11]);
+      assert.equal(walkers.length,8);
+      assert.equal(new Set(walkers.map(e=>getAnatomy(e).role)).size,6);
       assert.equal(new Set(walkers.map(e=>getAnatomy(e).rot)).size,4);
     }
   }

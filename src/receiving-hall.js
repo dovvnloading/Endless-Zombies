@@ -1,26 +1,36 @@
 import * as THREE from '../vendor/three.module.js';
+import { craneLoom, curtain } from './rigging.js';
 
 const tau = 2 * Math.PI;
 const vertical = new THREE.Vector3(0, 1, 0);
 
-function inspectionPane(skyMap) {
+function inspectionPane(skyMap,stains) {
   const pane = new THREE.MeshBasicMaterial({ color: 0x91a79d, transparent: true, opacity: .048,
     depthWrite: false, side: THREE.DoubleSide });
   pane.onBeforeCompile = shader => {
     shader.uniforms.glassSky = { value: skyMap };
+    shader.uniforms.stains = { value: stains };
     // Keep the basic-material reflection direction and color blend. The
     // glass can sample the panorama directly, while water retains its PMREM.
     shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>
       #define USE_ENVMAP
-      #define ENVMAP_MODE_REFLECTION`);
+      #define ENVMAP_MODE_REFLECTION
+      varying vec2 glazing;`).replace('#include <uv_vertex>',`
+      #include <uv_vertex>
+      glazing=uv;`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <envmap_pars_fragment>', `varying vec3 vReflect;
-        uniform sampler2D glassSky;`)
+        uniform sampler2D glassSky,stains;
+        varying vec2 glazing;`)
       .replace('#include <envmap_fragment>', `vec2 skyUV = equirectUv(normalize(vReflect));
         vec2 skyDx = dFdx(skyUV), skyDy = dFdy(skyUV);
         skyDx.x -= round(skyDx.x); skyDy.x -= round(skyDy.x);
         vec3 reflection = textureGrad(glassSky, skyUV, skyDx, skyDy).rgb;
-        outgoingLight = mix(outgoingLight, outgoingLight * reflection, .20 * specularStrength);`);
+        float edge=1.-smoothstep(0.,.18,min(glazing.y,1.-glazing.y));
+        float runs=texture2D(stains,glazing*vec2(9.7,.51)).g;
+        float grime=texture2D(stains,glazing*vec2(2.73,1.09)).r;
+        diffuseColor.a+=.058*grime+edge*(.037+runs*.22);
+        outgoingLight = mix(outgoingLight*.42, reflection+.025,.31+.13*runs);`);
   };
   return pane;
 }
@@ -39,14 +49,115 @@ export function receivingMaterials() {
   const enamel = finish(new URL('../assets/receiving/enamel.jpg', import.meta.url), .59, .16);
   const oxide = finish(new URL('../assets/receiving/oxide.jpg', import.meta.url), .74, .16);
   const pavement = finish(new URL('../assets/receiving/pavement.jpg', import.meta.url), .81, .036, .021);
+  // One linear channel shared by every sector. Row zero is the archive.
+  const contact=loader.load(new URL('../assets/bunker-materials/contact.png',import.meta.url).href);
+  contact.flipY=false;
+  contact.format=THREE.RedFormat;
   // Adjacent slabs cut different pieces from a continuous grain field.
+  const storm={value:0};
   pavement.onBeforeCompile = shader => {
+    shader.uniforms.stormFlash=storm;
+    shader.fragmentShader='uniform float stormFlash;\n'+shader.fragmentShader;
+    shader.uniforms.floorContact={value:contact};
+    shader.fragmentShader='uniform sampler2D floorContact;\n'+shader.fragmentShader;
     shader.vertexShader = shader.vertexShader.replace('#include <uv_vertex>', `#include <uv_vertex>
       #ifdef USE_INSTANCING
         vec2 groundUv = (instanceMatrix * vec4(position,1.)).xz * .39;
         vMapUv = groundUv;
         vBumpMapUv = groundUv;
       #endif
+    `);
+    // Dark aggregate holds moisture longest. Sample a second, much wider
+    // footprint to break up the film across slab seams. The real spotlights
+    // and their occlusion still drive the specular response in every room.
+    shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',`
+      #include <roughnessmap_fragment>
+      #if defined(USE_MAP)
+        float aggregate=sampledDiffuseColor.g;
+        float runoff=texture2D(map,vMapUv*vec2(.137,.23)+vec2(.37,.11)).g;
+        float film=1.-smoothstep(.075,.163,runoff*.67+aggregate*.33);
+        vec2 ground=vMapUv/.39;
+        if(ground.x>18. && ground.y< -63.){
+          // Worn quarry tiles on the ward floor. Bevel the rim in screen
+          // space and let the rough joints absorb the clerestory reflection.
+          vec2 grid=(ground-vec2(36.,-80.7))*2.87;
+          vec2 edge=abs(fract(grid)-.5);
+          vec2 grad=max(fwidth(grid),vec2(.002));
+          vec2 grout=smoothstep(.487-grad,.487+grad,edge);
+          float seam=max(grout.x,grout.y);
+          vec2 cell=floor(grid);
+          float odd=mod(cell.x+cell.y,2.);
+          float height=.83+.17*fract(dot(cell,vec2(.351,.212)));
+          vec3 wash=mix(vec3(1.24,1.31,1.16),vec3(.57,.77,.75),odd);
+          float aisle=step(1.,abs(ground.x-36.))*step(abs(ground.x-36.),5.97);
+          wash=mix(wash,vec3(.39,.63,.57),aisle*.46);
+          diffuseColor.rgb=mix(diffuseColor.rgb*wash*height,vec3(.037,.04,.039),seam*.79);
+          film=clamp(.56+.48*film-.86*seam,.0,1.);
+        }
+        vec2 drain=(ground-vec2(6.18,-50.77))*vec2(.48,.66);
+        float spill=1.-smoothstep(.45,1.23,length(drain)+2.38*(runoff-.106)+.57*(aggregate-.12));
+        film=max(film,.94*spill);
+        roughnessFactor=mix(.79,.265,film);
+        diffuseColor.rgb*=(1.-.31*film)*(1.-.5*spill);
+      #endif
+    `).replace('#include <opaque_fragment>',`
+      #if defined(USE_MAP)
+        // Grazing reflection of the open roof, interrupted by the crane
+        // girders. Project onto the roof plane from the actual eye height.
+        vec2 slab=vMapUv/.39;
+        if(slab.x<18. && slab.y>-22. && slab.y<12. && film>.02){
+          vec3 n=inverseTransformDirection(normal,viewMatrix);
+          vec3 sight=normalize(vec3(slab.x,.04,slab.y)-cameraPosition);
+          vec3 reflected=reflect(sight,normalize(mix(vec3(0.,1.,0.),n,.58)));
+          vec2 roof=slab+reflected.xz*(9.05/max(reflected.y,.01));
+          vec2 aperture=1.-smoothstep(vec2(3.4,6.1),vec2(7.2,11.5),abs(roof-vec2(-1.,-.7)));
+          float lattice=smoothstep(.01,.23,abs(fract(roof.y*.25)-.5));
+          float sheen=film*aperture.x*aperture.y*(.25+.75*lattice)*smoothstep(.0,.45,reflected.y);
+          outgoingLight+=vec3(.018,.034,.047)*sheen;
+        }
+        // Project the actual clerestory onto the wet concrete. Only rays
+        // that reach the glazing above the north threshold return light.
+        if(slab.x<18. && slab.y<-40. && slab.y>-63. && film>.05){
+          vec3 n=inverseTransformDirection(normal,viewMatrix);
+          vec3 sight=normalize(vec3(slab.x,.046,slab.y)-cameraPosition);
+          vec3 r=reflect(sight,normalize(mix(vec3(0.,1.,0.),n,.21)));
+          float depth=(slab.y+62.72)/max(.03,-r.z);
+          vec2 wall=vec2(slab.x,.046)+r.xy*depth;
+          vec2 frame=abs(wall-vec2(-2.69,5.63));
+          float light=(1.-smoothstep(7.41,8.4,frame.x))*(1.-smoothstep(.29,.84,frame.y));
+          float bars=smoothstep(.01,.15,abs(fract((wall.x+9.56)/.573+.5)-.5));
+          outgoingLight+=vec3(.035,.075,.10)*light*film*(.23+.77*bars);
+        }
+        if(slab.x>18. && slab.y< -63.){
+          vec3 n=inverseTransformDirection(normal,viewMatrix);
+          vec3 ray=normalize(vec3(slab.x,.038,slab.y)-cameraPosition);
+          vec3 bounce=reflect(ray,normalize(mix(vec3(0.,1.,0.),n,.12)));
+          vec2 ceiling=slab+bounce.xz*(4.68/max(.028,bounce.y));
+          vec2 uv=abs(fract((ceiling-vec2(21.,-66.7))/vec2(10.,6.71)+.5)-.5);
+          float tubes=(1.-smoothstep(.075,.198,uv.x))*(1.-smoothstep(.0,.083,uv.y));
+          float extent=(1.-smoothstep(15.6,17.,abs(ceiling.x-36.)))*(1.-smoothstep(17.1,18.1,abs(ceiling.y+83.48)));
+          outgoingLight+=vec3(.043,.054,.055)*film*tubes*extent*smoothstep(.03,.33,bounce.y);
+        }
+        if(slab.x>18. && slab.y>-22.){
+          vec3 n=inverseTransformDirection(normal,viewMatrix);
+          vec3 sight=normalize(vec3(slab.x,.04,slab.y)-cameraPosition);
+          vec3 reflected=reflect(sight,normalize(mix(vec3(0.,1.,0.),n,.48)));
+          vec2 over=slab+reflected.xz*7.5/max(.02,reflected.y);
+          vec2 centre=slab-vec2(36.,0.);
+          float reach=-dot(centre,reflected.xz)/max(.01,dot(reflected.xz,reflected.xz));
+          float up=reflected.y*max(0.,reach);
+          vec2 column=abs(centre+reflected.xz*reach);
+          float span=max(.24,3.75-.132*up);
+          float silhouette=reach>0.?smoothstep(span*.61,span+.31,max(column.x,column.y)):1.;
+          float glow=pow(1.-max(.0,-sight.y),3.);
+          float rim=1.-smoothstep(1.2,2.31,length(abs(over-vec2(36.,0.))-vec2(2.63)));
+          outgoingLight+=(vec3(.026,.048,.065)+stormFlash*vec3(.098,.15,.23))*(.25+film)*glow*(.2+.8*silhouette);
+          outgoingLight+=vec3(.108,.065,.034)*rim*film+vec3(.023,.032,.041)*stormFlash;
+        }
+        vec2 footprint=(slab+vec2(20.,104.))/vec2(76.,128.);
+        outgoingLight*=texture2D(floorContact,footprint).r;
+      #endif
+      #include <opaque_fragment>
     `);
   };
   const timber = finish(new URL('../assets/receiving/timber.jpg', import.meta.url), .9, .01, .021);
@@ -59,18 +170,32 @@ export function receivingMaterials() {
   const brass = finish(new URL('../assets/receiving/brass.jpg', import.meta.url), .45, .32, .005);
   const cast = finish(new URL('../assets/receiving/cast-iron.jpg', import.meta.url), .71, .27);
   const cloth = finish(new URL('../assets/receiving/oilcloth.jpg', import.meta.url), .9, .015, .008);
+  cloth.side=THREE.DoubleSide;
   const skyMap = loader.load(new URL('../assets/receiving/night-sky.jpg', import.meta.url).href);
   skyMap.colorSpace=THREE.SRGBColorSpace;
   skyMap.mapping=THREE.EquirectangularReflectionMapping;
   const archive = finish(new URL('../assets/receiving/archives.jpg', import.meta.url), .95, 0, .0006);
+  const faceMap=loader.load(new URL('../assets/bunker-materials/faceplates.svg',import.meta.url).href);
+  faceMap.colorSpace=THREE.SRGBColorSpace;faceMap.anisotropy=4;
+  const faces=new THREE.MeshStandardMaterial({map:faceMap,color:0xc7bfa7,roughness:.92});
+  faces.onBeforeCompile=shader=>{
+    shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
+      #include <map_fragment>
+      diffuseColor.rgb*=.14+.86*smoothstep(.025,.33,sampledDiffuseColor.r);
+    `).replace('#include <opaque_fragment>',`
+      // Smoked glass rolls off the direct reflection in the lamp hotspot.
+      float hot=dot(outgoingLight,vec3(.21,.72,.07));
+      outgoingLight/=1.+hot*2.14;
+      #include <opaque_fragment>`);
+  };
   const paint = (color, roughness, metalness) => new THREE.MeshStandardMaterial({color, roughness, metalness});
-  return {enamel, oxide, pavement, timber, tread, plaster, tile, print, poster, archive, firebrick, brass, cast, cloth, skyMap,
+  return {storm,faces,enamel, oxide, pavement, timber, tread, plaster, tile, print, poster, archive, firebrick, brass, cast, cloth, skyMap,
     iron: paint(0x536267,.57,.37), worn: paint(0x939995,.38,.48),
     cable: paint(0x55534c,.55,.47), seal: paint(0x222a29,.88,.04),
     dial: paint(0xddd0a6,.74,.025), ochre: paint(0xbf9153,.7,.18),
     // Thin inspection glass carries a subdued sky reflection. A point-light
     // highlight a metre from the camera otherwise hides the instruments.
-    pane: inspectionPane(skyMap),
+    pane: inspectionPane(skyMap,plaster.map),
   };
 }
 
@@ -104,6 +229,7 @@ export function plate(w, x, y, z, width, height, region, angle = 0) {
   const mesh = w._mesh(geometry,archive[region] ? w.receiving.archive : w.receiving.print,x,y,z);
   mesh.rotation.y = angle;
   mesh.castShadow = false;
+  return mesh;
 }
 
 export function sheet(w, x, y, z, width, height, mat, angle = 0, repeat = 1) {
@@ -235,6 +361,7 @@ function overheadCrane(w) {
   w._coverBox(.25,5.71,2.53,4.7,.83,.09,a.oxide);
   plate(w,.25,5.71,2.586,4.57,.77,'crane');
   plate(w,.25,5.74,.58,4.6,.78,'crane',Math.PI);
+  craneLoom(w);
   const hx=-4.42;
   w._coverBox(hx,6.45,1.58,2.07,.54,1.83,a.enamel);
   for (const x of [hx-.71,hx+.71]) for(const z of [.86,2.29])disc(w,x,6.65,z,.21,.16,a.iron);
@@ -263,18 +390,22 @@ function overheadCrane(w) {
   for(const x of [-3.7,3.7])w._box(x,10.02,-2,.12,.14,16.3,a.iron);
 }
 
-export function clockwork(w, x, y, z, r, isClock, reading = -.71) {
-  const a=w.receiving;
-  disc(w,x,y,z,r,r*.30,a.seal,40);
-  disc(w,x,y,z+r*.15,r*.927,r*.045,a.dial,40);
-  rim(w,x,y,z+r*.18,r*.94,r*.042,a.brass,40);
-  const face=z+r*.184;
-  for(let i=0;i<(isClock?60:31);i++) {
-    const t=isClock?i*tau/60:-2.18+i*4.36/30;
-    const dx=Math.sin(t),dy=Math.cos(t),major=i%5===0;
-    strut(w,[x+r*dx*(major?.71:.82),y+r*dy*(major?.71:.82),face],
-      [x+r*.89*dx,y+r*.89*dy,face],r*(major?.055:.018),r*.014,a.seal);
+export function dialFace(radius,slot){
+  const shape=new THREE.CircleGeometry(radius,32);
+  const uv=shape.attributes.uv;
+  for(let i=0;i<uv.count;i++){
+    uv.setXY(i,((slot%4)+.5+(uv.getX(i)-.5)*.985)/4,
+      (1.5-Math.floor(slot/4)+(uv.getY(i)-.5)*.985)/2);
   }
+  return shape;
+}
+
+export function clockwork(w, x, y, z, r, isClock, reading = -.71, slot=3) {
+  const a=w.receiving;
+  disc(w,x,y,z,r,r*.30,a.seal,32);
+  rim(w,x,y,z+r*.18,r*.94,r*.059,a.brass,32);
+  const face=z+r*.184;
+  w._mesh(dialFace(r*.924,isClock?0:slot),a.faces,x,y,face);
   function hand(t,length,width,mat,layer){
     const dx=Math.sin(t),dy=Math.cos(t);
     strut(w,[x-.14*r*dx,y-.14*r*dy,face+layer*r],[x+length*r*dx,y+length*r*dy,face+layer*r],width*r,.026*r,mat);
@@ -331,6 +462,7 @@ function receivingBooth(w) {
     sheet(w,px,2.19,z,depth,1.47,a.pane,Math.PI/2);
     w._boxSurface(px,2.19,z,.04,1.46,depth);
   }
+  curtain(w,left+.15,2.89,2.39,1.19,1.39,Math.PI/2,a.cloth,1.65);
   // Right side of shed is a closed personnel door with a real latch and straps.
   w._coverBox(right+.07,1.42,z-.72,.12,2.17,1.14,a.enamel);
   for(const y of [.54,1.98])w._box(right+.15,y,z-.75,.06,.09,.90,a.iron);
@@ -385,8 +517,41 @@ function receivingBooth(w) {
   plate(w,x-.72,.98,back-.083,.54,.73,'manifest',Math.PI);
 }
 
+// Reuse the original medicine chest and cross. Keep the pulls shallow
+// so the treatment aisle and sill stay clear.
+function medicineChest(w){
+  const a=w.receiving;
+  w._box(0,.143,20.638,1.4,.259,.433,a.cast,.78);
+  w._box(0,.247,20.623,1.53,.079,.507,a.iron);
+  w._box(0,2.193,20.62,1.54,.048,.545,a.enamel,1.11);
+  w._box(0,1.204,20.386,1.466,1.858,.018,a.seal);
+  w._box(0,1.475,20.37,1.342,1.241,.024,a.enamel,1.16);
+  w._box(0,1.35,20.356,.808,.787,.014,a.iron,.74);
+  w._box(0,1.35,20.348,.763,.739,.012,a.plaster,1.37);
+  for(const side of [-1,1]){
+    w._box(side*.704,1.196,20.366,.067,1.87,.042,a.enamel);
+    for(const y of [.427,.685]){
+      w._box(side*.333,y,20.366,.649,.238,.032,a.enamel,side*y<-.5?.79:.97);
+      w._box(side*.333,y,20.346,.245,.081,.016,a.cast,.61);
+      w._box(side*.333,y+.021,20.332,.21,.023,.023,a.worn);
+    }
+    for(let j=0;j<4;j++){
+      const y=1.834+j*.056;
+      w._box(side*.299,y,20.353,.46,.027,.015,a.seal);
+      w._box(side*.299,y+.015,20.342,.475,.022,.024,a.worn,.69);
+    }
+    for(const y of [.938,1.771]){
+      w._box(side*.661,y,20.34,.076,.145,.024,a.oxide);
+      w._box(side*.678,y,20.324,.031,.15,.024,a.iron);
+    }
+  }
+  for(const y of [1.238,1.476])w._box(-.525,y,20.339,.086,.06,.042,a.cast);
+  w._box(-.525,1.357,20.314,.036,.266,.035,a.brass);
+}
+
 function infirmary(w) {
   const a=w.receiving,m=w.mat;
+  medicineChest(w);
   // Recessed enamel panels and tiled lining pick out the treatment bay against
   // the brick shell. The open approach to the medic remains on the rail axis.
   for(const [x,width] of [[-1.7,5.7],[4.66,6.82],[9.65,3]]) {
@@ -439,7 +604,8 @@ function wallBays(w) {
   const a=w.receiving;
   // Patches stop at the existing firing windows and station boards.
   for(const side of [-1,1]) {
-    for(const [start,end] of [[-20.6,-11],[-5.7,4.48],[9.55,20.72]]) {
+    const north=side<0?[[-20.6,-11]]:[[-20.6,-17.25],[-13.95,-11]];
+    for(const [start,end] of [...north,[-5.7,4.48],[9.55,20.72]]) {
       const len=end-start;
       sheet(w,side*17.641,2.25,(start+end)/2,len,4.4,a.plaster,-side*Math.PI/2,len/4.1);
       w._box(side*17.596,4.49,(start+end)/2,.15,.10,len,a.iron);
@@ -564,7 +730,7 @@ function apronPaint(w) {
 function northGantry(w) {
   const a=w.receiving,m=w.mat, z=-20.58;
   w._coverBox(.25,6.37,z,18.2,.17,1.41,a.tread);
-  for(const dx of [-8.62,-3.8,1.1,5.94,9.05]){
+  for(const dx of [-8.62,-3.8,3.35,5.94,9.05]){
     strut(w,[dx,5.19,-21.69],[dx,6.25,z+.62],.13,.14,a.enamel);
     w._box(dx,5.91,-21.58,.21,1.46,.16,a.iron);
   }
@@ -682,6 +848,7 @@ export function lightReceivingHall(w) {
     light.position.set(f.x,f.y-.115,f.z); light.target.position.set(...f.target);
     w.scene.add(light,light.target);
     if(f.z>0) southernSpots.push(light);
+    else w.fixedSpots.push(light);
   }
   const booth=new THREE.PointLight(0xffc78a,4,4.2,2);
   booth.position.set(7.66,2.67,3.69);w.scene.add(booth);

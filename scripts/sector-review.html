@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<title>Kaltvar · Environment review</title>
+<style>
+body { margin:0; background:#080b0e; color:#efe6d1; font:12px system-ui }
+canvas { display:block; width:100vw; height:100vh }
+nav { position:fixed; left:0; bottom:0; display:flex;align-items:center;gap:.5rem;
+  padding:.4rem;background:#111b;flex-wrap:wrap }
+button { background:#242422; color:inherit; border:1px solid #665b48; cursor:pointer }
+button[aria-pressed=true] { color:#ffc16e }
+</style>
+<canvas aria-label="Bunker"></canvas>
+<nav><button id="render">Render High preview</button><output>Starts WebGL and prepares lighting on this device.</output></nav>
+<script type="module">
+// A single stationary frame on request. Use the production camera, post,
+// light rig, station states and shadow bake without running a second game.
+const passages=location.search.includes('passages');
+const measureLights=new URLSearchParams(location.search).has('lighting');
+const district=passages||location.search.includes('district');
+const views=passages?[
+  ['Aprons',-.7,1.1,-5.18,-6.6,3.31,0],['Hooks',-7.5,-2,-6,-6,3.04,0],
+  ['Receiver',3.77,-27.2,5.02,-35.65,3,1],['Wire',-10.91,-25.54,-10,-36,2.5,1],
+  ['Weir',2.72,-52,-2.4,-53.2,.77,2],['Deep',-5.1,-51.94,-5,-53.56,.25,2],
+  ['Muffling',10.64,-71.87,8,-76,1.66,3],['Impression',10.7,-76.94,8,-76.94,1.68,3],
+  ['Casters',22.13,-85.32,23.34,-84.07,.53,4],['Footboard',26.56,-85.1,24.92,-84,.94,4],
+  ['Linen',24.1,-85.85,24,-84,1.08,4],['Wristband',47.58,-95.16,47,-97,1.12,4],
+  ['Porters',20.42,-86.4,26.5,-79.5,1.45,4],['Shroud',24.97,-81.52,23.55,-84,1.25,4],
+  ['Transfers',26.41,-77.9,23.54,-63,1.86,4],['Dispensary',41.76,-68.26,29,-68,2.52,4],
+  ['Baggage',26.8,-55.4,24,-53,1,5],['Cinders',36.36,-49,31,-41,1.24,5],
+  ['Concourse',26.73,-40,35.92,-30.86,2.2,5],['Spur',19.62,-30.74,11,-29.8,1.69,5],
+  ['Underpass',10.86,-29.36,19.01,-30.56,1.6,5],
+  ['Stormfront',24.3,-18.7,46,5,5.85,6],['Perimeter',42,-1.8,52.9,11,3.9,6],
+  ['Squall',36.25,7.4,28,21,6.6,6],['Breakers',30.7,-6.5,25,-11,1.2,6],
+]:district?[
+  ['Lock',1,-15,0,-22,2.35,0],['Relay',.7,-24.5,0,-29.4,1.84,1],
+  ['Intake',-10.5,-43,-12,-48,1.7,2],['Steam',4.5,-51.61,-7,-52,.87,3],['Crossing',12.22,-84.2,20.7,-86.8,2,4],
+  ['Theatre',37,-71,36,-81,2.5,4],['Office',32.53,-82.42,31,-87.16,1.59,4],
+  ['Beds',20.83,-86.32,24,-91,1.28,4],['Isolation',45.6,-91.83,47,-97,1.69,4],
+  ['Platform',26.8,-61.39,33,-46,2.98,5],['Coaches',36,-47.5,32,-53,1.79,5],
+  ['Signal',45.3,-34.37,50,-27.65,2.24,5],['Tunnel',19.94,-31.3,11,-29.43,1.72,5],
+  ['Court',25.4,-19.85,35.2,1,4.63,6],['Mast',34,11,36,0,3.1,6],
+  ['Storm',47.48,5.43,34.31,-2.63,3.74,6],['ReturnGate',24,-16.2,17.9,-15.7,2.12,7],
+]:location.search.includes('routes')?[
+  ['Stores',-10,14.5,-15,10.5,.95],['Sacks',12.7,5.6,13.1,1.8,1],
+  ['Pier',-6.9,-5,-11.6,-12.4,2.1],['Window',12.1,-5.9,17.7,-8.5,1.75],
+  ['Apron',5.7,-6,-1,-2,.8],['Roof',1.3,-3,3,-10,10],
+  ['Cable',-9.67,-25.9,-8.55,-32,1.42],['Return',5.26,-25.1,6.49,-34,1.43],
+  ['Outlet',5.87,-45.55,6.06,-57.76,1.22],['Sump',-10.8,-57.6,-9.6,-63,1.52],
+  ['Screen',3.8,-70.6,7.33,-76,1.5],['Aisle',11,-72.5,12.51,-85,1.68],
+  ['Chairs',2.3,-92,6.1,-98,1.49],
+  ['Contact',1,12,1,5,1.55],['Signalman',1,12,1,11,1.65],
+]:[
+  ['Freight',0,8,0,-12],['Winch',-4,7,-9,1],['Kiln',1,-7,7,-16],['Gate',0,-12,0,-24],
+  ['Gallery',-10,-23,-10,-34],['Sender',0,-25,0,-33],
+  ['Meters',-.61,-28.78,-.61,-32],['Booth',1.7,5,7.5,3.86],
+  ['Pumps',.5,-42,-3,-52],['Bridge',1,-52,-11,-52],
+  ['Listening',0,-66,0,-82],['Receiver',-3,-76,0,-84],['Discs',-12,-68.5,-12,-72],
+];
+if(passages)views.push(['Furnace',4.5,-9.1,7,-15.2,2.1,0],['Gauge',-10.57,-51.36,-13.5,-52.82,2.1,2],['Switchboard',-11.07,-14,-14.35,-17.2,1.62,0],
+  ['Unlit',-.7,1.1,-5.18,-6.6,3.31,0],['Patient',-10.41,-12.8,-13.15,-15.19,1.4,0]);
+const bar=document.querySelector('nav'),label=document.querySelector('output');
+// Opening this helper is inert. Hosted review explicitly starts a single
+// render session, then captures the full route set from that context.
+const start=document.querySelector('#render');
+await new Promise(resolve=>start.addEventListener('click',resolve,{once:true}));
+start.remove();label.textContent='Preparing the bunker…';
+try{
+  await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
+  const [THREE,{RenderEngine},{BunkerWorld},{Simulation},{ActorSystem}]=await Promise.all([
+    import('../vendor/three.module.js'),import('../src/renderer.js'),import('../src/world.js'),
+    import('../src/simulation.js'),import('../src/actors.js'),
+  ]);
+  window.addEventListener('error',event=>{
+    label.textContent=document.body.dataset.error=event.message;
+  });
+  const engine=new RenderEngine(document.querySelector('canvas'),{quality:'high',brightness:1.1});
+  const {camera,renderer,scene}=engine;
+  renderer.debug.onShaderError=(gl,program,vs,fs)=>{
+    throw new Error([gl.getProgramInfoLog(program),gl.getShaderInfoLog(vs),gl.getShaderInfoLog(fs)].join(' '));
+  };
+  renderer.info.autoReset=false;
+  const ready=new Promise(resolve=>{THREE.DefaultLoadingManager.onLoad=resolve;});
+  const world=new BunkerWorld(scene,{quality:'high'}),sim=new Simulation({world:world.collision});
+  const actors=new ActorSystem(scene,{quality:'high',simulation:sim,lamp:world.air.lamp});
+  // Fixed opening, advanced once without rendering intervening frames.
+  let state=77;
+  sim.random=()=>((state=(Math.imul(state,1664525)+1013904223)>>>0)/4294967296);
+  const signalman={id:701,appearanceSeed:113,type:'shambler',occupation:2,decay:2,
+    x:1,y:0,z:11.17,yaw:0,health:74,maxHealth:74,motion:0,phase:1,stride:0,poseTime:1.7};
+  const lamp=new THREE.SpotLight(0xdce8db),target=new THREE.Object3D();
+  lamp.position.set(.09,-.06,.05);target.position.set(0,-.75,-25);
+  camera.add(lamp,target);lamp.target=target;
+  const first=new URLSearchParams(location.search).get('first');
+  let torch=true,power=false,current=Math.max(0,views.findIndex(([name])=>name===first));
+  await ready;
+  THREE.DefaultLoadingManager.onLoad=undefined;
+  if(!world.fixedField.enabled.value)throw Error('Failed to load the precomputed lamp sheet');
+  function measure(path){
+    renderer.info.reset();
+    engine.bakeStaticShadows();
+    let spots=0,points=0,pixels=0,targets=0;
+    scene.traverse(l=>{
+      if((l.isSpotLight||l.isPointLight)&&l.layers.isEnabled(0)){
+        if(l.isSpotLight)spots++;else points++;
+        if(l.shadow.map){pixels+=l.shadow.map.width*l.shadow.map.height;targets++;}
+      }
+    });
+    const {calls,triangles}=renderer.info.render;
+    return {path,spots,points,targets,shadowDraws:calls,shadowTriangles:triangles,shadowPixels:pixels};
+  }
+  // Compare the two shadow-only passes from the same camera before the
+  // stills. Release native targets before the production path runs.
+  if(measureLights){
+    const fixed=world.fixedField;
+    fixed.selectBaked(false);
+    world.setQuality('high');
+    const native=measure('native');
+    world.releaseShadowMaps();
+    fixed.selectBaked(true);
+    world.setQuality('high');
+    const baked=measure('baked');
+    if(baked.spots!==native.spots-19||baked.points!==native.points-1||baked.targets!==1||
+        baked.shadowDraws>=native.shadowDraws)throw Error('Lighting regression '+JSON.stringify([native,baked]));
+    document.body.dataset.lighting=JSON.stringify({native,baked});
+  }
+  const buttons=[];
+  function draw(){
+    const [name,x,z,tx,tz,ty=sim.player.y,stage=0]=views[current];
+    if(district){
+      if(sim.route.stage!==stage){sim.route.stage=stage;sim._syncDoors();}
+      power=stage>0;
+      sim.route.done={call:name==='Isolation'||name==='Wristband',mast:name==='Mast'};
+      if(passages){
+        const poses={
+          Aprons:['trolley',.95],Hooks:['trolley',1.18],
+          Receiver:['carrier',1.29],Wire:['carrier',1.38,1],
+          Weir:['sump',1.06],Deep:['sump',1.09,1],
+          Muffling:['breath',1.44,1],Impression:['breath',1.94,1],
+          Shroud:['cot',1.18],Linen:['cot',1.28],Baggage:['porter',1.63],
+          Spur:['footfall',1.83,0,true],Underpass:['footfall',2.09],
+          Stormfront:['thunder',.39],Squall:['thunder',.51],
+        };
+        const [id,age=0,index=0,fromEast=false]=poses[name]||[];
+        sim.route.passage={id,age,index,fromEast};
+      }
+      sim.route.hold=name==='Mast'?13:0;
+      sim.route.purge=name==='Steam'?5:0;
+      sim.route.departure=stage>5?10:0;
+    }
+    if(!district&&name!=='Contact')sim.route.stage=z<-63?3:z<-40?2:z<-22?1:0;
+    camera.position.set(x,sim.player.y,z);camera.lookAt(tx,ty,tz);
+    world.illuminate(lamp,torch&&!['Furnace','Gauge','Switchboard','Unlit','Patient'].includes(name),false);
+    if(name==='Contact'&&sim.round<1){
+      sim.start();sim._nextWave();
+      for(let i=0;i<195;i++)sim.update(.04);
+    }
+    const enemies=name==='Signalman'?[signalman]:name==='Contact'?sim.enemies:
+      name==='Patient'?[{...signalman,x:-13.15,z:-15.19,yaw:.78}]:[];
+    if(actors.actors.size&&!actors.actors.has(enemies[0]?.id))actors.reset();
+    actors.update(0,{enemies,player:sim.player,time:sim.elapsed},camera);
+    sim.power=power;world.syncBarricades(sim.barricades);world.syncStations(sim.stationStates());
+    world.update(0,1,power,false,z,sim.vault,x,sim.route);
+    world.prepareView(camera,actors);
+    if(world.hasPendingStaticShadows())engine.bakeStaticShadows();
+    renderer.info.reset();engine.render(1,0);
+    const gl=renderer.getContext(),error=gl.getError();
+    if(error!==gl.NO_ERROR||gl.isContextLost())throw Error('WebGL error '+error+' in '+name);
+    buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===current)));
+    light.setAttribute('aria-pressed',String(torch));supply.setAttribute('aria-pressed',String(power));
+    const {calls,triangles}=renderer.info.render;
+    label.textContent=name+' · '+calls+' draws · '+triangles+' tris';
+  }
+  function button(title,fn){
+    const b=document.createElement('button');b.textContent=title;
+    b.onclick=()=>{fn();draw();};bar.insertBefore(b,label);return b;
+  }
+  // Preparation uses the same asynchronous shader path as the live menu.
+  await world.withQualityShaders('high',()=>engine.compileQuality('high'));
+  views.forEach(([name],i)=>{
+    const b=button(name,()=>current=i);
+    b.dataset.view=name;
+    buttons.push(b);
+  });
+  const light=button('Torch',()=>torch=!torch), supply=button('Power',()=>power=!power);
+  window.onresize=()=>{engine.resize();draw();};
+  draw();
+}catch(error){label.textContent=document.body.dataset.error=error.message;throw error;}
+</script></html>

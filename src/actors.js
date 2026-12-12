@@ -1,4 +1,6 @@
 import * as THREE from '../vendor/three.module.js';
+import { infectedEyeMaterial } from './infected-eyes.js';
+import { bindFixedLamps } from './fixed-lighting.js';
 import { createInfectedActor, poseInfectedActor, finishInfectedPose, syncInfectedSurface, syncInfectedHeadScale, loadInfectedSurfaces, infectedFloorOffset } from './infected-mesh.js';
 import { getWeaponProfile, sampleReloadPose, sampleShotPose, ShotMotion, pistolReloadDetails, mp40ReloadDetails, sampleTrenchEjecta } from './weapon-motion.js';
 import { buildServicePistol, disposeServicePistol, samplePistolEjecta } from './service-pistol.js';
@@ -150,11 +152,11 @@ function showInstances(mesh, count) {
 }
 
 export class ActorSystem {
-  constructor(scene, { quality = 'high', gore = true, simulation = null, onContact = null } = {}) {
+  constructor(scene, { quality = 'high', gore = true, simulation = null, onContact = null, lamp } = {}) {
     this.simulation = simulation;this.onContact=onContact;
     this.infectedSurfaces = loadInfectedSurfaces();
     this.scene = scene; this.gore = gore; this.quality = quality; this.reducedMotion = false; this.actors = new Map(); this.retired = new Set();
-    this.materials = { eyes: new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }) };
+    this.materials = { eyes: infectedEyeMaterial(lamp) };
     this.particles = []; this.sparks = []; this.smoke = []; this.puddles = []; this.tracers = []; this.shockwaves = []; this.grenades = new Map(); this.pickups = new Map(); this.time = 0;
     this.particlePool = [];
     this.fragments=new VoxelFragments(scene,simulation,quality);
@@ -202,6 +204,8 @@ export class ActorSystem {
       this.pickupMaterials[type] = new THREE.MeshStandardMaterial({ color, roughness: .65, metalness: .25, emissive: color, emissiveIntensity: .25 });
       this.pickupHaloMaterials[type] = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .5, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
     }
+    for(const material of [this.debrisMaterial,this.puddleMaterial,this.grenadeMaterial,this.fragments.mesh.material,
+      this.surfaceMarks.mesh.material,...Object.values(this.pickupMaterials)])bindFixedLamps(scene,material);
   }
   setQuality(quality) {
     this.quality = quality;
@@ -227,10 +231,15 @@ export class ActorSystem {
     const enemy = { id: -1, type: 'shambler', x: player.x, z: player.z, yaw: player.yaw, health: 100 };
     enemy.x -= Math.sin(player.yaw) * 3;
     enemy.z -= Math.cos(player.yaw) * 3;
-    this.warmActor ??= createInfectedActor(enemy, this.materials.eyes, this.infectedSurfaces, this.gore);
+    this.warmActor ??= this._makeActor(enemy);
     this._animate(this.warmActor, enemy, 0, player, this.time);
     this.scene.add(this.warmActor.group);
     return () => this.scene.remove(this.warmActor.group);
+  }
+  _makeActor(enemy) {
+    const actor=createInfectedActor(enemy,this.materials.eyes,this.infectedSurfaces,this.gore);
+    bindFixedLamps(this.scene,actor.mesh.material);
+    return actor;
   }
   combatEffectPrograms() {
     const effects = new THREE.Group();
@@ -973,7 +982,7 @@ export class ActorSystem {
       if (this.retired.has(enemy.id) && (enemy.dead || enemy.health <= 0)) continue;
       present.add(enemy.id); let actor = this.actors.get(enemy.id);
       if (!actor) {
-        actor = createInfectedActor(enemy, this.materials.eyes, this.infectedSurfaces, this.gore);
+        actor = this._makeActor(enemy);
         actor.mesh.material.color.setScalar(this.infrared ? 2.2 : 1);
         actor.group.position.set(enemy.x, 0, enemy.z);
         if (Number.isFinite(enemy.yaw)) actor.group.rotation.y = enemy.yaw;

@@ -2,8 +2,10 @@ import * as THREE from '../vendor/three.module.js';
 import { getAnatomy } from './infected-anatomy.js';
 import { MAX_WOUNDS, sampleInfectedPose } from './infected-motion.js';
 import { cellPresent, partMissing, infectedSurfaceTile } from './infected-damage.js';
+import { contourFor } from './infected-contours.js';
+import { eyeSurface } from './infected-eyes.js';
 
-const cube=new THREE.BoxGeometry(1,1,1), dummy=new THREE.Object3D(), matrix=new THREE.Matrix4();
+const dummy=new THREE.Object3D(), matrix=new THREE.Matrix4();
 function rigidSkin(shader) {
   shader.vertexShader=shader.vertexShader.replace('#include <skinbase_vertex>','mat4 boneMatX=getBoneMatrix(skinIndex.x);')
     .replace('#include <skinnormal_vertex>','objectNormal=mat3(boneMatX)*objectNormal;')
@@ -50,44 +52,122 @@ varying vec3 vClean;
 varying vec4 vOld;
 uniform sampler2D tissueAtlas;
 uniform float decayStage;
+uniform float faceJoint;
 uniform float showGore;
 uniform int lesionCount;
 uniform vec4 lesionData[${MAX_WOUNDS*2}];
-float grainHash(vec3 p){
-  p=fract(p*.1031); p+=dot(p,p.yzx+33.33); return fract((p.x+p.y)*p.z);
-}
-float tissueNoise(vec3 p){
-  vec3 i=floor(p), t=fract(p); t=t*t*(3.-2.*t);
-  return mix(mix(mix(grainHash(i),grainHash(i+vec3(1,0,0)),t.x),
-                 mix(grainHash(i+vec3(0,1,0)),grainHash(i+vec3(1,1,0)),t.x),t.y),
-             mix(mix(grainHash(i+vec3(0,0,1)),grainHash(i+vec3(1,0,1)),t.x),
-                 mix(grainHash(i+vec3(0,1,1)),grainHash(i+vec3(1,1,1)),t.x),t.y),t.z);
+vec3 tissueField(vec2 atlasTile,vec2 p){
+  // Derivatives before wrapping keep the material sharp at tile seams.
+  vec2 scale=vec2(.244,.488);
+  return textureGrad(tissueAtlas,(atlasTile+.012)*vec2(.25,.5)+fract(p)*scale,
+                     dFdx(p)*scale,dFdy(p)*scale).rgb;
 }`;
 const surfacePaint = `
 vec3 site=vTissue+vec3(vFinish.x*.79,0.,0.);
 vec3 axis=abs(vPlane);
-vec2 uv=axis.z>=max(axis.x,axis.y) ? site.xy : axis.x>axis.y ? site.zy : site.xz;
-float tile=vFinish.z;
+float tile=floor(vFinish.z+.5);
 vec2 tileIndex=vec2(mod(tile,4.),floor(tile*.25));
-vec2 period=uv*(tile==5.?vec2(1.9,2.6):vec2(2.1,1.8));
-vec2 atlasUV=(tileIndex+(.012+.976*fract(period)))/vec2(4.,2.);
-vec3 field=texture2D(tissueAtlas,atlasUV).rgb;
-float irregular=tissueNoise(site*27.);
+vec2 frequency=tile==5.?vec2(1.9,2.6):vec2(2.1,1.8);
+vec3 weights=axis*axis;
+weights*=weights;
+weights/=max(.001,dot(weights,vec3(1.)));
+vec3 field=tissueField(tileIndex,site.zy*frequency)*weights.x
+          +tissueField(tileIndex,site.xz*frequency)*weights.y
+          +tissueField(tileIndex,site.xy*frequency)*weights.z;
+float irregular=clamp(.5+(field.g-.40)*.81+(field.r-.5)*.53,.03,.97);
 float fleck=field.r;
 float wetness=0., relief=0.;
 diffuseColor.rgb=mix(vClean*diffuse,diffuseColor.rgb,showGore);
 if(tile>=1. && tile<=4.){
-  diffuseColor.rgb*=.46+.47*fleck+.38*field.g;
-  diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.54,.43,.67),field.b*(.40+.12*decayStage));
+  diffuseColor.rgb*=.11+.63*fleck+.41*field.g;
+  diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.52,.35,.59),field.b*(.60+.13*decayStage));
   diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.52,.65,.51),smoothstep(.43,.81,field.g)*.72);
-  wetness=decayStage<1.5 ? .11*irregular : 0.;
+  wetness=decayStage<1.5 ? .14*irregular : .043*irregular;
+  if(abs(vFinish.x-faceJoint)<.25 && vTissue.z>.04){
+    vec2 hollow=(vec2(abs(vTissue.x),vTissue.y)-vec2(.059,.132))*vec2(19.,25.);
+    float orbit=1.-smoothstep(.18,1.55,dot(hollow,hollow));
+    float lips=1.-smoothstep(.045,.080,vTissue.y);
+    diffuseColor.rgb*=mix(vec3(1.),vec3(.19,.095,.14),max(orbit,lips));
+    // Dried folds and pooling under the eyes follow the skull in bone
+    // space. Subtle asymmetry prevents both halves from reading as a mask.
+    vec2 face=vTissue.xy;
+    float side=abs(face.x);
+    float y=face.y+.006*face.x+.007*(field.g-.48);
+    float cheek=1.-smoothstep(.005,.043,abs(y-.084-.39*side));
+    float temple=smoothstep(.084,.137,side);
+    float pallor=smoothstep(.071,.26,y);
+    float stain=smoothstep(.49,.67,field.g+field.b*.27-.16*(fleck-.5));
+    float pitting=smoothstep(.27,.76,field.b+.67*(.51-fleck)+.18*stain);
+    float fold=abs(y-.111-.65*(side-.058)*(side-.058)*19.+.0014*sin(143.*face.x));
+    float lid=(1.-smoothstep(.001,.004,fold))*(1.-smoothstep(.023,.042,abs(side-.058)));
+    float furrow=abs(sin(243.*(y-.34*side*side)+1.83*field.g));
+    float line=(1.-smoothstep(.0,.48,furrow))*smoothstep(.168,.201,y)*(1.-smoothstep(.211,.245,y));
+    diffuseColor.rgb*=vec3(.8,.683,.692)*(.94-.46*temple-.21*cheek-.14*pallor);
+    diffuseColor.rgb*=mix(vec3(1.),vec3(.45,.27,.36),stain*.75+pitting*.19);
+    diffuseColor.rgb*=1.-.38*lid-.24*line;
+    relief-=.0011*lid+.00085*line+.0018*pitting;
+    wetness+=.064*(1.-pallor)*stain;
+    float groove=abs(abs(vTissue.x)+.57*(vTissue.y-.071)-.044);
+    float crease=(1.-smoothstep(.001,.009,groove))*(1.-smoothstep(.018,.041,abs(vTissue.y-.063)));
+    diffuseColor.rgb*=1.-.48*crease;
+    relief-=.0017*crease;
+    wetness+=.14*orbit;
+  }
+  if(abs(vFinish.x-faceJoint-1.)<.25)
+    diffuseColor.rgb*=vec3(.46,.35,.34)*(.58+.4*fleck);
 }else if(tile==5.){
   diffuseColor.rgb*=.34+.90*fleck+.36*field.b;
   diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(1.13,.72,.68),field.g*.65);
+}else if(tile==7.){
+  float oxides=smoothstep(.39,.79,field.g+field.b*.24);
+  diffuseColor.rgb*=.34+.89*fleck+.38*irregular;
+  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.074,.035,.017)*(.39+fleck),oxides*.81);
+  float chip=smoothstep(.54,.73,field.b)*smoothstep(.34,.8,fleck);
+  diffuseColor.rgb+=chip*vec3(.137,.129,.113);
+  relief-=.0017*oxides+.0011*chip;
 }else{
   diffuseColor.rgb*=.52+.58*fleck+.22*irregular;
   diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.52,.46,.39),field.g*.65);
   diffuseColor.rgb+=vec3(.029,.025,.017)*field.b;
+  if(tile==0. && faceJoint>=0. && abs(vFinish.x-faceJoint-.5)<.65){
+    // Enamel discolours towards the root. Mask the small tooth row in
+    // joint space to keep the same light response as the surrounding face.
+    float row=abs(vFinish.x-faceJoint)<.25?.042:-.009;
+    float root=smoothstep(.002,.009,abs(vTissue.y-row));
+    if(vTissue.z>.07&&abs(vTissue.x)<.044&&abs(vTissue.y-row)<.011){
+      diffuseColor.rgb*=mix(vec3(.63,.55,.43),vec3(.28,.132,.079),root)*(.32+fleck);
+      wetness+=.14;
+    }
+  }
+  if(tile==0. && faceJoint>=0. && abs(vFinish.x-faceJoint-.5)>.65){
+    // Tension fans out from the armpit and waist. Cloth bunches at the
+    // ends of each limb, leaving the stretched centre relatively smooth.
+    float x=vTissue.x,y=vTissue.y;
+    float stain=smoothstep(.43,.75,field.g+.18*field.b);
+    float warp=(field.g-.37)*.011;
+    float crease,shade;
+    if(abs(vFinish.x-1.)<.25){
+      float side=abs(x+.014);
+      float tuck=abs(y-.047-.54*side+.27*x+warp);
+      float pull=abs(y-.102-.43*side-.14*x+warp);
+      float shoulder=abs(y-.34+.44*side+.15*x+warp);
+      float seam=abs(x+.016+warp*.42);
+      crease=(1.-smoothstep(.001,.016,min(tuck,pull)))*smoothstep(.02,.19,side);
+      crease+=.72*(1.-smoothstep(.0,.011,shoulder))*smoothstep(.09,.20,side);
+      crease+=.68*(1.-smoothstep(.001,.005,seam))*smoothstep(.1,.13,vTissue.z);
+      float collar=smoothstep(.217,.366,y-.52*side);
+      shade=.59*collar+.28*smoothstep(.163,.254,side);
+      stain=max(stain,collar*.74);
+    }else{
+      float bend=abs(y+.211+.36*x+warp);
+      float cuff=abs(y+.246-.16*x+.17*vTissue.z+warp);
+      crease=(1.-smoothstep(.0,.012,min(bend,cuff)))*smoothstep(.018,.069,abs(vTissue.z)+abs(x));
+      shade=.28*(1.-smoothstep(.01,.09,abs(y+.25)));
+    }
+    diffuseColor.rgb*=max(.19,.96-shade-.34*crease);
+    diffuseColor.rgb*=mix(vec3(1.),vec3(.34,.29,.25),stain);
+    relief-=(.0022*crease+.0009*stain)*(1.-smoothstep(3.,8.,vViewPosition.z));
+  }
 }
 if(vOld.w>0. && showGore>.5){
   vec3 injury=(vTissue-vOld.xyz)/vOld.w;
@@ -158,7 +238,8 @@ for(int j=0;j<${MAX_WOUNDS};j++){
 function skinMaterial(model,atlas) {
   const material=new THREE.MeshStandardMaterial({ vertexColors:true,roughness:1,metalness:.035 });
   const uniforms={
-    tissueAtlas:{value:atlas},decayStage:{value:model.rot},showGore:{value:1},lesionCount:{value:0},
+    tissueAtlas:{value:atlas},decayStage:{value:model.rot},faceJoint:{value:model.type==='k9'?-1:model.parts.head},
+    showGore:{value:1},lesionCount:{value:0},
     lesionData:{value:new Float32Array(MAX_WOUNDS*8),needsUpdate:false},
   };
   material.onBeforeCompile=shader=>{
@@ -175,7 +256,10 @@ function skinMaterial(model,atlas) {
       .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
         roughnessFactor=clamp(vFinish.y-wetness,.17,1.);`)
       .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
-        if(lesionCount>0){
+        // Fade subpixel relief before it becomes specular shimmer.
+        float nearField=1.-smoothstep(2.,6.,vViewPosition.z);
+        relief+=nearField*((fleck-.5)*.00175-.00065*field.b);
+        {
           vec3 q0=dFdx(-vViewPosition),q1=dFdy(-vViewPosition);
           vec3 r0=cross(q1,normal),r1=cross(normal,q0);
           float det=dot(q0,r0);
@@ -186,8 +270,13 @@ function skinMaterial(model,atlas) {
         vec3 irrad=reflectedLight.directDiffuse/max(diffuseColor.rgb,vec3(.004));
         float beam=dot(irrad,vec3(.2126,.7152,.0722));
         vec3 specularLight=reflectedLight.directSpecular+reflectedLight.indirectSpecular;
-        float glint=mix(.012,.12,clamp((.77-vFinish.y+wetness)*1.9,0.,1.));
-        outgoingLight=reflectedLight.indirectDiffuse+reflectedLight.directDiffuse/(1.+beam*1.32)
+        float glint=mix(.009,.081,clamp((.77-vFinish.y+wetness)*1.9,0.,1.));
+        // Preserve grazing shadows when the lamp is at arm's length. A
+        // uniform compression of all lit surfaces washes out facial relief.
+        vec3 incident=normalize(vViewPosition+vec3(-.12,.16,.0));
+        float contour=.13+.87*max(0.,dot(normal,incident));
+        float wrap=mix(1.,contour,smoothstep(.13,1.3,beam));
+        outgoingLight=reflectedLight.indirectDiffuse+reflectedLight.directDiffuse*wrap/(1.+beam*1.10)
           +specularLight/(1.+max(max(specularLight.r,specularLight.g),specularLight.b)/glint)+totalEmissiveRadiance;
         #include <opaque_fragment>`);
   };
@@ -226,9 +315,15 @@ function facets(bevelled) {
 const square=facets(false), bevel=facets(true);
 function bakeModel(model, gore) {
   const geometry=new THREE.BufferGeometry();
-  const cells=gore?model.cells:model.cells.filter(cell=>!cell.gore);
+  const cells=model.cells.filter(c=>!c.interior&&(gore||!c.gore));
   let vertices=0,triIndices=0;
   for(const c of cells) {
+    if(c.section) {
+      const shape=contourFor(c.section);
+      vertices+=shape.points.length;
+      triIndices+=shape.indices.length;
+      continue;
+    }
     const chamfer=Math.min(c.w,c.h,c.d)>=.082;
     vertices+=chamfer?96:24;triIndices+=chamfer?132:36;
   }
@@ -247,7 +342,28 @@ function bakeModel(model, gore) {
     const surface=infectedSurfaceTile(model,c);
     const scar=model.scars[model.bones[c.bone].name]||[0,0,0,0];
     const roughness=skin ? (model.rot===3?.85:.63) : c.finish;
-    for(const face of edge?bevel:square) {
+    if(c.section){
+      const {x:cx,y:cy,z:cz,w,h,d}=c.section;
+      const shape=contourFor(c.section);
+      for(const offset of shape.indices)indices[index++]=vertex+offset;
+      for(const point of shape.points){
+        const x=point.x*w,y=point.y*h,z=point.z*d;
+        const k=vertex*3;
+        position[k]=cx+b[0]*x+b[3]*y+b[6]*z;
+        position[k+1]=cy+b[1]*x+b[4]*y+b[7]*z;
+        position[k+2]=cz+b[2]*x+b[5]*y+b[8]*z;
+        const nx=point.nx/w,ny=point.ny/h,nz=point.nz/d;
+        const unit=127/Math.sqrt(nx*nx+ny*ny+nz*nz);
+        normal[k]=Math.round(unit*(b[0]*nx+b[3]*ny+b[6]*nz));
+        normal[k+1]=Math.round(unit*(b[1]*nx+b[4]*ny+b[7]*nz));
+        normal[k+2]=Math.round(unit*(b[2]*nx+b[5]*ny+b[8]*nz));
+        const shade=point.shade*65535;
+        color[k]=tint.r*shade;color[k+1]=tint.g*shade;color[k+2]=tint.b*shade;
+        clean[k]=cleanTint.r*shade;clean[k+1]=cleanTint.g*shade;clean[k+2]=cleanTint.b*shade;
+        finish[vertex*2]=roughness;finish[vertex*2+1]=surface;scars.set(scar,vertex*4);
+        joints[vertex++]=c.bone;
+      }
+    }else for(const face of edge?bevel:square) {
       const first=vertex, [nx,ny,nz]=face.n;
       const normalX=Math.round(127*(b[0]*nx+b[3]*ny+b[6]*nz));
       const normalY=Math.round(127*(b[1]*nx+b[4]*ny+b[7]*nz));
@@ -306,12 +422,11 @@ export function createInfectedActor(enemy,eyeMaterial,atlas,gore=true) {
   mesh.bindMode=THREE.DetachedBindMode;mesh.bind(skeleton,new THREE.Matrix4());
   mesh.boundingSphere=new THREE.Sphere(new THREE.Vector3(0,.94,0),1.72);
   mesh.castShadow=true;mesh.receiveShadow=true;
-  // Three r160 shares instance bindings by geometry/program, so these tiny
-  // cubes need independent geometry identities to keep their VAOs stable.
-  const eyeGeometry=cube.clone();
+  // Three r160 shares instance bindings by geometry/program.
+  const eyeGeometry=eyeSurface.clone();
   const eyes=new THREE.InstancedMesh(eyeGeometry,eyeMaterial,model.eyes.length);
   eyes.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  for(let i=0;i<model.eyes.length;i++) eyes.setColorAt(i,new THREE.Color(model.eyes[i].color).multiplyScalar(2.1));
+  for(let i=0;i<model.eyes.length;i++) eyes.setColorAt(i,new THREE.Color(model.eyes[i].color));
   group.add(mesh,eyes);group.scale.setScalar(model.scale);
   return {id:enemy.id,type:model.type,model,group,rig,mesh,eyes,bones,skeletonBones,uniforms,
     deathAge:-1,fallSign:model.side,fallLimit:undefined,deathPose:null,poseDirty:true,

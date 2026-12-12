@@ -1,4 +1,6 @@
 import * as THREE from '../vendor/three.module.js';
+import { conduit } from './rigging.js';
+import { spur } from './signal-route.js';
 
 import { buildWaterworksThresholds } from './waterworks.js';
 import { clockwork, disc, plate, rim, sheet, strut } from './receiving-hall.js';
@@ -72,7 +74,9 @@ function wingShell(w) {
   const hallRoof = 6.6, galleryRoof = 3.65;
   w._coverBox(centre, -.16, z, width, .39, depth, m.floor);
   solid(w, west - .22, galleryRoof / 2, z, .44, galleryRoof, depth, m.concrete);
-  solid(w, east + .22, hallRoof / 2, z, .44, hallRoof, depth, m.concrete);
+  for(const [lo,hi] of [[north,spur.z-spur.half],[spur.z+spur.half,join]])
+    solid(w,east+.22,hallRoof/2,(lo+hi)/2,.44,hallRoof,hi-lo,m.concrete);
+  w._coverBox(east+.22,4.88,spur.z,.44,3.44,spur.half*2,m.concrete);
   buildWaterworksThresholds(w, west - .44, east + .44, north, hallRoof);
   solid(w, divider, hallRoof / 2, (crossover + join) / 2, .44, hallRoof, join - crossover, m.concrete);
   w._coverBox(divider, (hallRoof + galleryRoof) / 2, (north + crossover) / 2,
@@ -136,18 +140,30 @@ function transmitterCarriage(w) {
     const z = -31.55;
     drum(w, x, 2.67, z, .34, .17, m.steel);
     drum(w, x, 3.0, z, .24, .50, m.copper);
-    for (let i = 0; i < 5; i++) drum(w, x, 2.83 + i * .103, z, .263, .034, m.fire);
+    // The glow sits inside the cage. Leave a dark rim around the filament.
+    for (let i = 0; i < 5; i++) {
+      const y=2.83+i*.103;
+      drum(w,x,y,z,.263,.034,m.darkSteel);
+      w._mesh(new THREE.CylinderGeometry(.246,.246,.017,24,true),m.orange,x,y+.027,z);
+    }
+    for(let i=0;i<8;i++){
+      const dx=.274*Math.cos(i*Math.PI/4),dz=.274*Math.sin(i*Math.PI/4);
+      w._pipe([x+dx,2.72,z+dz],[x+dx,3.41,z+dz],.014,w.receiving.worn);
+    }
     drum(w, x, 3.36, z, .27, .18, m.darkSteel);
     const envelope = w._mesh(new THREE.SphereGeometry(.35, 12, 8), m.valveGlass, x, 3.22, z);
     envelope.scale.set(1, 1.58, 1);
     w._cylinderSurface(x, z, .33, 2.81, 3.60);
     drum(w, x, 3.76, z, .095, .16, m.copper);
-    w._pipe([x, 3.82, z], [x, 3.82, z - .6], .04, m.copper);
+    conduit(w,[[x,3.82,z],[x,4.04,z-.06],[x+.1,4.14,z-.4],
+      [x+.16,3.77,z-.76],[x+.16,2.57,z-.82]],.046,m.copper,16);
+    drum(w,x+.16,2.71,z-.82,.119,.23,m.porcelain);
   }
 
   // Faceplate, porcelain selector handles and the slotted tuning wheel.
   w._coverBox(-.69, 1.79, -30.582, 2.47, 1.13, .09, m.darkSteel);
   instrumentPlate(w, -.69, 1.91, -30.528);
+  carriageFittings(w);
   for (const x of [-1.52, -.94, -.42, .16]) {
     w._pipe([x, 1.40, -30.54], [x, 1.40, -30.36], .097, m.grime);
     w._box(x, 1.43, -30.345, .04, .085, .021, m.bone);
@@ -165,6 +181,38 @@ function transmitterCarriage(w) {
   }
 }
 
+function carriageFittings(w){
+  const m=w.mat,a=w.receiving;
+  disc(w,1.28,1.82,-30.56,.556,.136,a.cast);
+  rim(w,1.28,1.82,-30.475,.529,.015,a.brass);
+  disc(w,1.28,1.82,-30.368,.125,.062,a.brass,8);
+  disc(w,1.68,1.82,-30.315,.054,.19,a.seal,12);
+  for(let i=-8;i<=8;i++){
+    const t=i*.142, x=1.28+.48*Math.sin(t),y=1.82+.48*Math.cos(t);
+    w._mesh(new THREE.BoxGeometry(.014,i%4===0?.069:.036,.027),a.dial,x,y,-30.478).rotation.z=-t;
+  }
+  for(const x of [-1.52,-.94,-.42,.16]){
+    rim(w,x,1.4,-30.51,.122,.017,a.brass,18);
+    for(const dx of [-.143,.143])disc(w,x+dx,1.40,-30.513,.024,.042,a.worn,6);
+  }
+  for(const side of [-1,1]){
+    const x=side*2.04;
+    for(const y of [1.21,2.38])disc(w,x,y,-30.502,.099,.156,a.brass,8);
+    conduit(w,[[x,2.38,-30.48],[x,2.36,-30.33],[x,2.29,-30.27],
+      [x,1.31,-30.27],[x,1.23,-30.31],[x,1.21,-30.48]],.039,a.worn,16);
+    const end=side*1.72;
+    conduit(w,[[end,2.57,-31.08],[end,2.96,-31.11],[end,3.06,-31.39],
+      [end,2.86,-32.10],[side*1.4,2.56,-32.32]],.066,m.copper,18);
+    for(const y of [2.68,2.79,2.90])
+      w._mesh(new THREE.CylinderGeometry(.12,.12,.054,14),m.porcelain,end,y,-31.1);
+  }
+  for(let i=0;i<29;i++)w._box(-1.76+.129*i,1.135,-30.615,.071,.112,.06,m.grime);
+  for(const x of [-2.29,2.29]){
+    conduit(w,[[x,2.1,-31.02],[x*1.055,1.94,-30.84],[x*1.07,1.18,-30.54],
+      [x*.90,.955,-30.24],[x*.59,.87,-30.24],[x*.47,.87,-30.61]],.055,a.seal,18);
+  }
+}
+
 function drum(w, x, y, z, radius, height, material) {
   w._mesh(new THREE.CylinderGeometry(radius, radius, height, 16), material, x, y, z);
   w._cylinderSurface(x, z, radius, y - height / 2, y + height / 2);
@@ -174,7 +222,7 @@ function instrumentPlate(w, x, y, z) {
   const a = w.receiving;
   w._coverBox(x, y, z, 2.29, .68, .055, a.enamel);
   for (const [i, offset] of [-.73, 0, .73].entries()) {
-    clockwork(w, x + offset, y + .04, z + .075, .239, false, [-.72, .25, 1.23][i]);
+    clockwork(w, x + offset, y + .04, z + .075, .239, false, [-.72, .25, 1.23][i],i+1);
     w._box(x + offset, y - .248, z + .036, .38, .05, .018, a.brass);
   }
 }
@@ -212,6 +260,7 @@ function floorsAndFrames(w) {
   for (const x of [-5.75, 8.47]) {
     const front = x < 0 ? 1 : -1, end = x < 0 ? -34.9 : -39.95;
     for (let z = -22.78; z - .75 >= end - .1; z -= 1.5) {
+      if(x>0&&Math.abs(z-spur.z)<spur.half+.75)continue;
       for (let j = 0; j < 3; j++) w._box(x + front * .008, .25 + j * .47, z, .045, .447, 1.48, m.enamel, .69 + ((j + Math.round(-z)) % 4) * .07);
       w._box(x + front * .028, 1.48, z, .055, .084, 1.48, m.ochre, .71);
     }
@@ -236,8 +285,7 @@ function galleryEquipment(w) {
       const x = -13.76 + k * .134, y = 2.52 + k * .07;
       w._box(x, y - .10, z, .13, .19, .21, m.porcelain);
       const mid = [x, y - .19 - k * .025, z - 1.68];
-      w._pipe([x, y, z], mid, .061, k === 1 ? m.copper : m.darkSteel);
-      w._pipe(mid, [x, y, z - 3.36], .061, k === 1 ? m.copper : m.darkSteel);
+      conduit(w,[[x,y,z],mid,[x,y,z-3.36]],.061,k===1?m.copper:m.darkSteel,8);
     }
   }
   // Floor-standing termination bays. Posts, handles and patch leads share a recessed face.
@@ -255,8 +303,10 @@ function galleryEquipment(w) {
         w._box(px, y + .04, -38.68, .052, .054, .035, m.grime);
       }
       const offset = ((row + i) % 3 - 1) * .21;
-      w._pipe([x + offset, y + .04, -38.665], [x + offset + .07, y - .17, -38.53], .024, m.copper);
-      w._pipe([x + offset + .07, y - .17, -38.53], [x + offset + .21, y + .04, -38.66], .024, m.copper);
+      const px=x+offset, drop=.18+.075*((row*3+i)%4);
+      conduit(w,[[px,y+.04,-38.67],[px-.022,y,-38.54],[px+.024,y-drop,-38.50],
+        [px+.17,y-drop-.03,-38.49],[px+.222,y,-38.52],[px+.21,y+.04,-38.67]],
+        .019,(i+row)%3===0?m.red:m.copper,14);
     }
     for (let j = 0; j < 5; j++) w._box(x, .36 + .08 * j, -38.8, 1.14, .04, .078, m.grime);
     w._sign(['FERNLINIE', 'VERTEILER', 'ERDUNG'][i], 'POST  /  ' + (i + 1), x, 2.54, -38.738, 1.19, .36, 0, { style: 'equipment' });
@@ -425,9 +475,14 @@ function pendant(w, f) {
   w._box(x, roof - .04, z, .42, .09, .42, m.darkSteel);
   w._pipe([x, y + .14, z], [x, roof, z], .036, m.grime);
   w._mesh(new THREE.CylinderGeometry(.14, .35, .19, 12), m.enamel, x, y + .12, z);
-  w._mesh(new THREE.CylinderGeometry(.20, .12, .20, 12), f.color === 0xb4d2dd ? m.coldGlass : m.lamp, x, y - .055, z);
-  for (const dx of [-.15, .15]) w._box(x + dx, y - .07, z, .035, .24, .036, m.darkSteel);
-  w._box(x, y - .19, z, .32, .03, .04, m.darkSteel);
+  const globe=w._mesh(new THREE.SphereGeometry(.139,14,8),f.color===0xb4d2dd?m.coldGlass:m.lamp,x,y-.021,z);
+  globe.castShadow=false;
+  for(let i=0;i<6;i++){
+    const t=i*Math.PI/3;
+    const dx=Math.cos(t)*.153,dz=Math.sin(t)*.153;
+    w._pipe([x+dx,y+.04,z+dz],[x+dx*.86,y-.16,z+dz*.86],.011,m.darkSteel);
+  }
+  for(const h of [-.075,-.16])rim(w,x,y+h,z,h===-.16?.131:.153,.013,m.darkSteel,14).rotation.x=Math.PI/2;
 }
 
 export function lightNorthWing(w) {
@@ -439,6 +494,7 @@ export function lightNorthWing(w) {
     const light = new THREE.SpotLight(f.color, f.intensity, f.reach, .74, .74, 2);
     light.position.set(f.x, f.y - .19, f.z);
     light.target.position.set(...f.target);
+    w.fixedSpots.push(light);
     w.scene.add(light, light.target);
   }
 }

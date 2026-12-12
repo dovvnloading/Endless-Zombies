@@ -96,11 +96,11 @@ test('new run has predictable economy and waves advance after the preparation ti
   advance(sim, 3.01);
   assert.equal(sim.round, 1);
   assert.equal(sim.phase, 'wave');
-  assert.equal(sim.remaining, 6);
+  assert.equal(sim.remaining, 12);
   assert.ok(events.some(e => e.type === 'wave' && e.round === 1));
   advance(sim, 0.7);
   assert.equal(sim.enemies.length, 1);
-  assert.equal(sim.remaining, 6);
+  assert.equal(sim.remaining, 12);
 });
 
 test('pause freezes timers, spawns and movement and ignores invalid time input', () => {
@@ -277,7 +277,7 @@ test('clearing a wave awards points, replenishes grenades and begins a finite in
   assert.equal(sim.player.points, 760);
   assert.ok(events.some(e => e.type === 'roundclear' && e.reward === 150));
   advance(sim, 12.1);
-  assert.equal(sim.round, 2); assert.equal(sim.phase, 'wave'); assert.equal(sim.remaining, 9);
+  assert.equal(sim.round, 2); assert.equal(sim.phase, 'wave'); assert.equal(sim.remaining, 16);
 });
 
 test('pickups preserve their event discriminator and ammunition never exceeds capacity', () => {

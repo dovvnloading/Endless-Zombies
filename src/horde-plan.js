@@ -2,14 +2,14 @@
 // Pure bounded planner. Simulation owns time, spawn legality, rewards and combat.
 import { WARDEN_SIGNAL_TIME } from './horde-tactics.js';
 const PROFILES = [
-  { id:'hunt', name:'THE HUNT', short:'HUNT', hint:'FAST CONTACTS · KEEP MOVING', gap:2.1, pace:.72, minCadence:.34,
+  { id:'hunt', name:'THE HUNT', short:'HUNT', hint:'FAST CONTACTS · KEEP MOVING', gap:1.4, pace:.72, minCadence:.34,
     squads:[
       ['runner','shambler','k9','runner'],
       ['shambler','runner','crawler','runner','k9'],
       ['runner','mutant','shambler','runner','k9'],
       ['runner','crawler','runner','shambler']
     ] },
-  { id:'breach', name:'THE BREACH', short:'BREACH', hint:'HEAVY GROUPS · HOLD AN EXIT', gap:2.8, pace:.68, minCadence:.42,
+  { id:'breach', name:'THE BREACH', short:'BREACH', hint:'HEAVY GROUPS · HOLD AN EXIT', gap:2.1, pace:.68, minCadence:.42,
     squads:[
       ['shambler','crawler','runner','shambler'],
       ['shambler','brute','runner','shambler','mutant','crawler'],
@@ -32,6 +32,10 @@ const PROFILES = [
 export const WARNING_SECONDS = 1.25;
 export const FIRST_DELAY = 1.4;
 export const ALIVE_CAP = 30;
+// Two opening packs, then another four-contact squad per round.
+export function waveBudget(round) {
+  return Math.min(2 * ALIVE_CAP, 12 + (round - 1) * 4);
+}
 export const SAFE_ARRIVAL_DISTANCE = 5;
 const RECOVERY_SECONDS = 1.2;
 const SPECIES_CAPS = Object.freeze({ k9:3, mutant:2, brute:2 });
@@ -74,9 +78,10 @@ export function createWavePlan(round, seed = 0) {
   seed >>>= 0;
   const profile = profileForRound(round,seed);
   if (!profile) return null;
-  const total = Math.min(60, 6 + (round-1)*3);
-  // Retain distinguishable rhythms even when legacy cadence reaches its cap.
-  const cadence = Math.max(profile.minCadence,(1.15-round*.055)*profile.pace);
+  const total = waveBudget(round);
+  // Carry the pressure of the opening packs into the first directed attack.
+  // Distinct longer gaps give the signal and containment encounters their rhythm.
+  const cadence = Math.max(profile.minCadence,(.58-(round-5)*.024)*profile.pace);
   const order = profile.squads.map((_,i)=>i);
   if (round >= 8) {
     // Keep each encounter's readable opening; shuffle only the support squads.

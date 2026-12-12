@@ -89,6 +89,11 @@
         <span id="nv-cell" class="status-item" hidden>
           <span class="battery-meter" aria-hidden="true"><i></i></span><b id="nv-percent">100%</b>
         </span>
+        <div id="route-status" hidden>
+          <span id="route-index"></span><i id="route-arrow" aria-hidden="true"></i>
+          <span id="route-order" role="status"></span><b id="route-distance"></b>
+          <i id="route-fill" hidden></i>
+        </div>
       </div>
       <button id="pause-button" class="icon-button" aria-label="Pause game"><span class="glyph glyph-pause" aria-hidden="true"></span></button>
     </div>
@@ -174,6 +179,11 @@
       </header>
       <div class="panel-content">
         <button id="resume" class="primary-button"><span>Resume survival</span><span class="glyph glyph-arrow" aria-hidden="true"></span></button>
+        <figure class="survey-sheet">
+          <figcaption><span id="survey-stage"></span><strong id="survey-order"></strong></figcaption>
+          <canvas id="survey" width="906" height="560" aria-label="Kaltvar floor plan with open doors, current position and route to the next objective. North is left."></canvas>
+          <div><span>▲ You</span><span>○ Objective</span><span>A Ammo</span><span>+ Medic</span><span>P Power</span><span>U Upgrade</span></div>
+        </figure>
         <div class="button-pair">
           <button class="secondary-button" data-open="settings"><span class="glyph glyph-settings" aria-hidden="true"></span> Settings</button>
           <button class="secondary-button" data-open="manual"><span class="glyph glyph-manual" aria-hidden="true"></span> Field manual</button>
@@ -265,9 +275,12 @@
       <div class="manual-grid">
         <section><h3><span class="glyph glyph-fire" aria-hidden="true"></span> Stay mobile</h3><p>Watch the floor for crawlers. Sidestep a K9 when it crouches. Shoot the mutant’s raised arm to interrupt its swing. A leg hit can slow a walker long enough to reload.</p></section>
         <section><h3><span class="glyph glyph-ammo" aria-hidden="true"></span> Make every shot pay</h3><p>Eliminations earn salvage. Buy the MP-40 and trench gun at their marked lockers. Refill ammunition at the supply station or pump stores. The waterworks lies beyond the transmitter.</p></section>
-        <section><h3><span class="glyph glyph-power" aria-hidden="true"></span> Wake the bunker</h3><p>Restore the generator for 1,000 salvage. Power unlocks the 2,500-salvage weapon overclock. Repair the breach for extra points between attacks.</p></section>
+        <section><h3><span class="glyph glyph-power" aria-hidden="true"></span> Wake the bunker</h3><p>Restore the generator for 1,000 salvage. Power opens the transmitter and enables the 2,500-salvage overclock. Follow the amber arrow around cover. Pause to check the route and supply stations.</p></section>
         <section><h3><span class="glyph glyph-health" aria-hidden="true"></span> Catch your breath</h3><p>Clear each wave for a short break. From round five, watch the Horde Director’s LULL, INBOUND and SURGE readouts. A lull is not a clear: living contacts can still attack. Every tenth round, hit the ochre-armored Warden during its raised-arm signal or break sight. The Listening Vault playback also jams a Warden inside the archive. Health recovers after avoiding damage. Grenade blasts can hurt you.</p></section>
       </div>
+      <h3 class="controls-title">Relief line · Patient 117</h3>
+      <p>Hold the carrier until it locks. Open both pressure valves and wind both lathes. Play the recording to unseal the ward. Answer the night office, recover the tag and punch out the patient at Transfer.</p>
+      <p>Take the service tunnel back for supplies or throw the points and dispatch the train. The court transmitter charges during live waves inside the yellow perimeter. Leaving pauses the broadcast. Finish it to open the freight shortcut and gain trauma protection. The dead keep coming.</p>
       <h3 class="controls-title">Controls</h3>
       <div class="controls-grid">
         <div><kbd>W A S D</kbd><span>Move</span></div>

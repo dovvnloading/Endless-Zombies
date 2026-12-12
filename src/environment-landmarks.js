@@ -131,7 +131,7 @@ export function buildFreightLandmarks(w){
   roofBreach(w);
   // Anchors match the exterior blocks authored in world._industrial().
   exhaustTower(w,-23,-17,16);
-  exhaustTower(w,21,-24,18);
+  exhaustTower(w,58,-19,18);
 }
 
 export function buildTransmitterLandmarks(w){

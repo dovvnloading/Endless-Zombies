@@ -1,8 +1,9 @@
 import * as THREE from '../vendor/three.module.js';
 import { buildProceduralSign } from './procedural-signs.js';
-import { buildNorthWing, lightNorthWing, northBrickPieces, northWallSpans, WING } from './north-wing.js';
-import { WATERWORKS, WELLS, waterworksMaterials, buildWaterworks, lightWaterworks, updateWaterworksLights, onWaterworksBridge } from './waterworks.js';
-import { VAULT, vaultStations } from './vault-layout.js';
+import { buildNorthWing, lightNorthWing, northWallSpans, NORTH_PORTALS, WING } from './north-wing.js';
+import { damagedPier, packingCase, oilDrum, revetment, roofBreak } from './freight-work.js';
+import { WATERWORKS, WELLS, waterworksMaterials, buildWaterworks, lightWaterworks, updateWaterworksLights, onWaterworksBridge, pumpDoors } from './waterworks.js';
+import { VAULT, vaultDoors, vaultStations } from './vault-layout.js';
 import { assembleVault } from './listening-vault.js';
 import { buildServiceBays } from './service-bays.js';
 import { buildFreightDetails, buildTransmitterDetails, buildPumpDetails } from './environment-details.js';
@@ -13,6 +14,17 @@ import { buildFreightMacro, buildTransmitterMacro, buildPumpMacro } from './envi
 import { buildFreightLandmarks, buildTransmitterLandmarks, buildPumpLandmarks } from './environment-landmarks.js';
 import { buildFreightDressing, buildTransmitterDressing, buildPumpDressing } from './environment-dressing.js';
 import { buildReceivingHall, lightReceivingHall, receivingMaterials } from './receiving-hall.js';
+import { BunkerVisibility, movingMoonCasters } from './bunker-visibility.js';
+import { airborneDust, createAir, setIlluminator, shaftMaterial } from './bunker-air.js';
+import { groundShadows } from './ground-shadows.js';
+import { lightBunker } from './bunker-bounce.js';
+import { kiln, serviceWindows, returnLeak, weatherGlass } from './plant-effects.js';
+import { buildPassages } from './passage-details.js';
+import { rubble } from './spall.js';
+import { exit, sectorAt, sectors } from './signal-route.js';
+import { initPassages } from './passage-art.js';
+import { buildWestPassages } from './west-passages.js';
+import { assembleDistrict, updateDistrict } from './district.js';
 
 // Original procedural environment. No asset downloads or runtime dependencies.
 const BOX = new THREE.BoxGeometry(1, 1, 1);
@@ -107,6 +119,14 @@ export function createBunkerLayout() {
     { id: 'pumpStores', type: 'ammo', x: 4.04, z: -60.64, cost: 300, label: 'PUMP STORES' },
   ],
   spawnPoints: [
+    // Inside approaches at the winch, dispatch booth, piers and return aisles.
+    // All still pass the same sight, separation and reachable-path filters.
+    { x: -7.4, z: -.34 }, { x: 6.29, z: .7 }, { x: -9.04, z: 2.91 }, { x: 7.1, z: .57 },
+    { x: -7.4, z: 17.8 }, { x: 8.8, z: 17.1 },
+    { x: -9.5, z: -13.5 }, { x: 8.9, z: -13.3 },
+    { x: -11, z: -25.1 }, { x: 6.1, z: -27.1 },
+    { x: -11.5, z: -44.8 }, { x: 5.8, z: -47 },
+    { x: -6.5, z: -69, vault: true }, { x: 9.6, z: -81.4, vault: true },
     { x: -16.7, z: -20.1 }, { x: 16.7, z: -19.4 }, { x: -16.3, z: -7.4 },
     { x: 16.4, z: 5 }, { x: -16.5, z: 7.4 }, { x: 14.1, z: 20.2 }, { x: -10, z: 20.4 },
     { x: -15.3, z: -100.6, vault: true }, { x: 14.8, z: -73.7, vault: true }, { x: 5.9, z: -95.3, vault: true },
@@ -133,9 +153,18 @@ export class BunkerWorld {
     this.animated = [];
     this.collision = createBunkerLayout();
     this._materials();
+    weatherGlass(this.mat.coldGlass);
     this.receiving = receivingMaterials();
+    initPassages(this);
+    // Furniture and sleepers share the grain of the load-bearing timbers.
+    this.mat.wood.map=this.mat.wood.bumpMap=this.receiving.timber.map;
+    this.mat.wood.color.setHex(0xbca78e);
+    this.mat.ochre.map=this.mat.steel.map;
     this.waterworks = waterworksMaterials();
     this._architecture();
+    // Preserve the old post-shell state (15,755 draws) independently of
+    // changes to wall coursing, aperture trim or structural damage.
+    this.random = seeded(837099390);
     this._furnace();
     this._industrial();
     this._props();
@@ -144,11 +173,12 @@ export class BunkerWorld {
     buildServiceBays(this);
     this._debris();
     buildEnvironmentLayer(this,buildFreightDetails,buildFreightMacro,buildFreightLandmarks,buildFreightDressing);
-    const decalReceivers = [], pavementReceivers = [];
+    const decalReceivers = [...this.pierFaces], pavementReceivers = [];
     this._flushBatches(decalReceivers,pavementReceivers);
     buildNorthWing(this);
     buildWaterworks(this);
-    buildEnvironmentLayer(this,buildTransmitterDetails,buildPumpDetails,buildTransmitterMacro,buildPumpMacro,
+    buildPassages(this);
+    buildEnvironmentLayer(this,buildWestPassages,buildTransmitterDetails,buildPumpDetails,buildTransmitterMacro,buildPumpMacro,
       buildTransmitterLandmarks,buildPumpLandmarks,buildTransmitterDressing,buildPumpDressing);
     this._flushBatches(decalReceivers,pavementReceivers);
     for(const sector of ['freight','transmitter','pump']) buildWeathering(this,sector,pavementReceivers);
@@ -158,9 +188,11 @@ export class BunkerWorld {
     this.setGore(gore);
     this._mergeStaticMeshes();
     assembleVault(this);
+    assembleDistrict(this);
     this.distantSurfaces = [...new Set(Object.values(this.vault).map(value => value.isTexture ? value : value.map))];
     this.nextDistantSurface = 0;
     this._separateMaterialVariants();
+    this._indirectLight();
     const goreMaterials = new Set([this.mat.blood, this.mat.goreBone,
       this.instancedMaterials.get(this.mat.blood), this.instancedMaterials.get(this.mat.goreBone)].filter(Boolean));
     this.goreMeshes = [];
@@ -171,7 +203,36 @@ export class BunkerWorld {
     });
     // Layer 2 contains the stationary geometry used to bake local-light shadows.
     this.root.traverse(object => { if (!object.userData.dynamic && !object.userData.dynamicShadow) object.layers.enable(2); });
+    this.visibility=new BunkerVisibility([...this.root.children,...this.vaultGroup.children,
+      ...this.relief.children,...this.eastGroup.children],[
+      {z:WING.join,left:-18.7,right:18.7,height:9,doors:NORTH_PORTALS},
+      {z:WATERWORKS.join-.22,left:WING.west,right:WING.east,height:6.6,doors:pumpDoors},
+      {z:VAULT.join-.20,left:-14.42,right:8.92,height:8,doors:vaultDoors},
+      ...[-22,-63].map(z=>({z,left:18,right:54,height:7,doors:[25,48].map(x=>({x,width:4,height:3.65,unlock:z===-22?6:5}))})),
+      // Clip the view into the original building from the new wing, and
+      // vice versa. Derive openings from the same shutters as collision.
+      ...[[17.84,-104,-63,6.76,4],[18.46,-63,-22,7.95,5],[17.94,-22,21.4,8.75,7]]
+        .map(([z,left,right,height,unlock])=>({side:true,z,left,right,height,
+          doors:this.doors.filter(d=>d.side&&d.unlock===unlock).map(d=>({...d,x:d.z,width:d.width+.15}))})),
+    ]);
     this.setQuality(quality);
+  }
+
+  _indirectLight() {
+    this.probeMap=lightBunker(this);
+  }
+
+  illuminate(light,white,infrared) {
+    setIlluminator(light,this.air,white,infrared);
+  }
+
+  prepareView(camera,actors) {
+    const shadow=this.moon.shadow;
+    const moving=this.moon.castShadow && movingMoonCasters(this.moonVolume,actors);
+    shadow.autoUpdate=!!(this.moon.castShadow && (moving||this.moonWasOccupied));
+    this.moonWasOccupied=moving;
+    this.visibility.update(camera,shadow.autoUpdate?this.moonVolume:null);
+    this.contacts?.update(camera,actors.actors,this.quality==='low');
   }
 
   prepareNextDistantSurface(renderer, playerZ) {
@@ -205,6 +266,7 @@ export class BunkerWorld {
   }
 
   _mergeStaticMeshes() {
+    this.mergedBatches??=[];
     // Transform and concatenate opaque static geometry once. Keep material
     // identity (including gore visibility), UVs, normals, and shadow behavior.
     const groups = new Map();
@@ -213,58 +275,78 @@ export class BunkerWorld {
       if (!mesh.isMesh || mesh.isInstancedMesh || mesh.isSkinnedMesh || Array.isArray(mesh.material)) continue;
       if (mesh.material.transparent || mesh.material.isShaderMaterial || mesh.userData.dynamic) continue;
       if (mesh.geometry.morphAttributes.position || mesh.geometry.attributes.skinIndex) continue;
-      const key = `${mesh.material.uuid}/${mesh.castShadow}/${mesh.receiveShadow}/${mesh.renderOrder}/${this.locationLabel(mesh.position.z)}`;
+      const key = `${mesh.material.uuid}/${mesh.castShadow}/${mesh.receiveShadow}/${mesh.renderOrder}/${this.locationLabel(mesh.position.z,null,mesh.position.x)}`;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(mesh);
       eligible++;
     }
     let removed = 0, added = 0;
+    const vertex=new THREE.Vector3(),normalMatrix=new THREE.Matrix3();
     for (const meshes of groups.values()) {
       if (meshes.length < 2) continue;
-      const geometries = meshes.map((mesh) => {
-        mesh.updateMatrix();
-        const geometry = mesh.geometry.clone();
-        geometry.applyMatrix4(mesh.matrix);
-        if (!geometry.attributes.normal) geometry.computeVertexNormals();
-        return geometry;
-      });
-      const vertexCount = geometries.reduce((count, geometry) => count + geometry.attributes.position.count, 0);
-      const indexCount = geometries.reduce((count, geometry) => count + (geometry.index?.count ?? geometry.attributes.position.count), 0);
+      // Transform directly into the final buffers. A chain link, for
+      // instance, may use the same source geometry in dozens of places.
+      let vertexCount=0,indexCount=0;
+      for(const {geometry} of meshes){
+        vertexCount+=geometry.attributes.position.count;
+        indexCount+=geometry.index?.count??geometry.attributes.position.count;
+      }
       const indices = new (vertexCount > 65535 ? Uint32Array : Uint16Array)(indexCount);
+      // Preserve a single material submission, but pack nearby fixtures
+      // together so occluded ends of large index buffers can be omitted.
+      const spans=[];
+      const tile=mesh=>Math.floor(mesh.position.x/3)*128+Math.floor(mesh.position.z/4);
+      const tiled=meshes.length>3&&indexCount>=1500;
+      if(tiled)meshes.sort((a,b)=>tile(a)-tile(b));
       const positions = new Float32Array(vertexCount * 3);
       const normals = new Float32Array(vertexCount * 3);
       const uvs = new Float32Array(vertexCount * 2);
+      const colors = meshes[0].material.vertexColors ? new Float32Array(vertexCount*3).fill(1) : null;
       let offset = 0, indexOffset = 0;
-      for (const geometry of geometries) {
+      for (const mesh of meshes) {
+        let span;
+        if(tiled){
+          const id=tile(mesh);
+          span=spans.at(-1);
+          if(span?.id!==id){
+            span={id,start:indexOffset,end:0,bounds:new THREE.Box3()};
+            spans.push(span);
+          }
+        }
+        mesh.updateMatrix();
+        const geometry=mesh.geometry;
+        if (!geometry.attributes.normal) geometry.computeVertexNormals();
+        normalMatrix.getNormalMatrix(mesh.matrix);
         const position = geometry.attributes.position;
         const normal = geometry.attributes.normal;
         const uv = geometry.attributes.uv;
         for (let i = 0; i < position.count; i++) {
           const target = offset + i;
-          positions[target * 3] = position.getX(i);
-          positions[target * 3 + 1] = position.getY(i);
-          positions[target * 3 + 2] = position.getZ(i);
-          normals[target * 3] = normal.getX(i);
-          normals[target * 3 + 1] = normal.getY(i);
-          normals[target * 3 + 2] = normal.getZ(i);
+          vertex.fromBufferAttribute(position,i).applyMatrix4(mesh.matrix).toArray(positions,target*3);
+          if(span)span.bounds.expandByPoint(vertex);
+          vertex.fromBufferAttribute(normal,i).applyNormalMatrix(normalMatrix).toArray(normals,target*3);
           if (uv) { uvs[target * 2] = uv.getX(i); uvs[target * 2 + 1] = uv.getY(i); }
+          if(colors&&geometry.attributes.color)
+            vertex.fromBufferAttribute(geometry.attributes.color,i).toArray(colors,target*3);
         }
         if (geometry.index) {
           for (const index of geometry.index.array) indices[indexOffset++] = offset + index;
         } else {
           for (let i = 0; i < position.count; i++) indices[indexOffset++] = offset + i;
         }
+        if(span)span.end=indexOffset;
         offset += position.count;
-        geometry.dispose();
       }
       const geometry = new THREE.BufferGeometry();
       geometry.setIndex(new THREE.BufferAttribute(indices, 1));
       geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
       geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
       geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      if(colors)geometry.setAttribute('color',new THREE.BufferAttribute(colors,3));
       geometry.computeBoundingBox(); geometry.computeBoundingSphere();
       const first = meshes[0];
       const combined = new THREE.Mesh(geometry, first.material);
+      if(spans.length>1)combined.userData.spans=spans;
       combined.matrixAutoUpdate = false;
       combined.name = `Static geometry / ${meshes.length} merged meshes`;
       combined.castShadow = first.castShadow;
@@ -275,6 +357,7 @@ export class BunkerWorld {
         mesh.geometry.dispose();
       }
       this.root.add(combined);
+      this.mergedBatches.push(combined);
       removed += meshes.length; added++;
     }
     this.staticMergeStats = { eligible, removed, added, drawCallsSaved: removed - added };
@@ -283,11 +366,15 @@ export class BunkerWorld {
   _materials() {
     const loader = new THREE.TextureLoader();
     const concrete = surfaceTexture(loader, new URL('../assets/bunker-materials/concrete.webp', import.meta.url));
-    const brick = surfaceTexture(loader, new URL('../assets/bunker-materials/brick.webp', import.meta.url));
+    const brick = surfaceTexture(loader, new URL('../assets/bunker-materials/clinker.webp', import.meta.url));
+    const pointing = surfaceTexture(loader, new URL('../assets/bunker-materials/pointing.webp', import.meta.url));
+    pointing.colorSpace = THREE.NoColorSpace;
+    const burlap = surfaceTexture(loader, new URL('../assets/bunker-materials/sacking.webp', import.meta.url));
     const steel = surfaceTexture(loader, new URL('../assets/bunker-materials/metal.webp', import.meta.url));
     const standard = (options) => new THREE.MeshStandardMaterial(options);
     this.mat = {
-      masonry: standard({ color: 0x9b9c91, map: brick, bumpMap: brick, bumpScale: 0.045, roughness: 0.93 }),
+      masonry: standard({ map: brick, bumpMap: pointing, bumpScale: .018, roughness: .93 }),
+      hessian: standard({ map: burlap, bumpMap: burlap, bumpScale: .004, roughness: 1, vertexColors:true }),
       concrete: standard({ color: 0x9caaa7, map: concrete, bumpMap: concrete, bumpScale: 0.055, roughness: 0.88 }),
       floor: standard({ color: 0x8a9593, map: concrete, bumpMap: concrete, bumpScale: 0.018, roughness: 0.74, metalness: 0.1 }),
       steel: standard({ color: 0x69716c, map: steel, bumpMap: steel, bumpScale: 0.009, roughness: 0.52, metalness: 0.8 }),
@@ -375,7 +462,7 @@ export class BunkerWorld {
         for (const cell of cells) if (!cell.microDetail && !cell.rotation && cell.y-cell.sy/2 < 5) decalReceivers.push(cell);
       const sectors = new Map();
       for (const cell of cells) {
-        const sector = this.locationLabel(cell.z) + '/' + (cell.buriedFace ?? '');
+        const sector = this.locationLabel(cell.z,null,cell.x) + '/' + (cell.buriedFace ?? '');
         if (!sectors.has(sector)) sectors.set(sector, []);
         sectors.get(sector).push(cell);
       }
@@ -397,17 +484,28 @@ export class BunkerWorld {
         const mesh = new THREE.InstancedMesh(geometry, material, batch.length);
         mesh.name = `Voxel batch / ${batch.length} cells`;
         mesh.matrixAutoUpdate = false;
+        // Compute both bounds during the upload. These are unit boxes
+        // scaled and turned around Y. Read back the packed float values
+        // so the bounds also include rounding of the instance positions.
+        const bounds=mesh.boundingBox=new THREE.Box3();
+        const {min,max}=bounds,values=mesh.instanceMatrix.array;
         batch.forEach((c, i) => {
           dummy.position.set(c.x, c.y, c.z);
           dummy.scale.set(c.sx, c.sy, c.sz);
           dummy.rotation.set(0, c.rotation, 0);
           dummy.updateMatrix();
           mesh.setMatrixAt(i, dummy.matrix);
+          const k=i*16,x=values[k+12],y=values[k+13],z=values[k+14];
+          const dx=(Math.abs(values[k])+Math.abs(values[k+8]))*.5;
+          const dy=Math.abs(values[k+5])*.5;
+          const dz=(Math.abs(values[k+2])+Math.abs(values[k+10]))*.5;
+          min.set(Math.min(min.x,x-dx),Math.min(min.y,y-dy),Math.min(min.z,z-dz));
+          max.set(Math.max(max.x,x+dx),Math.max(max.y,y+dy),Math.max(max.z,z+dz));
           color.setRGB(c.tint, c.tint, c.tint);
           mesh.setColorAt(i, color);
         });
         mesh.castShadow = true; mesh.receiveShadow = true;
-        mesh.computeBoundingSphere();
+        mesh.boundingSphere=bounds.getBoundingSphere(new THREE.Sphere());
         if(essential<batch.length)this.detailBatches.push({mesh,essential,full:batch.length});
         this.root.add(mesh); this.instances.push(mesh);
       }
@@ -430,20 +528,24 @@ export class BunkerWorld {
           this.receiving?.pavement || m.floor, .79 + r()*.14);
       }
     }
-    // Small staggered masonry, deeply inset mortar, and individually chipped faces.
-    for (let side of [-1, 1]) {
-      this._box(side * 18.3, 4.5, 0, 0.8, 9.0, 44.8, m.grime);
-      for (let row = 0; row < 26; row++) {
-        for (let col = 0; col < 62; col++) {
-          const z = -21.8 + col * 0.71 + (row % 2) * 0.355;
-          const y = 0.18 + row * 0.344;
-          const window = ((z > 5.2 && z < 8.8) || (z > -10 && z < -6.5)) && y > 1.4 && y < 3.7;
-          if (window) continue;
-          this._box(side * (17.95 + r() * 0.08), y, z, 0.52, 0.322, 0.685, m.masonry, 0.67 + r() * 0.53, 0,
-            side > 0 ? WALL_BACK_FACE.east : WALL_BACK_FACE.west);
-          if (r() < 0.075) this._box(side * 17.65, y + r() * 0.13, z, 0.06, 0.06 + r() * 0.1, 0.12 + r() * 0.25, m.concrete, 0.55 + r() * 0.6);
-        }
+    // Project the courses continuously across reveals. Only the actual
+    // openings split the draw geometry; pointing comes from the relief map.
+    for (const side of [-1,1]) {
+      const lo=exit.z-exit.half,hi=exit.z+exit.half;
+      if(side<0)this._box(side*18.3,4.5,0,.8,9,44.8,m.grime);
+      else {
+        for(const [p,q] of [[-22.4,lo],[hi,22.4]])this._box(18.3,4.5,(p+q)/2,.8,9,q-p,m.grime);
+        this._box(18.3,6.2,exit.z,.8,5.6,hi-lo,m.grime);
       }
+      const wall=(a,b,low,high)=>this._box(side*17.96,(low+high)/2,(a+b)/2,.52,high-low,b-a,
+        m.masonry,.88,0,side>0?WALL_BACK_FACE.east:WALL_BACK_FACE.west);
+      if(side>0){
+        for(const [p,q] of [[-22.4,lo],[hi,-10.05]])wall(p,q,0,3.72);
+        wall(lo,hi,3.4,3.72);wall(-10.05,22.4,0,1.4);
+      }else wall(-22.4,22.4,0,1.4);
+      wall(-22.4,22.4,3.72,9);
+      if(side<0)wall(-22.4,-10.05,1.4,3.72);
+      for(const [a,b] of [[-6.45,5.2],[8.8,22.4]])wall(a,b,1.4,3.72);
       for (const z of [-8.25, 7.0]) {
         this._coverBox(side * 17.96, 2.55, z, 0.12, 2.4, 3.6, m.grime);
         this._coverBox(side * 17.62, 1.38, z, 0.8, 0.23, 3.9, m.concrete);
@@ -459,44 +561,36 @@ export class BunkerWorld {
         if (side === -1 && z === REPAIR_WINDOW.z) this._buildBarricadePlanks();
       }
     }
-    for (let side of [-1, 1]) {
-      if (side > 0) this._box(0, 4.5, 22.15, 37, 9, 0.6, m.grime);
-      else for (const { left, right, bottom } of northWallSpans()) {
-        this._box((left + right) / 2, (9 + bottom) / 2, -22.15, right - left, 9 - bottom, .6, m.grime);
-      }
-      for (let row = 0; row < 26; row++) {
-        for (let col = 0; col < 51; col++) {
-          const x = -17.75 + col * 0.71 + (row % 2) * 0.355;
-          const y = 0.18 + row * 0.344;
-          const pieces = side < 0 ? northBrickPieces(x, y, .686, .323) : [[x, y, .686, .323]];
-          for (const [cx, cy, width, height] of pieces)
-            this._box(cx, cy, side * 21.96, width, height, .52, m.masonry, .65 + r() * .5, 0,
-              side > 0 ? WALL_BACK_FACE.south : WALL_BACK_FACE.north);
-        }
-      }
+    this._box(0,4.5,22.15,37,9,.6,m.grime);
+    this._box(0,4.5,21.96,37,9,.52,m.masonry,.88,0,WALL_BACK_FACE.south);
+    for(const {left,right,bottom} of northWallSpans()){
+      this._box((left+right)/2,(9+bottom)/2,-22.15,right-left,9-bottom,.6,m.grime);
+      this._box((left+right)/2,(9+bottom)/2,-21.96,right-left,9-bottom,.52,
+        m.masonry,.88,0,WALL_BACK_FACE.north);
     }
-    // Massive load-bearing columns, with flanges and narrow broken voxel edges.
-    for (const x of [-10.5, 10.5]) for (const z of [-12, 7]) {
-      this._coverBox(x, 4.25, z, 1.05, 8.5, 1.05, m.concrete, 0.92);
-      this._coverBox(x, 0.25, z, 1.65, 0.5, 1.65, m.concrete, 0.7);
-      this._coverBox(x, 8.45, z, 1.7, 0.45, 1.7, m.concrete, 0.8);
-      this._solid(x, z, 1.65, 1.65, 9, 0, true);
-      for (let j = 0; j < 24; j++) {
-        this._box(x + (r() - 0.5) * 1.05, r() * 8.2, z - 0.56, 0.07 + r() * 0.17, 0.08 + r() * 0.2, 0.07, m.masonry, 0.55 + r() * 0.65);
-      }
+    this.pierFaces=[];
+    for (const x of [-10.5,10.5]) for (const z of [-12,7]) {
+      damagedPier(this,x,z);
+      this._boxSurface(x,4.25,z,1.05,8.5,1.05);
+      this._boxSurface(x,.25,z,1.65,.5,1.65);
+      this._boxSurface(x,8.45,z,1.7,.45,1.7);
+      this._solid(x,z,1.65,1.65,9,0,true);
+      // Keep the aftermath transfers on the unbroken faces of the casting.
+      this.pierFaces.push({x,y:4.25,z,sx:1.05,sy:8.5,sz:1.05,rotation:0});
     }
     for (const z of [-18, -4, 10, 20]) {
       this._coverBox(0, 8.4, z, 36, 0.65, 0.55, m.steel, 0.6);
       this._coverBox(0, 8.0, z, 36, 0.10, 0.95, m.rust, 0.75);
     }
-    // Irregular, stepped roof fracture; a real opening exposes the night sky.
-    for (let x = -17; x <= 17; x += 2) for (let z = -21; z <= 21; z += 2) {
-      if (x > -8 && x < 8 && z > -12 && z < 8 && (Math.abs(x) < 6 || r() < 0.72)) continue;
-      this._coverBox(x, 9.0 + r() * 0.12, z, 1.98, 0.5 + r() * 0.25, 1.98, m.concrete, 0.55 + r() * 0.4);
-      if (Math.abs(x) < 10 && z > -14 && z < 10) {
-        for (let i = 0; i < 4; i++) this._coverBox(x + (r() - 0.5) * 1.8, 8.65 - r() * 0.3, z + (r() - 0.5) * 1.8, 0.15 + r() * 0.3, 0.2 + r() * 0.45, 0.2 + r() * 0.3, m.concrete, 0.65);
-      }
+    // The skylight sits on fractured slabs rather than a grid of loose blocks.
+    for(const side of [-1,1]){
+      this._coverBox(side*12.45,9.02,0,11.1,.56,44,m.concrete,.68);
+      roofBreak(this,side*6.9,-2,20,-side*Math.PI/2);
     }
+    this._coverBox(0,9.02,-17,13.8,.56,10,m.concrete,.67);
+    this._coverBox(0,9.02,15,13.8,.56,14,m.concrete,.67);
+    roofBreak(this,0,-12,13.8,0);
+    roofBreak(this,0,8,13.8,Math.PI);
     this._sign('SENDEHALLE', 'SEKTOR 04  /  GLEIS 1', 0, 5.38, -21.55, 5.4, .95, 0, { style: 'wayfinding', mount: { standoff: .11 } });
   }
 
@@ -536,36 +630,17 @@ export class BunkerWorld {
     this._box(7, 0.24, -16.4, 6.2, 0.48, 4.5, m.concrete, 0.7);
     this._solid(7, -16.4, 6.2, 4.5, 0.48);
     this._box(7, 1.42, -15.39, 4.3, 1.34, 0.12, m.grime);
-    const coal = seeded(410);
-    for (let i = 0; i < 52; i++) {
-      const width = .06 + coal() * .32, height = .035 + coal() * .14;
-      const x = 5.1 + coal() * 3.8, y = .83 + coal() * .45;
-      this._box(x, y, -15.25, width, height, .08, i % 6 === 0 ? m.fire : m.orange, .38 + coal() * .48);
-    }
     for (let y = 3; y < 5.4; y += 0.36) this._box(7, y, -15.39, 4.7, 0.12, 0.18, m.steel, 0.75);
     for (let i = 0; i < 46; i++) {
-      this._box(4.45 + r() * 5.1, r() * 5.5 + 0.25, -15.34, 0.1 + r() * 0.33, 0.1 + r() * 0.35, 0.07, m.rust, 0.4 + r() * 0.7);
+      const x=4.45+r()*5.1, y=r()*5.5+.25, width=.1+r()*.33, height=.1+r()*.35, tint=.4+r()*.7;
+      if(y>2.66||x<4.68||x>9.32)this._box(x,y,-15.34,width,height,.07,m.rust,tint);
     }
     this._pipe([7, 5.6, -17], [7, 10.9, -17], 0.72, m.rust);
     for (const y of [5.8, 7.6, 9.1, 10.5]) this._mesh(new THREE.CylinderGeometry(0.8, 0.8, 0.17, 12), m.darkSteel, 7, y, -17);
     this._sign('VERBRENNUNG', 'KAMMER III  /  NICHT ÖFFNEN', 7, 4.2, -15.2, 3.4, 0.85, 0, { style: 'warning', mount: { standoff: .25 } });
-    // Broad low coals, tapered tips and a bent silhouette behind the fire grate.
-    const flame = new THREE.ConeGeometry(.5,1,5,3);
-    const vertices = flame.attributes.position, hues = [];
-    const ember = new THREE.Color(0xcb320a), core = new THREE.Color(0xffc46d), tip = new THREE.Color(0xcd450d);
-    for (let i=0;i<vertices.count;i++) {
-      const t=vertices.getY(i)+.5;
-      vertices.setX(i,vertices.getX(i)+t*t*.32);
-      color.copy(ember).lerp(core,Math.min(1,t*4)).lerp(tip,Math.max(0,(t-.27)/.73));
-      hues.push(color.r,color.g,color.b);
-    }
-    flame.setAttribute('color',new THREE.Float32BufferAttribute(hues,3));
-    this.flames = new THREE.InstancedMesh(flame,new THREE.MeshBasicMaterial({vertexColors:true}),36);
-    this.flameSeed = [];
-    for (let i=0;i<36;i++) this.flameSeed.push({x:5.18+r()*3.64,z:-15.29+r()*.11,size:.14+r()*.31,phase:r()*8});
-    this.flames.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.flames.frustumCulled = false;
-    this.root.add(this.flames);
+    this.kilnTime=kiln(this);
+    // Preserve placement of props originally seeded after the 36 flame meshes.
+    for(let i=0;i<36*4;i++)r();
     this._box(3.2, 0.55, -15.1, 1.1, 1.1, 1.3, m.rust);
     this._solid(3.2, -15.1, 1.1, 1.3, 1.1);
   }
@@ -602,50 +677,35 @@ export class BunkerWorld {
       }
     }
     // Exterior silhouettes catch the moon through the missing roof.
-    for (const [x, z, h] of [[-23, -17, 16], [-22, 8, 13], [21, -24, 18], [24, 11, 14]]) {
+    for (const [x, z, h] of [[-23, -17, 16], [-22, 8, 13], [58, -19, 18], [34, 25, 14]]) {
       this._box(x, h / 2, z, 2.5, h, 3.0, m.grime, 0.5);
       this._box(x, h - 0.5, z, 3.1, 0.6, 3.7, m.concrete, 0.4);
     }
   }
 
   _crate(x, z, sx = 1.5, sy = 1.35, sz = 1.4, y = 0) {
-    const m = this.mat;
-    const timber=this.receiving?.timber || m.wood;
-    this._box(x, y + sy / 2, z, sx, sy, sz, timber, 0.85);
-    for (const dx of [-sx / 2 + 0.1, sx / 2 - 0.1]) {
-      this._box(x + dx, y + sy / 2, z + sz / 2 + 0.025, 0.14, sy + 0.05, 0.09, m.wood, 1.25);
-      this._box(x + dx, y + sy / 2, z - sz / 2 - 0.025, 0.14, sy + 0.05, 0.09, m.wood, 1.25);
-      this._box(x + dx, y + sy + 0.035, z, 0.14, 0.08, sz, m.wood, 1.1);
-    }
-    for (let dy = 0.25; dy < sy; dy += 0.28) this._box(x, y + dy, z + sz / 2 + 0.03, sx, 0.018, 0.02, m.grime, 0.6);
-    this._box(x, y + sy * 0.5, z + sz / 2 + 0.04, sx * 0.24, sy * 0.28, 0.014, m.sandbag, 1.4);
+    packingCase(this,x,y,z,sx,sy,sz);
     // Include raised stacks and their top rails in bullet collision, not just the base crate.
     this._solid(x, z, sx + 0.1, sz + 0.14, sy + 0.075, y);
   }
 
   _barrel(x, z, red = false) {
-    const m = this.mat;
-    this._mesh(new THREE.CylinderGeometry(0.38, 0.4, 1.22, 12), red ? m.red : m.darkSteel, x, 0.61, z);
-    for (const y of [0.08, 0.35, 0.92, 1.17]) this._mesh(new THREE.CylinderGeometry(0.41, 0.41, 0.05, 12), m.rust, x, y, z);
-    this._mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.04, 8), m.steel, x + 0.2, 1.25, z);
+    oilDrum(this,x,z,red);
     this._solid(x, z, 0.82, 0.82, 1.22, 0, true);
-    // The tapered twelve-sided drum varies by 2 cm. Keep its rim and cap heights distinct.
+    // Keep the rolled ribs and filling cap at their individual heights.
     this._cylinderSurface(x, z, 0.39, 0, 1.22);
     for (const y of [0.08, 0.35, 0.92, 1.17]) this._cylinderSurface(x, z, 0.41, y-0.025, y+0.025);
     this._cylinderSurface(x + 0.2, z, 0.06, 1.23, 1.27);
   }
 
   _props() {
-    const m = this.mat, r = this.random;
+    const m = this.mat;
     for (const [x, z] of [[-13.6, 11], [-13.5, 12.7], [13.5, 11.5], [14.4, -10], [-12.7, -3.9], [11.9, 19]]) this._crate(x, z);
     this._crate(-13.6, 11, 1.25, 0.95, 1.2, 1.35);
     this._crate(13.5, 11.5, 1.15, 0.8, 1.0, 1.35);
     for (const [x, z, red] of [[15.8, -9.45, true], [16.1, -10.6, true], [15.8, 12.3, false], [-16, -12.7, false], [-15.1, -12.7, true], [15.7, 19.7, true]]) this._barrel(x, z, red);
     for (const side of [-1, 1]) {
-      for (let row = 0; row < 3; row++) for (let i = 0; i < 5 - row % 2; i++) {
-        this._box(side * (11.9 + i * 0.78 + row % 2 * 0.36), 0.17 + row * 0.31, 2.0 + (r() - 0.5) * 0.08, 0.76, 0.28, 0.61, m.sandbag, 0.8 + r() * 0.3, (r() - 0.5) * 0.08);
-        this._box(side * (11.9 + i * 0.78 + row % 2 * 0.36), 0.17 + row * 0.31, 2.32, 0.6, 0.03, 0.025, m.wood, 0.6);
-      }
+      revetment(this,side);
       this._solid(side * 13.45, 2.0, 3.9, 0.7, 1);
     }
     // Rusted gurney beside the medic station.
@@ -755,7 +815,9 @@ export class BunkerWorld {
     if (stores) this._stationMarker(stores, 4.04, 2.66, -61.89);
   }
 
-  locationLabel(z, recording) {
+  locationLabel(z, recording, x=0) {
+    const sector=sectorAt(x,z);
+    if(sector>=4)return 'KALTVAR / '+sectors[sector].toUpperCase();
     if (z < VAULT.join) {
       if(recording?.pulse>0)return `VAULT IV / DEAD HELD · ${Math.ceil(recording.pulse)}s`;
       if(recording?.westCut && recording?.eastCut)return 'VAULT IV / RELEASE MASTER NEEDLE';
@@ -770,6 +832,8 @@ export class BunkerWorld {
 
   footSurface(x, z) {
     if (onWaterworksBridge(x,z)) return 'rail';
+    if(x>18&&z>-22)return 'water';
+    if(x>18&&z<-22&&z>-63&&(Math.abs(x-31)<1.32||Math.abs(x-42)<1.32))return 'rail';
     if (z >= -21.5 && z <= 17.5 && Math.abs(Math.abs(x) - 2.4) <= .28) return 'rail';
     for (const p of this.puddles) {
       if (((x-p.x)/p.width)**2 + ((z-p.z)/p.length)**2 <= 1) return 'water';
@@ -777,11 +841,11 @@ export class BunkerWorld {
     return 'stone';
   }
 
-  _decal(x, z, radius, material, stretch = 1) {
+  _decal(x, z, radius, material, stretch = 1, random = this.random) {
     const shape = new THREE.Shape();
     for (let i = 0; i <= 16; i++) {
       const angle = i / 16 * Math.PI * 2;
-      const rad = radius * (0.7 + this.random() * 0.3);
+      const rad = radius * (0.7 + random() * 0.3);
       const px = Math.cos(angle) * rad, py = Math.sin(angle) * rad * stretch;
       if (i === 0) shape.moveTo(px, py); else shape.lineTo(px, py);
     }
@@ -791,13 +855,14 @@ export class BunkerWorld {
       const uv=geometry.attributes.uv, pos=geometry.attributes.position;
       for(let i=0;i<uv.count;i++) uv.setXY(i,.5+pos.getX(i)/(2*radius),.5+pos.getY(i)/(2*radius*stretch));
     }
-    const mesh = this._mesh(geometry, material, x, 0.052 + this.random() * 0.003, z);
+    const mesh = this._mesh(geometry, material, x, 0.052 + random() * 0.003, z);
     mesh.rotation.x = -Math.PI / 2; mesh.castShadow = false;
   }
 
   _debris() {
     const r = this.random, m = this.mat;
     const tracks = this.collision.shotObstacles.filter(o => o.minY < .17 && o.maxY <= .17);
+    const chips=rubble(this,seeded(908));
     const groundFragment = (x, z, sx, sy, sz, material, tint, rotation) => {
       const reach = Math.hypot(sx, sz) / 2;
       if (this.collision.obstacles.some(o => o.minY < .3 && x+reach > o.minX && x-reach < o.maxX &&
@@ -807,7 +872,9 @@ export class BunkerWorld {
       for (const o of tracks) {
         if (x >= o.minX && x <= o.maxX && z >= o.minZ && z <= o.maxZ) support = Math.max(support,o.maxY);
       }
-      this._box(x, support+sy/2, z, sx, sy, sz, material, tint, rotation);
+      if(material===m.blood||material===m.goreBone)
+        this._box(x,support+sy/2,z,sx,sy,sz,material,tint,rotation);
+      else chips.add(x,support,z,sx,sy,sz,material,tint,rotation);
     };
     for (let i = 0; i < 940; i++) {
       let x = (r() - 0.5) * 34, z = (r() - 0.5) * 42;
@@ -821,6 +888,7 @@ export class BunkerWorld {
       const x = (r() - 0.5) * 31, z = (r() - 0.5) * 39;
       groundFragment(x, z, 0.07, 0.08, 0.6 + r() * 1.5, m.wood, 0.5 + r() * 0.5, r() * Math.PI);
     }
+    chips.finish();
     const film=document.createElement('canvas');film.width=film.height=128;
     const ctx=film.getContext('2d'), gradient=ctx.createRadialGradient(65,62,9,63,65,61);
     gradient.addColorStop(0,'#fff');gradient.addColorStop(.55,'#c8c8c8');gradient.addColorStop(1,'#000');
@@ -833,6 +901,15 @@ export class BunkerWorld {
     for (let i=0;i<22;i++) {
       const x=(r()-.5)*28, z=(r()-.5)*31, radius=.55+r()*1.8, stretch=.33+r()*.49;
       this._decal(x,z,radius,water,stretch);
+      this.puddles.push({x,z,width:radius*.84,length:radius*.84*stretch});
+    }
+    // The wet route follows the fall from the burst coupling to the drain.
+    // Use the same footprints for reflections and the footstep mixer.
+    const spill=seeded(418);
+    for(const [x,z,radius,stretch] of [[6.31,-50.71,2,1.23],[4.88,-51.1,1.64,.57],
+      [5.68,-48.51,.84,1.31],[-10.38,-57.59,1.93,.79],[5.71,-34.1,1.89,.74],
+      [-9.39,-30.4,1.71,.74]]){
+      this._decal(x,z,radius,water,stretch,spill);
       this.puddles.push({x,z,width:radius*.84,length:radius*.84*stretch});
     }
     // A dragged casualty left twin streaks and two bloody palm impressions
@@ -865,7 +942,7 @@ export class BunkerWorld {
     const scene = this.scene;
     // Keep enough contrast for the torch and infrared illuminator to reveal unlit routes.
     scene.background = new THREE.Color(0x04070a);
-    scene.fog = new THREE.FogExp2(0x060a0d, 0.039);
+    scene.fog = new THREE.FogExp2(0x080d10, 0.039);
     this.hemi = new THREE.HemisphereLight(0x889cb1, 0x201b19, 0.055);
     scene.add(this.hemi);
     // Moonlight enters through the broken roof and lands on the north track.
@@ -877,11 +954,17 @@ export class BunkerWorld {
     this.moon.shadow.camera.near = .25;
     this.moon.shadow.bias = -0.0005;
     this.moon.shadow.normalBias = 0.06;
+    this.moon.shadow.autoUpdate=false;
+    this.moon.layers.enable(2);
+    // Enclose the full cone and the off-axis reach of a falling body.
+    const radius=this.moon.distance*Math.tan(this.moon.angle)+3;
+    this.moonVolume=new THREE.Box3().setFromPoints([this.moon.position,this.moon.target.position]).expandByScalar(radius);
     scene.add(this.moon, this.moon.target);
     const inspectionLamp = new THREE.SpotLight(0xffca97, 11, 4.6, .82, .76, 2);
     inspectionLamp.position.set(-16.68,3.94,8.70);
     inspectionLamp.target.position.set(-17.44,1.95,6.84);
     scene.add(inspectionLamp,inspectionLamp.target);
+    this.fixedSpots=[];
     lightNorthWing(this);
     const southernLights=lightReceivingHall(this);
     lightWaterworks(this,[...southernLights.spots,inspectionLamp],southernLights.bounce);
@@ -907,7 +990,7 @@ export class BunkerWorld {
       this.practicals.push({ light, intensity, powered: i === 4, phase: i * 2.2 });
       const hood = this._mesh(new THREE.CylinderGeometry(0.12, 0.34, 0.18, 8), this.mat.darkSteel, x, y + 0.15, z);
       hood.castShadow = false;
-      const bulb = this._mesh(new THREE.BoxGeometry(0.3, 0.07, 0.3), i === 2 || i === 4 ? this.mat.green : this.mat.lamp, x, y, z);
+      const bulb = this._mesh(new THREE.SphereGeometry(.13,14,8), i === 2 || i === 4 ? this.mat.green : this.mat.lamp, x, y+.016, z);
       bulb.castShadow = false;
       this._mesh(new THREE.BoxGeometry(0.28, 0.32, 0.28), this.mat.steel, x, 8.87, z);
       this._pipe([x, y + 0.25, z], [x, 8.91, z], 0.018, this.mat.grime);
@@ -917,44 +1000,7 @@ export class BunkerWorld {
   _shaft(top, bottom, radius, tint, opacity) {
     const a = new THREE.Vector3(...top), b = new THREE.Vector3(...bottom);
     const direction = a.clone().sub(b);
-    const material = new THREE.ShaderMaterial({
-      uniforms: {
-        uColor: { value: new THREE.Color(tint).multiplyScalar(0.85) },
-        uOpacity: { value: opacity * 0.14 },
-      },
-      vertexShader: `
-        varying vec2 vUv;
-        varying vec3 vViewNormal;
-        varying vec3 vViewPosition;
-        void main() {
-          vUv = uv;
-          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-          vViewPosition = -mvPosition.xyz;
-          vViewNormal = normalMatrix * normal;
-          gl_Position = projectionMatrix * mvPosition;
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 uColor;
-        uniform float uOpacity;
-        varying vec2 vUv;
-        varying vec3 vViewNormal;
-        varying vec3 vViewPosition;
-        void main() {
-          vec3 normal = normalize(vViewNormal);
-          vec3 viewDirection = normalize(vViewPosition);
-          float silhouette = pow(abs(dot(normal, viewDirection)), 2.0);
-          float vertical = smoothstep(0.0, 0.24, vUv.y)
-            * (1.0 - smoothstep(0.66, 1.0, vUv.y));
-          float density = 0.86 + 0.14 * sin(vUv.y * 13.7 + sin(vUv.x * 19.3));
-          gl_FragColor = vec4(uColor, uOpacity * silhouette * vertical * density);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-        }
-      `,
-      transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
-      side: THREE.DoubleSide, toneMapped: true,
-    });
+    const material=shaftMaterial(this.air,tint,opacity);
     const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.15, radius, direction.length(), 32, 1, true), material);
     mesh.position.copy(a.add(b).multiplyScalar(0.5));
     mesh.quaternion.setFromUnitVectors(UP, direction.normalize());
@@ -965,23 +1011,36 @@ export class BunkerWorld {
 
   _atmosphere() {
     const r = this.random;
+    this.air=createAir();
+    serviceWindows(this);
+    returnLeak(this);
+    this.contacts=groundShadows(WELLS);
+    this.root.add(this.contacts.mesh);
     this.shafts = [];
     this._shaft([-5.5, 9.5, -7], [-1.8, 0.1, -10.6], 2.9, 0xa3d4e2, 0.023);
     this._shaft([-1.0, 9.5, 1.8], [2.5, 0.1, -1.7], 2.2, 0xb7e5e9, 0.018);
     this._shaft([4.6, 9.5, -5], [8.1, 0.1, -8.5], 1.4, 0x85aec7, 0.021);
     this._shaft([7, 3.0, -15], [7, 0.1, -11], 3.1, 0xff8333, 0.026);
-    const dustGeometry = new THREE.BufferGeometry();
-    this.dustPositions = new Float32Array(1100 * 3);
-    this.dustSpeeds = new Float32Array(1100);
-    for (let i = 0; i < 1100; i++) {
-      this.dustPositions[i * 3] = (r() - 0.5) * 35;
-      this.dustPositions[i * 3 + 1] = r() * 9;
-      this.dustPositions[i * 3 + 2] = (r() - 0.5) * 43;
-      this.dustSpeeds[i] = 0.025 + r() * 0.09;
+    this._shaft([-3.2,10.3,8.4],[-.8,.1,1.2],3.18,0x98bccb,.024);
+    this._shaft([-5.55,4.29,6.93],[-6,.18,3.45],2.15,0xf4ba76,.014);
+    this._shaft([4.15,7.91,4.48],[3.08,.14,1.81],1.76,0x9dc3d3,.013);
+    this._shaft([7.52,3.88,6.24],[7.45,.5,4.65],1.72,0xffc48a,.013);
+    this._shaft([.15,5.95,-39.55],[-1.55,.15,-32.48],2.58,0x9acae1,.019);
+    this._shaft([-3.42,5.79,-62.55],[-1.8,.25,-55.6],3.28,0x9dc6da,.022);
+    this._shaft([-4.9,7.4,-79.1],[1.3,2.6,-85],2.24,0xeab98c,.017);
+    this._shaft([-8.2,6.86,-77.3],[-6.64,.2,-77.85],1.91,0x8fbed5,.017);
+    this._shaft([8.2,6.86,-83.35],[6.52,.12,-84.74],2.14,0xf2bd83,.015);
+    const positions=new Float32Array(490*3),speeds=new Float32Array(490);
+    for(let i=0;i<speeds.length;i++){
+      positions[i*3]=(r()-.5)*14;
+      positions[i*3+1]=r()*6;
+      positions[i*3+2]=(r()-.5)*14;
+      speeds[i]=.025+r()*.09;
     }
-    dustGeometry.setAttribute('position', new THREE.BufferAttribute(this.dustPositions, 3).setUsage(THREE.DynamicDrawUsage));
-    this.dust = new THREE.Points(dustGeometry, new THREE.PointsMaterial({ color: 0xb8cac2, size: 0.033, transparent: true, opacity: 0.28, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true }));
-    this.dust.frustumCulled = false; this.root.add(this.dust);
+    // Leave subsequent authored ember and star fields on their original seed.
+    for(let i=speeds.length;i<1100;i++){r();r();r();r();}
+    this.dust=airborneDust(this.air,positions,speeds);
+    this.root.add(this.dust);
     const emberGeometry = new THREE.BufferGeometry();
     this.emberPositions = new Float32Array(140 * 3);
     this.emberSeeds = new Float32Array(140 * 2);
@@ -998,7 +1057,8 @@ export class BunkerWorld {
     emberGeometry.setAttribute('position', new THREE.BufferAttribute(this.emberPositions, 3).setUsage(THREE.DynamicDrawUsage));
     emberGeometry.setAttribute('color', new THREE.BufferAttribute(emberColors, 3));
     this.embers = new THREE.Points(emberGeometry, new THREE.PointsMaterial({ size: 0.048, vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
-    this.embers.frustumCulled = false; this.root.add(this.embers);
+    emberGeometry.boundingSphere=new THREE.Sphere(new THREE.Vector3(7,3.8,-14.9),5);
+    this.root.add(this.embers);
     // A fine star field outside the broken roof, not a flat backdrop texture.
     const stars = new Float32Array(220 * 3);
     for (let i = 0; i < 220; i++) {
@@ -1016,13 +1076,12 @@ export class BunkerWorld {
     const ctx = glowCanvas.getContext('2d');
     const gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
     gradient.addColorStop(0, 'rgba(255,255,255,0.72)');
-    gradient.addColorStop(0.15, 'rgba(255,255,255,0.22)');
+    gradient.addColorStop(0.12, 'rgba(255,255,255,0.20)');
+    gradient.addColorStop(0.34, 'rgba(255,255,255,0.045)');
+    gradient.addColorStop(0.65, 'rgba(255,255,255,0.009)');
     gradient.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = gradient; ctx.fillRect(0, 0, 64, 64);
     const glowMap = new THREE.CanvasTexture(glowCanvas);
-    this.dust.material.map = glowMap;
-    this.dust.material.size = .043;
-    this.dust.material.opacity = .17;
     this.embers.material.map = glowMap;
     for (const p of this.practicals) {
       const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowMap, color: p.light.color, transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
@@ -1031,11 +1090,13 @@ export class BunkerWorld {
     }
   }
 
-  update(dt, time, power = false, reducedMotion = false, viewZ = 0, vaultState = null) {
+  update(dt, time, power = false, reducedMotion = false, viewZ = 0, vaultState = null, viewX = 0, route = null) {
     dt = Math.max(0, Math.min(Number(dt) || 0, 0.1));
     time = Number(time) || 0;
-    updateWaterworksLights(this,viewZ);
-    this.vaultGroup.visible=viewZ < -38;
+    updateWaterworksLights(this,viewZ,viewX);
+    updateDistrict(this,dt,viewX,viewZ,route,reducedMotion);
+    for(const update of this.passageUpdates||[])update(route,reducedMotion,viewX,viewZ);
+    this.vaultGroup.visible=viewZ < -38&&viewX<48;
     if(this.vaultGroup.visible){
       this.vaultParticles.update(dt,reducedMotion,vaultState);
       const handleAngle=vaultState?.pulse>0 ? -.92 : .42;
@@ -1048,9 +1109,11 @@ export class BunkerWorld {
         if(!reducedMotion)mesh.rotateY(dt*(wound?3.1:.21));
       }
     }
-    if (this.waterworks && !reducedMotion) this.waterworks.water.normalMap.offset.x += dt * (power ? .022 : .006);
+    if (this.waterworks && !reducedMotion) {
+      this.waterworks.water.normalMap.offset.x += dt * (power ? .022 : .006);
+      this.waterworks.flow.value+=dt*(power?1:.29);
+    }
     if (this.pumpWheel && power && !reducedMotion) this.pumpWheel.rotation.z += dt * 1.45;
-    const motion = reducedMotion ? 0.12 : 1;
     const flicker = reducedMotion ? 1 : 0.94 + Math.sin(time * 13.4) * 0.045 + Math.sin(time * 7.9) * 0.035;
     this.fireLight.intensity = 22 * flicker;
     for (const p of this.practicals) {
@@ -1059,35 +1122,23 @@ export class BunkerWorld {
       p.light.intensity = p.intensity * powered * pulse;
       if (p.glow) p.glow.material.opacity = 0.45 * Math.min(powered, 1.3);
     }
-    for (let i = 0; dt > 0 && i < this.dustCount; i++) {
-      const j = i * 3;
-      this.dustPositions[j] += Math.sin(time * 0.3 + i) * dt * 0.045 * motion;
-      this.dustPositions[j + 1] += this.dustSpeeds[i] * dt * motion;
-      if (this.dustPositions[j + 1] > 9) this.dustPositions[j + 1] = 0.1;
-    }
-    for (let i = 0; dt > 0 && i < this.emberCount; i++) {
+    if(this.fixedField?.enabled.value)this.fixedField.sync();
+    if(!reducedMotion)this.air.time.value+=dt;
+    if(dt===0||reducedMotion||viewZ < -48)return;
+    this.kilnTime.value+=dt;
+    for (let i = 0; i < this.emberCount; i++) {
       const j = i * 3, phase = this.emberSeeds[i * 2], speed = this.emberSeeds[i * 2 + 1];
-      this.emberPositions[j] += Math.sin(time * 1.7 + phase) * dt * 0.18 * motion;
-      this.emberPositions[j + 1] += speed * dt * motion;
-      this.emberPositions[j + 2] += dt * 0.1 * motion;
+      this.emberPositions[j] += Math.sin(time * 1.7 + phase) * dt * 0.18;
+      this.emberPositions[j + 1] += speed * dt;
+      this.emberPositions[j + 2] += dt * 0.1;
       if (this.emberPositions[j + 1] > 6.7) {
         this.emberPositions[j] = 5.3 + ((i * 0.137) % 3.6);
         this.emberPositions[j + 1] = 1;
         this.emberPositions[j + 2] = -15.03;
       }
     }
-    if (dt > 0) for (const [points, count] of [[this.dust, this.dustCount], [this.embers, this.emberCount]]) {
-      const attribute = points.geometry.attributes.position;
-      attribute.clearUpdateRanges(); attribute.addUpdateRange(0, count * 3); attribute.needsUpdate = true;
-    }
-    this.flameSeed.forEach((seed, i) => {
-      const height = 0.15 + (0.5 + 0.5 * Math.sin(time * 8 * motion + seed.phase)) * 0.65;
-      dummy.position.set(seed.x, 0.88 + height * 0.5, seed.z);
-      dummy.rotation.set(0,seed.phase,Math.sin(time*5*motion+seed.phase)*.16);
-      dummy.scale.set(seed.size, height, seed.size);
-      dummy.updateMatrix(); this.flames.setMatrixAt(i, dummy.matrix);
-    });
-    this.flames.instanceMatrix.needsUpdate = true;
+    const attribute = this.embers.geometry.attributes.position;
+    attribute.clearUpdateRanges(); attribute.addUpdateRange(0, this.emberCount * 3); attribute.needsUpdate = true;
   }
 
   setGore(enabled) {
@@ -1110,10 +1161,13 @@ export class BunkerWorld {
   }
 
   shadowLights() {
+    if(this.fixedField?.enabled.value)return [this.moon];
     return [this.fireLight, ...this.practicals.map(p => p.light), this.moon, this.receivingSkylight].filter(Boolean);
   }
 
   hasPendingStaticShadows() {
+    if(this.fixedField?.enabled.value)
+      return this.moon.castShadow&&!this.moon.shadow.autoUpdate&&this.moon.shadow.needsUpdate;
     return this.shadowLights().some(light => light.castShadow && !light.shadow.autoUpdate && light.shadow.needsUpdate);
   }
 
@@ -1156,14 +1210,15 @@ export class BunkerWorld {
     const low = quality === 'low', medium = quality === 'medium';
     this._setDetailQuality(low);
     for (const { geometry, hiddenIndexCount } of this.buriedFaceBatches) {
-      geometry.setDrawRange(0, geometry.index.count - (low ? hiddenIndexCount : 0));
+      geometry.setDrawRange(0, geometry.index.count - hiddenIndexCount);
     }
     this.dustCount = low ? 120 : medium ? 290 : 490;
     this.emberCount = low ? 45 : medium ? 85 : 140;
     if (this.dust) this.dust.geometry.setDrawRange(0, this.dustCount);
     if (this.embers) this.embers.geometry.setDrawRange(0, this.emberCount);
-    // Cache stationary light occlusion while intensity flickers. Performance skips these maps.
-    for (const light of [this.fireLight, ...(this.practicals || []).map(p => p.light)]) {
+    // The furnace and fixtures only need native targets if the sheet fails.
+    const baked=this.fixedField?.enabled.value;
+    if(!baked)for (const light of [this.fireLight, ...(this.practicals || []).map(p => p.light)]) {
       if (!light) continue;
       light.layers.enable(2);
       light.shadow.mapSize.set(256, 256);
@@ -1173,7 +1228,12 @@ export class BunkerWorld {
       light.shadow.needsUpdate = !low && !light.shadow.map;
     }
     this.setShaderVariants(low);
-    if (this.receivingSkylight) {
+    if(this.moon){
+      this.moon.shadow.autoUpdate=false;
+      this.moon.shadow.needsUpdate=!low&&(!this.moon.shadow.map||!!this.moonWasOccupied);
+      this.moonWasOccupied=false;
+    }
+    if (this.receivingSkylight&&!baked) {
       this.receivingSkylight.shadow.needsUpdate = !low && !this.receivingSkylight.shadow.map;
     }
     if (low) this.releaseShadowMaps();

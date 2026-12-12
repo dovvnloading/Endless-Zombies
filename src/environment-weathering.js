@@ -139,8 +139,8 @@ export function weatheringGeometry(sector,receivers){
     // Plaster sheets from receiving-hall.js / wallBays.
     for(const side of [-1,1]){
       const x=side*17.641,face=-side;
-      wall(DAMP,x,face,-15.8,1.3,4.3,2.3,-20.6,-11,.05,4.45);
-      wall(RUST,x,face,-13.4,3.0,2.2,2.7,-20.6,-11,.05,4.45);
+      if(side<0)wall(DAMP,x,face,-15.8,1.3,4.3,2.3,-20.6,-11,.05,4.45);
+      wall(RUST,x,face,-13.4,3.0,2.2,2.7,side<0?-20.6:-13.95,-11,.05,4.45);
       wall(FLAKE,x,face,-2.4,1.45,3.4,2.6,-5.7,4.48,.05,4.45);
       wall(DAMP,x,face,14.7,1.15,4.8,2.2,9.55,20.72,.05,4.45);
       wall(RUST,x,face,18.6,3.1,2.1,2.55,9.55,20.72,.05,4.45);
@@ -196,6 +196,7 @@ export function weatheringGeometry(sector,receivers){
     for(const side of [-1,1]){
       const x=side*17.507,face=-side;
       for(const i of [1,3,5,7]){
+        if(side>0&&(i===3||i===7))continue;
         const step=41/9,z=-104+(i+.5)*step,half=(step-.12)/2;
         wall(DAMP,x,face,z,1.95,3.35,2.45,z-half,z+half,1.12,6.6);
       }

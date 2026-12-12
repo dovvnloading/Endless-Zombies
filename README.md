@@ -50,7 +50,9 @@ Someone is still on the recording.
 
 <br>
 
-<img src="docs/media/card-the-bunker.png" width="100%" alt="05. Four sectors, one way down: The bunker">
+### The relief line
+
+The night office is calling from across the wall. Follow the signal through seven sectors. Each operation opens the next part of Kaltvar for the rest of the run. Rounds keep advancing while you work. The compass follows an open path to the next station. Pause to see the whole floor, shutters, supplies and shortcuts.
 
 | Sector | What's down there |
 | :-- | :-- |
@@ -58,6 +60,11 @@ Someone is still on the recording.
 | **Sendehalle**<br><sub>TRANSMITTER HALL</sub> | A high hall built around a tuned carriage on the tracks, with a low cable gallery alongside. |
 | **Wasserwerk III**<br><sub>PUMP FLOOR</sub> | Two sunken wells, a grated bridge between them and an emergency stores cage. |
 | **Listening Vault IV**<br><sub>HÖRARCHIV IV</sub> | A wax-cylinder library, a transcription gallery and a giant receiver horn. |
+| **Isolation Ward V** | Answer the night office, follow the red light to bed 117 and take the wrist tag to the transfer desk. |
+| **Night Platform VI** | Throw the west points, reach the signal box across the tracks and dispatch the relief train. The service tunnel leads back to the transmitter. |
+| **Antenna Court VII** | Send the recording during live rounds. Stay inside the mast ring to transmit. Fall back when you need to. The signal holds its progress. |
+
+Finishing the broadcast restores your health, raises its limit to 150, recharges your cell and opens a passage to Freight Receiving. The rounds keep coming. See the [route and event guide](docs/RELIEF-LINE.md) for the exact triggers.
 
 <br>
 

@@ -3,12 +3,11 @@ import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three.module.js';
 import { ActorSystem } from '../src/actors.js';
 import { Simulation } from '../src/simulation.js';
-import { BunkerWorld, createBunkerLayout } from '../src/world.js';
-import { buildNorthWing } from '../src/north-wing.js';
-import { buildListeningVault } from '../src/listening-vault.js';
-import { buildWaterworks } from '../src/waterworks.js';
-import { buildServiceBays } from '../src/service-bays.js';
-import { buildReceivingHall } from '../src/receiving-hall.js';
+import { BunkerWorld } from '../src/world.js';
+import { seededRandom } from '../scripts/ai-lab-core.mjs';
+import { productionMap as bunker } from '../scripts/bunker-fixture.mjs';
+// Geometry and late-wave fixtures exercise both sides of every route.
+const productionMap=()=>bunker({open:true});
 
 function create(world = {}, random = () => 0.5) {
   const events = [];
@@ -25,22 +24,6 @@ function advance(sim, seconds) {
 function projectile(sim, overrides) {
   const g = { id: 99, x: 0, y: 1.5, z: 0, vx: 0, vy: 0, vz: 0, life: 2.1, age: 0, ...overrides };
   sim.projectiles.push(g); return g;
-}
-function productionMap() {
-  const world = Object.create(BunkerWorld.prototype);
-  world.collision = createBunkerLayout();
-  world.mat = {}; world.random = () => 0.5; world.root = { add() {} };
-  world._box = world._pipe = world._sign = world._stationMarker = () => {};
-  world._mesh = () => new THREE.Object3D();
-  for (const build of ['_architecture', '_furnace', '_industrial', '_props', '_stations']) world[build]();
-  world.receiving = {};
-  buildNorthWing(world);
-  buildWaterworks(world);
-  world.vault={};
-  buildListeningVault(world);
-  buildServiceBays(world);
-  buildReceivingHall(world);
-  return world.collision;
 }
 
 test('all authored bunker spawn anchors have brute clearance and a pursuit route; every station is reachable', () => {
@@ -59,6 +42,39 @@ test('all authored bunker spawn anchors have brute clearance and a pursuit route
     });
     assert.ok(reachable, 'inaccessible station: ' + station.id);
   }
+});
+
+test('opening packs reach the player from multiple aisles before the first wave can go quiet', () => {
+  const {sim,events}=create(bunker(),seededRandom(77));
+  sim._nextWave();
+  // Sample the actual approach. Hidden origins behind the winch and dispatch
+  // booth can sit outside the viewing cone until the pack rounds cover.
+  let peakFront=0;
+  const watch=seconds=>{
+    for(let i=0;i<Math.round(seconds/.04)&&sim.phase==='wave';i++){
+      sim.update(.04);
+      const front=sim.enemies.filter(e=>{
+        const depth=sim.player.z-e.z;
+        return !e.dead&&!e.arrival&&depth>Math.abs(e.x-sim.player.x)&&depth<15&&sim._lineOpen(e,sim.player,.05);
+      });
+      peakFront=Math.max(peakFront,front.length);
+    }
+  };
+  watch(5);
+  const close=()=>sim.enemies.filter(e=>!e.arrival&&Math.hypot(e.x-sim.player.x,e.z-sim.player.z)<=5&&sim._lineOpen(e,sim.player,.05));
+  assert.ok(close().some(e=>e.type==='runner'));
+  watch(4);
+  assert.equal(sim.remaining,12);
+  assert.equal(sim.unspawned,0);
+  const arrivals=events.filter(e=>e.type==='spawn');
+  assert.equal(arrivals.length,12);
+  assert.ok(arrivals.every(p=>Math.hypot(p.x-sim.player.x,p.z-sim.player.z)>5));
+  for(const sign of [-1,1])assert.ok(arrivals.some(p=>sign*(p.x-sim.player.x)>0));
+  assert.ok(arrivals.some(p=>p.z>sim.player.z),'leave a flank live');
+  assert.ok(close().length>1);
+  assert.ok(sim.player.health>0&&sim.player.health<100);
+  watch(3);
+  assert.ok(peakFront>=6,`expected a pack in clear sight in front of the player, saw ${peakFront}`);
 });
 
 test('receiving hall keeps freight and flank lanes open and intercepts shots at visible cover', () => {

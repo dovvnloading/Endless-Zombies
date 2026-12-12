@@ -2,6 +2,7 @@
 import { DragLook, PointerOwners } from './input-state.js';
 import { assetUrl } from './asset-url.js';
 import { hordeHud, hordeWarningText } from './horde-hud.js';
+import { guidePlayer, survey } from './route-display.js';
 const byId = id => document.getElementById(id);
 const hide = (id, hidden=true) => byId(id).classList.toggle('hidden', hidden);
 const clamp = (x,a,b) => Math.min(b,Math.max(a,x));
@@ -58,6 +59,13 @@ const pointers=new PointerOwners();
 const dragLook=new DragLook();
 let debugReadout=null,lastDebug=0;
 const frameSamples=[],combatSamples=[];
+// Debug only. Associate each frame gap with the wall time spent inside the
+// preceding update/render callback, including any synchronous driver waits.
+let previousWork=0,peakGap=0,peakWork=0;
+function resetFrameTiming(){
+  frameSamples.length=0;combatSamples.length=0;lastDebug=last;frameTime=0;
+  previousWork=peakGap=peakWork=0;
+}
 const preparedHudImages=[];
 if(new URLSearchParams(window.location.search).get('debug')==='1'){
   debugReadout=document.createElement('output');debugReadout.id='debug-readout';debugReadout.className='instrument';
@@ -152,23 +160,22 @@ function startRun(){
   byId('tutorial').innerHTML=tutorialMarkup;byId('tutorial').classList.remove('faded');tutorialTime=18;
   document.body.classList.remove('low-health','aiming');weaponView.setVisible(true);
   updateLampStatus(true);updateCamera(0);updateHud();last=performance.now();
-  frameSamples.length=0;combatSamples.length=0;lastDebug=last;frameTime=0;
-  announce('KALTVAR / CONTAINMENT LOST','STAY ALIVE.','Find supplies. Restore the generator. Outlast the signal.',3);
+  resetFrameTiming();
+  announce('KALTVAR / CONTAINMENT LOST','STAY ALIVE.','Restore the generator. Follow the recording. Pause for the map.',3);
   requestCapture();
-  prepareQuality(settings.quality,{deferredOnly:true});
 }
 
 function pauseRun(){
   if(mode!=='playing')return;
   setMode('paused');sim.pause(true);resetInput();releasePointer();audio.setPaused(true);
   hide('pause-screen',false);hide('touch-controls');document.body.classList.remove('aiming');
-  updateHud();byId('resume').focus({preventScroll:true});
+  updateHud();survey(sim);byId('resume').focus({preventScroll:true});
 }
 function resumeRun(){
   if(!ready||graphicsLost||mode!=='paused'||document.querySelector('dialog[open]'))return;
   void audio.unlock();audio.setPaused(false);setMode('playing');sim.pause(false);resetInput();
   hide('pause-screen');hide('touch-controls',!isTouch);last=performance.now();
-  frameSamples.length=0;combatSamples.length=0;lastDebug=last;frameTime=0;requestCapture();
+  resetFrameTiming();requestCapture();
 }
 function returnToMenu(){
   if(!ready||graphicsLost)return;
@@ -221,6 +228,7 @@ function onGameEvent(event){
     audio.event({type:'goggleMount',lowering:false});
     updateLampStatus();updateHud();notice('NV CELL EMPTY · SWITCHING TO TORCH');
   }else if(event.type==='damage'){
+    engine.impactDelta.set(event.x-sim.player.x,event.z-sim.player.z);
     damage=Math.min(1,damage+.7);shake=settings.reducedMotion?0:1.1;
   }else if(event.type==='explosion'){
     const d=Math.hypot(event.x-sim.player.x,event.z-sim.player.z);shake=Math.max(shake,settings.reducedMotion?0:Math.max(0,1.3-d*.07));
@@ -244,6 +252,11 @@ function onGameEvent(event){
     const reward=event.round===1&&sim.nightVisionUnlocked
       ? `NIGHT VISION EARNED · ${isTouch?'TAP NV':'PRESS N'} TO EQUIP` : 'REARM. REPAIR. GET READY.';
     announce('A MOMENT TO BREATHE','ROUND CLEARED',`+${event.reward} SALVAGE · ${reward}`,3.7);
+  }else if(event.type==='sectoropen'){
+    announce('KALTVAR  /  '+String(event.stage).padStart(2,'0')+' OF 07',event.title,event.message,3.7);
+    updateHud();
+  }else if(event.type==='routeact'){
+    announce('RELIEF LINE',event.title,event.message,3);updateHud();
   }else if(event.type==='vaultact'){
     if(event.stationType==='playback')scorePopup('PLAYBACK · PATIENT 117');
     else scorePopup('CYLINDER WOUND');
@@ -252,7 +265,8 @@ function onGameEvent(event){
   else if(event.type==='purchase'){
     if(event.stationType==='repair'||event.stationType==='barricade')scorePopup('+25 REPAIR');
     else if(event.stationType==='power'||event.stationType==='generator'){
-      audio.event({type:'power'});announce('GENERATOR ONLINE','POWER RESTORED','The weapon overclock is now operational.',4);
+      audio.event({type:'power'});
+      if(!sim.route)announce('GENERATOR ONLINE','POWER RESTORED','The weapon overclock is now operational.',4);
     }else if(event.stationType==='upgrade')notice('WEAPON OVERCLOCKED');
     else if(event.weapon)notice(`${sim.weapon.name} READY`);
     else notice(event.message||'SUPPLIES ACQUIRED');
@@ -266,10 +280,11 @@ function onGameEvent(event){
 function updateHud(){
   if(!sim)return;
   const s=sim.snapshot();
-  const sector=world.locationLabel(sim.player.z,sim.vault);
+  guidePlayer(sim,s.objective);
+  const sector=world.locationLabel(sim.player.z,sim.vault,sim.player.x);
   if(el['sector-name'].textContent!==sector){
     el['sector-name'].textContent=sector;
-    el['sector-name'].closest('.hud-location').classList.toggle('has-vault-cue',sector!==world.locationLabel(sim.player.z));
+    el['sector-name'].closest('.hud-location').classList.toggle('has-vault-cue',sector!==world.locationLabel(sim.player.z,null,sim.player.x));
   }
   let opticsStatus=`NIGHT VISION · ${s.kills}/${s.nightVisionGoal} ELIMINATIONS`;
   if(s.nightVisionUnlocked){
@@ -354,9 +369,12 @@ async function prepareCombatEffects(){
 }
 const qualityWarmups=new Map();
 const shaderVariant=quality=>quality==='low'?'performance':'shadowed';
-function prepareQuality(quality,{deferredOnly=false}={}){
-  const variant=shaderVariant(quality), key=deferredOnly?`${variant}-deferred`:variant;
-  const existing=qualityWarmups.get(variant)??qualityWarmups.get(key);
+// Prepare the selected preset before entering play. The initial view misses
+// materials behind the player, so include the whole scene in the program
+// pass. This neither draws it nor uploads the distant vault textures.
+function prepareQuality(quality){
+  const key=shaderVariant(quality);
+  const existing=qualityWarmups.get(key);
   if(existing)return existing;
   const controller=new AbortController(), {signal}=controller;
   const job={controller,ready:false};
@@ -366,10 +384,9 @@ function prepareQuality(quality,{deferredOnly=false}={}){
     await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
     if(signal.aborted)return false;
     let compiling;
-    const detach=deferredOnly?null:actors.warmup(sim.player);
-    const objects=deferredOnly?[world.vaultGroup,world.graffitiSign]:[engine.scene];
-    try{compiling=world.withQualityShaders(quality,()=>engine.compileQuality(quality,signal,objects));}
-    finally{detach?.();}
+    const detach=actors.warmup(sim.player);
+    try{compiling=world.withQualityShaders(quality,()=>engine.compileQuality(quality,signal));}
+    finally{detach();}
     await compiling;
     job.ready=!signal.aborted;
     return job.ready;
@@ -451,7 +468,6 @@ function bindSettings(){
         }
       }
       settings.quality=quality;apply();
-      if(ready&&!graphicsLost&&quality!=='low')prepareQuality('low');
     });
   }
   for(const key of ['brightness','volume','musicVolume','sensitivity']){
@@ -609,8 +625,9 @@ function bindDesktop(){
         world?.releaseShadowMaps();world?.setQuality(settings.quality);
         world?.resetDistantSurfacePreparation();
         if(ready&&!engine.contextLost){
+          await Promise.all([prepareCombatEffects(),prepareQuality(settings.quality).done]);
+          if(generation!==graphicsGeneration||engine.contextLost)return;
           bakeStaticShadows();engine.render(renderTime,damage*(settings.reducedMotion?.3:1));
-          await prepareCombatEffects();
         }
         if(generation!==graphicsGeneration||engine.contextLost)return;
         if(ready&&engine.resize()){
@@ -622,8 +639,6 @@ function bindDesktop(){
         hide('error-screen');queueFrame();
         if(mode==='menu'&&menuAudio&&!document.hidden)audio?.setPaused(false);
         finishGraphicsRecovery();
-        if(ready&&mode==='paused')prepareQuality(settings.quality,{deferredOnly:true});
-        if(ready&&settings.quality!=='low')prepareQuality('low');
       }catch(error){showError(error);}
     });
   });
@@ -660,11 +675,7 @@ function syncLamp(){
   // The goggles and hand torch share one emitter. White light has a long,
   // narrow throw. The active infrared illuminator covers the optical field.
   // Keep the light list stable when the torch is switched off.
-  flashlight.angle=infrared ? .97 : Math.PI/10;
-  flashlight.penumbra=infrared ? .55 : .64;
-  flashlight.intensity=infrared?25:white?76:0;
-  flashlight.decay=infrared?1.32:1.03;
-  flashlight.distance=infrared?44:49;
+  world.illuminate(flashlight,white,infrared);
   // Cloth and exposed skin reflect the active illuminator. World depth and
   // occlusion still determine which parts of a contact reach the tubes.
   actors?.setInfrared(infrared);
@@ -715,7 +726,11 @@ function frame(now){
       return;
     }
     frameTime=frameTime?frameTime+(realDt-frameTime)*.05:realDt;
-    if(debugReadout&&mode==='playing')frameSamples.push(realDt*1000);
+    const measure=debugReadout&&mode==='playing',frameStart=measure?performance.now():0;
+    if(measure){
+      if(previousWork>0&&realDt*1000>peakGap){peakGap=realDt*1000;peakWork=previousWork;}
+      frameSamples.push(realDt*1000);
+    }
     const advanceVisuals=mode==='playing';if(advanceVisuals)renderTime+=dt;
     if(mode==='playing'){
       const forward=(keys.has('KeyW')||keys.has('ArrowUp')?1:0)-(keys.has('KeyS')||keys.has('ArrowDown')?1:0)+touch.forward;
@@ -753,10 +768,11 @@ function frame(now){
     const redraw=mode==='playing'||!engine.frameReady;
     if(redraw){
       world.syncBarricades(sim.barricades);
-      world.update(visualDt,renderTime,sim.power,settings.reducedMotion,engine.camera.position.z,sim.vault);
-      const measure=debugReadout&&mode==='playing',combatStart=measure?performance.now():0;
+      world.update(visualDt,renderTime,sim.power,settings.reducedMotion,engine.camera.position.z,sim.vault,engine.camera.position.x,sim.route);
+      const combatStart=measure?performance.now():0;
       actors.update(visualDt,{enemies:sim.enemies,projectiles:sim.projectiles,pickups:sim.pickups,player:sim.player,time:renderTime},engine.camera);
       if(measure)combatSamples.push(performance.now()-combatStart);
+      world.prepareView(engine.camera,actors);
       bakeStaticShadows();
     }
     setStyle(el.hitmarker,'opacity',String(clamp(hitTime/.12,0,1)));setStyle(el['score-pop'],'opacity',String(clamp(scoreTime/.25,0,1)));
@@ -768,7 +784,7 @@ function frame(now){
       const info=engine.renderer.info.render,alive=sim.enemies.filter(enemy=>!enemy.dead).length;
       const sorted=frameSamples.sort((a,b)=>a-b);
       const percentile=p=>sorted[Math.ceil(sorted.length*p)-1]?.toFixed(1);
-      const timing=sorted.length?`${Math.round(1/Math.max(.001,frameTime))} FPS · p95 ${percentile(.95)} ms · p99 ${percentile(.99)} ms · `:'';
+      const timing=sorted.length?`${Math.round(1/Math.max(.001,frameTime))} FPS · p95 ${percentile(.95)} ms · p99 ${percentile(.99)} ms · peak gap ${peakGap.toFixed(1)} ms (work ${peakWork.toFixed(1)} ms) · `:'';
       const stats=actors.combatStats(),fx=combatSamples.sort((a,b)=>a-b);
       const fxP95=fx.length?` · combat CPU p95 ${fx[Math.ceil(fx.length*.95)-1].toFixed(2)} ms`:'';
       const directorDebug=sim._director?` · ${sim._director.profile.label} ${sim.waveSlot}/${sim._director.budget}`:'';
@@ -778,6 +794,7 @@ function frame(now){
       frameSamples.length=0;combatSamples.length=0;
       lastDebug=now;
     }
+    if(measure)previousWork=performance.now()-frameStart;
     if(mode==='playing'||(mode==='dead'&&damage>.22))queueFrame();
   }catch(error){showError(error);}
 }
@@ -810,7 +827,9 @@ async function boot(){
     const texturesReady=new Promise(resolve=>{THREE.DefaultLoadingManager.onLoad=resolve;});
     world=new BunkerWorld(engine.scene,{quality:settings.quality,gore:settings.gore});
     audio=new AudioEngine();sim=new Simulation({onEvent:onGameEvent,world:world.collision});
-    actors=new ActorSystem(engine.scene,{quality:settings.quality,gore:settings.gore,simulation:sim,onContact:event=>audio?.event(event)});weaponView=new WeaponView(engine.camera,engine.viewScene);
+    actors=new ActorSystem(engine.scene,{quality:settings.quality,gore:settings.gore,simulation:sim,
+      lamp:world.air.lamp,onContact:event=>audio?.event(event)});
+    weaponView=new WeaponView(engine.camera,engine.viewScene);
     shotDirection=new THREE.Vector3();shotOrigin=new THREE.Vector3();
     flashlight=new THREE.SpotLight(0xdce8db);flashlight.position.set(.09,-.06,.05);flashlight.castShadow=false;
     flashTarget=new THREE.Object3D();flashTarget.position.set(0,-.75,-25);engine.camera.add(flashlight,flashTarget);flashlight.target=flashTarget;flashlight.intensity=0;
@@ -824,11 +843,17 @@ async function boot(){
         await (graphicsRecovery?.promise??new Promise(resolve=>requestAnimationFrame(resolve)));
         continue;
       }
+      // Submit the complete selected preset before the first synchronous
+      // render. Otherwise the driver has to finish each program on demand.
+      await Promise.all([prepareCombatEffects(),prepareQuality(settings.quality).done]);
+      if(graphicsLost||engine.contextLost)continue;
+      byId('load-status').textContent='Lighting the freight hall…';
       const finishWarmup=actors.warmup(sim.player);
-      try{bakeStaticShadows();engine.render(0,0);}finally{finishWarmup();weaponView.setVisible(false);}
-      if(engine.contextLost)continue;
-      byId('load-status').textContent='Preparing combat effects…';
-      await prepareCombatEffects();
+      try{
+        world.prepareView(engine.camera,actors);
+        bakeStaticShadows();
+        engine.render(0,0);
+      }finally{finishWarmup();weaponView.setVisible(false);}
       if(!graphicsLost&&!engine.contextLost&&engine.frameReady)break;
     }
     if(mode==='error')return;
@@ -836,7 +861,6 @@ async function boot(){
     byId('start-label').textContent='Enter the bunker';byId('load-status').textContent=isTouch?'SOLO SURVIVAL · TOUCH CONTROLS':'SOLO SURVIVAL · ENDLESS ROUNDS';
     if(debugReadout)debugReadout.textContent='Renderer ready';
     last=performance.now();queueFrame();
-    if(settings.quality!=='low')prepareQuality('low');
   }catch(error){showError(error);}
 }
 
