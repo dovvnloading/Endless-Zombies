@@ -2,6 +2,7 @@
 import { DragLook, PointerOwners } from './input-state.js';
 import { assetUrl } from './asset-url.js';
 import { hordeHud, hordeWarningText } from './horde-hud.js';
+import { guidePlayer, survey } from './route-display.js';
 const byId = id => document.getElementById(id);
 const hide = (id, hidden=true) => byId(id).classList.toggle('hidden', hidden);
 const clamp = (x,a,b) => Math.min(b,Math.max(a,x));
@@ -160,7 +161,7 @@ function startRun(){
   document.body.classList.remove('low-health','aiming');weaponView.setVisible(true);
   updateLampStatus(true);updateCamera(0);updateHud();last=performance.now();
   resetFrameTiming();
-  announce('KALTVAR / CONTAINMENT LOST','STAY ALIVE.','Find supplies. Restore the generator. Outlast the signal.',3);
+  announce('KALTVAR / CONTAINMENT LOST','STAY ALIVE.','Restore the generator. Follow the recording. Pause for the map.',3);
   requestCapture();
 }
 
@@ -168,7 +169,7 @@ function pauseRun(){
   if(mode!=='playing')return;
   setMode('paused');sim.pause(true);resetInput();releasePointer();audio.setPaused(true);
   hide('pause-screen',false);hide('touch-controls');document.body.classList.remove('aiming');
-  updateHud();byId('resume').focus({preventScroll:true});
+  updateHud();survey(sim);byId('resume').focus({preventScroll:true});
 }
 function resumeRun(){
   if(!ready||graphicsLost||mode!=='paused'||document.querySelector('dialog[open]'))return;
@@ -251,6 +252,11 @@ function onGameEvent(event){
     const reward=event.round===1&&sim.nightVisionUnlocked
       ? `NIGHT VISION EARNED · ${isTouch?'TAP NV':'PRESS N'} TO EQUIP` : 'REARM. REPAIR. GET READY.';
     announce('A MOMENT TO BREATHE','ROUND CLEARED',`+${event.reward} SALVAGE · ${reward}`,3.7);
+  }else if(event.type==='sectoropen'){
+    announce('KALTVAR  /  '+String(event.stage).padStart(2,'0')+' OF 07',event.title,event.message,3.7);
+    updateHud();
+  }else if(event.type==='routeact'){
+    announce('RELIEF LINE',event.title,event.message,3);updateHud();
   }else if(event.type==='vaultact'){
     if(event.stationType==='playback')scorePopup('PLAYBACK · PATIENT 117');
     else scorePopup('CYLINDER WOUND');
@@ -259,7 +265,8 @@ function onGameEvent(event){
   else if(event.type==='purchase'){
     if(event.stationType==='repair'||event.stationType==='barricade')scorePopup('+25 REPAIR');
     else if(event.stationType==='power'||event.stationType==='generator'){
-      audio.event({type:'power'});announce('GENERATOR ONLINE','POWER RESTORED','The weapon overclock is now operational.',4);
+      audio.event({type:'power'});
+      if(!sim.route)announce('GENERATOR ONLINE','POWER RESTORED','The weapon overclock is now operational.',4);
     }else if(event.stationType==='upgrade')notice('WEAPON OVERCLOCKED');
     else if(event.weapon)notice(`${sim.weapon.name} READY`);
     else notice(event.message||'SUPPLIES ACQUIRED');
@@ -273,6 +280,7 @@ function onGameEvent(event){
 function updateHud(){
   if(!sim)return;
   const s=sim.snapshot();
+  guidePlayer(sim,s.objective);
   const sector=world.locationLabel(sim.player.z,sim.vault,sim.player.x);
   if(el['sector-name'].textContent!==sector){
     el['sector-name'].textContent=sector;

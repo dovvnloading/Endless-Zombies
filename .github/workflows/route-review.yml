@@ -14,7 +14,7 @@ permissions:
   contents: read
 jobs:
   routes:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[route-review]') || contains(github.event.head_commit.message, '[district-review]') || contains(github.event.head_commit.message, '[district-bake]')
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[route-review]') || contains(github.event.head_commit.message, '[district-review]') || contains(github.event.head_commit.message, '[district-bake]') || contains(github.event.head_commit.message, '[play-check]')
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -43,12 +43,15 @@ jobs:
           retention-days: 2
       - name: Render in one browser on the runner
         env:
+          PLAY: ${{ contains(github.event.head_commit.message, '[play-check]') }}
           DISTRICT: ${{ inputs.district || inputs.bake || contains(github.event.head_commit.message, '[district-review]') || contains(github.event.head_commit.message, '[district-bake]') }}
         run: |
           python3 -m http.server 8796 --bind 127.0.0.1 >"$RUNNER_TEMP/routes.log" 2>&1 &
           server=$!
           trap 'kill "$server"' EXIT
-          if [ "$DISTRICT" = true ]; then
+          if [ "$PLAY" = true ]; then
+            node scripts/render-routes.mjs --play
+          elif [ "$DISTRICT" = true ]; then
             node scripts/render-routes.mjs --district
           else
             node scripts/render-routes.mjs

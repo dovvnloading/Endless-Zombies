@@ -768,6 +768,39 @@ export class AudioEngine {
         this._noise({kind:'brown',type:'bandpass',frequency:480,endFrequency:180,volume:.085,duration:.23,attack:.025,pan,wet:.24});
         break;
       }
+      case 'wardring': {
+        // Unequal bells strike in pairs at the distant night desk.
+        const pan=this._eventPan(event);
+        for(const delay of [0,.38])for(const hz of [837,1110]){
+          this._tone(hz,{end:hz*.988,type:'triangle',volume:.041*event.level,delay,attack:.004,duration:.33,wet:.68,pan});
+          this._tone(hz*1.016,{end:hz,volume:.013*event.level,delay:delay+.05,duration:.3,wet:.78,pan});
+        }
+        break;
+      }
+      case 'routeact': {
+        const pan=this._eventPan(event);
+        this._noise({type:'bandpass',frequency:870,endFrequency:295,volume:.066,duration:.17,wet:.22,pan});
+        if(event.id==='feed'||event.id==='bleed'){
+          this._noise({kind:'pink',type:'bandpass',frequency:530,endFrequency:2120,volume:.089,attack:.16,duration:2,pan,wet:.41});
+        }else if(event.id==='tune'||event.id==='mast'||event.id==='call'){
+          this._tone(436,{end:event.id==='call'?83:615,volume:.032,attack:.12,duration:1.4,pan,wet:.65});
+          this._noise({kind:'pink',type:'bandpass',frequency:1700,endFrequency:670,volume:.035,duration:1.22,wet:.37,pan});
+        }
+        break;
+      }
+      case 'sectoropen': {
+        this._noise({kind:'brown',frequency:410,endFrequency:89,volume:.11,duration:.74,attack:.06,wet:.56});
+        this._noise({type:'bandpass',frequency:640,endFrequency:224,volume:.095,duration:.19,delay:.57,wet:.71});
+        if(event.stage===6){
+          // Steam whistle and wheel joints speed up with the departing train.
+          for(const frequency of [213,263,318])this._tone(frequency,{end:frequency*.92,type:'triangle',volume:.036,attack:.33,duration:2.8,pan:.47,wet:.83});
+          for(let i=0;i<9;i++)this._noise({type:'bandpass',frequency:370,endFrequency:190,volume:.048-i*.003,delay:Math.sqrt(i)*1.9,duration:.28,pan:.38,wet:.4});
+        }else if(event.stage===7){
+          for(const [i,frequency] of [392,523,659,784].entries())
+            this._tone(frequency,{type:'triangle',volume:.043,delay:i*.34,attack:.05,duration:1.55,wet:.82});
+        }
+        break;
+      }
       case 'wardensignal': {
         if (!this._limited('wardensignal',1)) break;
         // Rising directional carrier, never a siren/strobe; leaves the

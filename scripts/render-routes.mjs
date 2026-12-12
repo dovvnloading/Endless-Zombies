@@ -1,5 +1,5 @@
 // Run on the hosted Linux runner. One WebGL context for the whole set.
-// No live game, no continuous animation and no connection back to the PC.
+// The optional live check starts the production game, pauses and closes it.
 import { chromium } from 'playwright-core';
 import { mkdir,writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
@@ -12,6 +12,34 @@ const browser=await chromium.launch({
     '--enable-webgl','--ignore-gpu-blocklist','--disable-dev-shm-usage','--disable-gpu-watchdog'],
 });
 const failures=[];
+async function play(page){
+  await page.goto('http://127.0.0.1:8796/');
+  page.setDefaultTimeout(180000);
+  const frame=async name=>{
+    await page.screenshot({path:folder+'/'+name+'.jpg',quality:92});
+    if(failures.length)throw Error(failures.join('\\n'));
+  };
+  try{
+    await page.locator('#start').click();
+    await page.locator('#hud:not(.hidden) #route-order:not(:empty)').waitFor();
+    await frame('HUD');
+    await page.keyboard.press('Escape');
+    await page.locator('#pause-screen:not(.hidden) #survey-order:not(:empty)').waitFor();
+    await frame('Survey');
+    await page.setViewportSize({width:720,height:380});
+    await frame('Landscape');
+    await page.locator('#resume').click();
+    await page.locator('#hud #route-status:not([hidden])').waitFor();
+    await frame('Compact');
+    await page.keyboard.press('Escape');
+    await page.locator('#return-menu').click();
+    await page.locator('#menu:not(.hidden)').waitFor();
+    await writeFile(folder+'/frames.txt','Started, paused, resized, resumed, returned to menu.\\n');
+  }catch(error){
+    console.error((await page.locator('body').innerText()).slice(0,600));
+    await frame('Failure');throw error;
+  }
+}
 try{
   const page=await browser.newPage({viewport:{width:1088,height:688},deviceScaleFactor:1});
   page.setDefaultTimeout(90000);
@@ -20,6 +48,13 @@ try{
   });
   page.on('pageerror',err=>{console.error(err);failures.push(err.message);});
   page.on('response',r=>{if(r.status()>=400&&!r.url().endsWith('favicon.ico'))failures.push(r.url());});
+  if(process.argv.includes('--play'))await play(page);
+  else await inspect(page);
+}finally{
+  await browser.close();
+}
+
+async function inspect(page){
   const district=process.argv.includes('--district');
   await page.goto('http://127.0.0.1:8796/scripts/sector-review.html?'+(district?'district':'routes'));
   await page.getByRole('button',{name:'Render High preview'}).click();
@@ -40,6 +75,4 @@ try{
     if(failures.length)throw Error(failures.join('\n'));
   }
   await writeFile(folder+'/frames.txt',results.join('\n')+'\n');
-}finally{
-  await browser.close();
 }

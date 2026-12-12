@@ -43,7 +43,7 @@ export const operations=[
 ];
 
 export function newRoute(){
-  return {stage:0,done:{},hold:0,inside:false,signal:0,alert:0,departure:0};
+  return {stage:0,done:{},hold:0,inside:false,signal:0,alert:0,departure:0,ring:0};
 }
 
 export function action(s,route){
@@ -104,7 +104,8 @@ export function operate(sim,id){
     complete(sim);
     return;
   }
-  sim._emit('routeact',{id,message:beats[id]});
+  const s=operations.find(o=>o.id===id);
+  sim._emit('routeact',{id,title:s.label,x:s.x,z:s.z,message:beats[id]});
 }
 
 export function advanceRoute(sim,dt){
@@ -112,6 +113,15 @@ export function advanceRoute(sim,dt){
   if(!r)return;
   r.signal=Math.max(0,r.signal-dt);
   r.alert=Math.max(0,r.alert-dt);
+  if(r.stage===4&&!r.done.call){
+    r.ring-=dt;
+    if(r.ring<=0){
+      const phone=operations.find(s=>s.id==='call');
+      const d=Math.hypot(sim.player.x-phone.x,sim.player.z-phone.z);
+      if(d<=40)sim._emit('wardring',{x:phone.x,z:phone.z,level:Math.max(.18,1-d/42)});
+      r.ring=d<14?4.8:7;
+    }
+  }
   if(r.departure>0)r.departure=Math.min(10,r.departure+dt);
   const tuning=r.stage===1&&r.done.tune, sending=r.stage===6&&r.done.mast;
   if(!tuning&&!sending)return;
