@@ -1,5 +1,7 @@
 # The Listening Vault
 
+The vault is now the fourth sector on the [relief line](RELIEF-LINE.md). The pump purge opens both entrances. The first playback opens the ward, and its effect ends at the archive walls. The original review below describes the earlier, ungated floor plan.
+
 ## Playable brief
 
 A municipal sound archive kept accepting patients after the bunker stopped accepting people. Wax records on the west side preserve the last sound made by each patient. On the east, an operator transcribed the silence after each death. Both machines are still cutting. The impossible discovery is on the recording. During playback, suspended grains briefly resolve into faces above the empty listening chairs. The north wall carries the laboratory’s study of standing waves.

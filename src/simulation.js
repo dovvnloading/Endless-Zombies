@@ -1,8 +1,6 @@
 /* ENDLESS / DEAD SIGNAL — original game systems, AGPL-3.0. */
 import { VAULT } from './vault-layout.js';
 import { action, advanceRoute, alarmSector, newRoute, objective, operate, sectorAt } from './signal-route.js';
-
-const heldInVault=(sim,e)=>sim.vault.pulse>0&&e.z<VAULT.join&&e.x<18.1;
 import { waveBudget, ALIVE_CAP } from './horde-plan.js';
 import { INTELLIGENCE_ROUND, MAX_CUTOFFS, SIGNAL_TELL, eliteForSlot, cutoffForecast, routeLength, commitmentValid, anticipateSwipe, concealGoal, signalRecipients, receiveSignal } from './advanced-infected.js';
 import { DIRECTOR_ROUND, AUTHORED_DIRECTOR_ROUND, WaveDirector, AuthoredWaveDirector, FIRST_DELAY, encounterForRound, encounterPressure, rankIngress } from './wave-director.js';
@@ -24,6 +22,7 @@ export const WEAPONS = Object.freeze([
 
 const NIGHT_VISION_KILLS = 6;
 const CELL_SECONDS = 60;
+const heldInVault=(sim,e)=>sim.vault.pulse>0&&e.z<VAULT.join&&sectorAt(e.x,e.z)===3;
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const finite = (v, fallback = 0) => Number.isFinite(v) ? v : fallback;
@@ -415,8 +414,7 @@ export class Simulation {
     this._noises=[];this._senseTime=0;this._noiseSerial=0;this._footstepDistance=0;this._callGap=0;
     this.round = 0; this.kills = 0; this.headshots = 0; this.elapsed = 0;
     this.nightVisionOn = false;
-    this.cellSeconds = CELL_SECONDS;
-    this.cellRecovering = false;
+    this._restoreCell();
     this.phase = 'menu'; this.paused = false; this.intermission = 0;
     this.remaining = 0; this.unspawned = 0; this.power = false; this.grenades = 2;
     this.shotCooldown = 0; this.reloadTimer = 0; this.reloadDuration = 0; this.reloadWeaponIndex = -1;
@@ -431,6 +429,11 @@ export class Simulation {
   get nightVisionUnlocked() { return this.kills >= NIGHT_VISION_KILLS; }
   get atCharger() {
     return this.power && this.generators.some(s => distance(s, this.player) <= 2.5 && this._lineOpen(this.player, s));
+  }
+
+  _restoreCell() {
+    this.cellSeconds = CELL_SECONDS;
+    this.cellRecovering = false;
   }
 
   _advanceCell(dt) {

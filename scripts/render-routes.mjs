@@ -17,7 +17,7 @@ async function play(page){
   page.setDefaultTimeout(180000);
   const frame=async name=>{
     await page.screenshot({path:folder+'/'+name+'.jpg',quality:92});
-    if(failures.length)throw Error(failures.join('\\n'));
+    if(failures.length)throw Error(failures.join('\n'));
   };
   try{
     await page.locator('#start').click();

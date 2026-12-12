@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Simulation } from '../src/simulation.js';
+import { ALIVE_CAP, waveBudget } from '../src/horde-plan.js';
 import { sectorAt, objective, broadcastSeconds } from '../src/signal-route.js';
 import { productionMap } from '../scripts/bunker-fixture.mjs';
 import { Wayfinder } from '../src/wayfinding.js';
@@ -117,4 +118,63 @@ test('an active wave only uses open sectors and the archive pulse cannot cross i
   const e=sim.enemies[0];Object.assign(e,{x:36,z:-90,arrival:0});
   sim._updateEnemies(.04);
   assert.equal(e.listening,false);
+});
+
+function useStation(sim,id){
+  const {x,z}=station(sim,id);
+  Object.assign(sim.player,{x,z});
+  assert.equal(sim.nearestStation()?.id,id);
+  assert.equal(sim.interact().ok,true,id);
+}
+
+test('the pump purge slows pursuit on the bridge, pauses with the game and expires',()=>{
+  const {sim}=run();
+  sim.route.stage=2;
+  sim._syncDoors();
+  sim.intermission=60;
+  useStation(sim,'feed');
+  assert.equal(sim.route.purge,0);
+  useStation(sim,'bleed');
+  assert.equal(sim.route.purge,9);
+  sim.pause(true);
+  tick(sim,1);
+  sim.pause(false);
+  assert.equal(sim.route.purge,9);
+  Object.assign(sim.player,{x:1,z:-52});
+  const e=sim._spawnEnemy();
+  function step(){
+    Object.assign(e,{x:-5,z:-52,arrival:0,action:null,stagger:0});
+    sim._updateEnemies(.04);
+    return Math.hypot(e.x+5,e.z+52);
+  }
+  const steam=step();
+  sim.enemies.length=0;
+  tick(sim,9.04);
+  assert.equal(sim.route.purge,0);
+  sim.enemies.push(e);
+  assert.ok(steam>0&&step()>2*steam,'bridge steam should slow movement');
+});
+
+test('directed waves reach the ward, points and mast during their events without extra spawns',()=>{
+  for(const [stage,id] of [[4,'call'],[5,'points'],[6,'mast']]){
+    const {sim,events}=run();
+    sim.route.stage=stage;
+    sim._syncDoors();
+    sim.round=4;
+    sim._nextWave();
+    useStation(sim,id);
+    const budget=waveBudget(sim.round);
+    let contact=0;
+    while(contact<broadcastSeconds&&sim.player.health===sim.player.maxHealth){
+      sim.update(.04);
+      contact+=.04;
+      assert.equal(sim.unspawned+sim.waveSlot,budget);
+      assert.ok(sim.enemies.length<=ALIVE_CAP);
+      if(contact<8)assert.ok(sim.enemies.every(e=>sectorAt(e.x,e.z)===stage),id);
+    }
+    assert.ok(events.some(e=>e.type==='routedisturbance'),id+' alarm');
+    assert.ok(sim.enemies.length>0,id+' arrivals');
+    assert.ok(sim.player.health<sim.player.maxHealth,id+' has no contact before a broadcast would finish');
+    console.log('First contact at',id,contact.toFixed(2),'s with',sim.enemies.length,'arrivals');
+  }
 });

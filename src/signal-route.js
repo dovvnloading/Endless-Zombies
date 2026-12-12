@@ -44,7 +44,7 @@ export const operations=[
 ];
 
 export function newRoute(){
-  return {stage:0,done:{},hold:0,inside:false,signal:0,alert:0,departure:0,ring:0,purge:0,callDelay:0};
+  return {stage:0,done:{},hold:0,inside:false,alert:0,departure:0,ring:0,purge:0,callDelay:0};
 }
 
 export function action(s,route){
@@ -85,12 +85,12 @@ const beats={
 function complete(sim){
   const r=sim.route;
   const [title,message]=opened[r.stage++];
-  r.hold=0;r.inside=false;r.signal=4;
+  r.hold=0;r.inside=false;
   if(r.stage===3)r.purge=9;
   if(r.stage===7){
     sim.player.maxHealth=Math.max(150,sim.player.maxHealth);
     sim.player.health=sim.player.maxHealth;
-    sim.cellSeconds=60;sim.cellRecovering=false;
+    sim._restoreCell();
   }
   sim._syncDoors();
   sim._emit('sectoropen',{stage:r.stage,title,message});
@@ -115,7 +115,6 @@ export function operate(sim,id){
 export function advanceRoute(sim,dt){
   const r=sim.route;
   if(!r)return;
-  r.signal=Math.max(0,r.signal-dt);
   r.alert=Math.max(0,r.alert-dt);
   if(r.stage===4&&!r.done.call){
     r.ring-=dt;

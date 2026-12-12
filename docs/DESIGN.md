@@ -2,6 +2,8 @@
 
 ## Intent
 
+The [relief line](RELIEF-LINE.md) connects the original four halls to the isolation ward, rail platforms and outdoor antenna court. The player controls when the next sector opens. A second clock controls the horde. Giving the player two ways back through most thresholds makes it possible to retreat around a crowd, while the broadcast requires a return to the storm court under pressure.
+
 **ENDLESS ZOMBIES: DEAD SIGNAL** is an original, single-player, round-based survival horror game for static browser hosting. The central tension is familiar and readable: a small amount of ammunition, hostile routes into the arena, a short window to recover, and an economy that forces a choice between immediate survival and future power.
 
 The setting is a ruined 1940s military research bunker after a failed transmission experiment. Cold exterior light cuts through damage in the structure. Warm practical lights define equipment and interactable stations. Smoke, suspended particles, wet surfaces, and deep shadows create atmosphere, while enemy silhouettes and station lights keep the game playable.
