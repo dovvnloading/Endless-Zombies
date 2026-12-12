@@ -48,6 +48,36 @@ export function receivingMaterials() {
         vBumpMapUv = groundUv;
       #endif
     `);
+    // Dark aggregate holds moisture longest. Sample a second, much wider
+    // footprint to break up the film across slab seams. The real spotlights
+    // and their occlusion still drive the specular response in every room.
+    shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',`
+      #include <roughnessmap_fragment>
+      #if defined(USE_MAP)
+        float aggregate=sampledDiffuseColor.g;
+        float runoff=texture2D(map,vMapUv*vec2(.137,.23)+vec2(.37,.11)).g;
+        float film=1.-smoothstep(.075,.163,runoff*.67+aggregate*.33);
+        roughnessFactor=mix(.79,.265,film);
+        diffuseColor.rgb*=1.-.31*film;
+      #endif
+    `).replace('#include <opaque_fragment>',`
+      #if defined(USE_MAP)
+        // Grazing reflection of the open roof, interrupted by the crane
+        // girders. Project onto the roof plane from the actual eye height.
+        vec2 slab=vMapUv/.39;
+        if(slab.y>-22. && slab.y<12. && film>.02){
+          vec3 n=inverseTransformDirection(normal,viewMatrix);
+          vec3 sight=normalize(vec3(slab.x,.04,slab.y)-cameraPosition);
+          vec3 reflected=reflect(sight,normalize(mix(vec3(0.,1.,0.),n,.58)));
+          vec2 roof=slab+reflected.xz*(9.05/max(reflected.y,.01));
+          vec2 aperture=1.-smoothstep(vec2(3.4,6.1),vec2(7.2,11.5),abs(roof-vec2(-1.,-.7)));
+          float lattice=smoothstep(.01,.23,abs(fract(roof.y*.25)-.5));
+          float sheen=film*aperture.x*aperture.y*(.25+.75*lattice)*smoothstep(.0,.45,reflected.y);
+          outgoingLight+=vec3(.018,.034,.047)*sheen;
+        }
+      #endif
+      #include <opaque_fragment>
+    `);
   };
   const timber = finish(new URL('../assets/receiving/timber.jpg', import.meta.url), .9, .01, .021);
   const tread = finish(new URL('../assets/receiving/tread.jpg', import.meta.url), .49, .42, .027);

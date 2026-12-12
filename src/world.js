@@ -13,6 +13,8 @@ import { buildFreightMacro, buildTransmitterMacro, buildPumpMacro } from './envi
 import { buildFreightLandmarks, buildTransmitterLandmarks, buildPumpLandmarks } from './environment-landmarks.js';
 import { buildFreightDressing, buildTransmitterDressing, buildPumpDressing } from './environment-dressing.js';
 import { buildReceivingHall, lightReceivingHall, receivingMaterials } from './receiving-hall.js';
+import { BunkerVisibility, movingMoonCasters } from './bunker-visibility.js';
+import { airborneDust, createAir, setIlluminator, shaftMaterial } from './bunker-air.js';
 
 // Original procedural environment. No asset downloads or runtime dependencies.
 const BOX = new THREE.BoxGeometry(1, 1, 1);
@@ -171,7 +173,20 @@ export class BunkerWorld {
     });
     // Layer 2 contains the stationary geometry used to bake local-light shadows.
     this.root.traverse(object => { if (!object.userData.dynamic && !object.userData.dynamicShadow) object.layers.enable(2); });
+    this.visibility=new BunkerVisibility([...this.instances,...this.mergedBatches]);
     this.setQuality(quality);
+  }
+
+  illuminate(light,white,infrared) {
+    setIlluminator(light,this.air,white,infrared);
+  }
+
+  prepareView(camera,actors) {
+    const shadow=this.moon.shadow;
+    const moving=this.moon.castShadow && movingMoonCasters(this.moonVolume,actors);
+    shadow.autoUpdate=!!(this.moon.castShadow && (moving||this.moonWasOccupied));
+    this.moonWasOccupied=moving;
+    this.visibility.update(camera,shadow.autoUpdate?this.moonVolume:null);
   }
 
   prepareNextDistantSurface(renderer, playerZ) {
@@ -205,6 +220,7 @@ export class BunkerWorld {
   }
 
   _mergeStaticMeshes() {
+    this.mergedBatches??=[];
     // Transform and concatenate opaque static geometry once. Keep material
     // identity (including gore visibility), UVs, normals, and shadow behavior.
     const groups = new Map();
@@ -275,6 +291,7 @@ export class BunkerWorld {
         mesh.geometry.dispose();
       }
       this.root.add(combined);
+      this.mergedBatches.push(combined);
       removed += meshes.length; added++;
     }
     this.staticMergeStats = { eligible, removed, added, drawCallsSaved: removed - added };
@@ -865,7 +882,7 @@ export class BunkerWorld {
     const scene = this.scene;
     // Keep enough contrast for the torch and infrared illuminator to reveal unlit routes.
     scene.background = new THREE.Color(0x04070a);
-    scene.fog = new THREE.FogExp2(0x060a0d, 0.039);
+    scene.fog = new THREE.FogExp2(0x080d10, 0.039);
     this.hemi = new THREE.HemisphereLight(0x889cb1, 0x201b19, 0.055);
     scene.add(this.hemi);
     // Moonlight enters through the broken roof and lands on the north track.
@@ -877,6 +894,11 @@ export class BunkerWorld {
     this.moon.shadow.camera.near = .25;
     this.moon.shadow.bias = -0.0005;
     this.moon.shadow.normalBias = 0.06;
+    this.moon.shadow.autoUpdate=false;
+    this.moon.layers.enable(2);
+    // Enclose the full cone and the off-axis reach of a falling body.
+    const radius=this.moon.distance*Math.tan(this.moon.angle)+3;
+    this.moonVolume=new THREE.Box3().setFromPoints([this.moon.position,this.moon.target.position]).expandByScalar(radius);
     scene.add(this.moon, this.moon.target);
     const inspectionLamp = new THREE.SpotLight(0xffca97, 11, 4.6, .82, .76, 2);
     inspectionLamp.position.set(-16.68,3.94,8.70);
@@ -917,44 +939,7 @@ export class BunkerWorld {
   _shaft(top, bottom, radius, tint, opacity) {
     const a = new THREE.Vector3(...top), b = new THREE.Vector3(...bottom);
     const direction = a.clone().sub(b);
-    const material = new THREE.ShaderMaterial({
-      uniforms: {
-        uColor: { value: new THREE.Color(tint).multiplyScalar(0.85) },
-        uOpacity: { value: opacity * 0.14 },
-      },
-      vertexShader: `
-        varying vec2 vUv;
-        varying vec3 vViewNormal;
-        varying vec3 vViewPosition;
-        void main() {
-          vUv = uv;
-          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-          vViewPosition = -mvPosition.xyz;
-          vViewNormal = normalMatrix * normal;
-          gl_Position = projectionMatrix * mvPosition;
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 uColor;
-        uniform float uOpacity;
-        varying vec2 vUv;
-        varying vec3 vViewNormal;
-        varying vec3 vViewPosition;
-        void main() {
-          vec3 normal = normalize(vViewNormal);
-          vec3 viewDirection = normalize(vViewPosition);
-          float silhouette = pow(abs(dot(normal, viewDirection)), 2.0);
-          float vertical = smoothstep(0.0, 0.24, vUv.y)
-            * (1.0 - smoothstep(0.66, 1.0, vUv.y));
-          float density = 0.86 + 0.14 * sin(vUv.y * 13.7 + sin(vUv.x * 19.3));
-          gl_FragColor = vec4(uColor, uOpacity * silhouette * vertical * density);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-        }
-      `,
-      transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
-      side: THREE.DoubleSide, toneMapped: true,
-    });
+    const material=shaftMaterial(this.air,tint,opacity);
     const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.15, radius, direction.length(), 32, 1, true), material);
     mesh.position.copy(a.add(b).multiplyScalar(0.5));
     mesh.quaternion.setFromUnitVectors(UP, direction.normalize());
@@ -965,23 +950,29 @@ export class BunkerWorld {
 
   _atmosphere() {
     const r = this.random;
+    this.air=createAir();
     this.shafts = [];
     this._shaft([-5.5, 9.5, -7], [-1.8, 0.1, -10.6], 2.9, 0xa3d4e2, 0.023);
     this._shaft([-1.0, 9.5, 1.8], [2.5, 0.1, -1.7], 2.2, 0xb7e5e9, 0.018);
     this._shaft([4.6, 9.5, -5], [8.1, 0.1, -8.5], 1.4, 0x85aec7, 0.021);
     this._shaft([7, 3.0, -15], [7, 0.1, -11], 3.1, 0xff8333, 0.026);
-    const dustGeometry = new THREE.BufferGeometry();
-    this.dustPositions = new Float32Array(1100 * 3);
-    this.dustSpeeds = new Float32Array(1100);
-    for (let i = 0; i < 1100; i++) {
-      this.dustPositions[i * 3] = (r() - 0.5) * 35;
-      this.dustPositions[i * 3 + 1] = r() * 9;
-      this.dustPositions[i * 3 + 2] = (r() - 0.5) * 43;
-      this.dustSpeeds[i] = 0.025 + r() * 0.09;
+    this._shaft([-3.2,10.3,8.4],[-.8,.1,1.2],3.18,0x98bccb,.024);
+    this._shaft([-5.55,4.29,6.93],[-6,.18,3.45],2.15,0xf4ba76,.014);
+    this._shaft([7.52,3.88,6.24],[7.45,.5,4.65],1.72,0xffc48a,.013);
+    this._shaft([.15,5.95,-39.55],[-1.55,.15,-32.48],2.58,0x9acae1,.019);
+    this._shaft([-3.42,5.79,-62.55],[-1.8,.25,-55.6],3.28,0x9dc6da,.022);
+    this._shaft([-4.9,7.4,-79.1],[1.3,2.6,-85],2.24,0xeab98c,.017);
+    const positions=new Float32Array(490*3),speeds=new Float32Array(490);
+    for(let i=0;i<speeds.length;i++){
+      positions[i*3]=(r()-.5)*14;
+      positions[i*3+1]=r()*6;
+      positions[i*3+2]=(r()-.5)*14;
+      speeds[i]=.025+r()*.09;
     }
-    dustGeometry.setAttribute('position', new THREE.BufferAttribute(this.dustPositions, 3).setUsage(THREE.DynamicDrawUsage));
-    this.dust = new THREE.Points(dustGeometry, new THREE.PointsMaterial({ color: 0xb8cac2, size: 0.033, transparent: true, opacity: 0.28, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true }));
-    this.dust.frustumCulled = false; this.root.add(this.dust);
+    // Leave subsequent authored ember and star fields on their original seed.
+    for(let i=speeds.length;i<1100;i++){r();r();r();r();}
+    this.dust=airborneDust(this.air,positions,speeds);
+    this.root.add(this.dust);
     const emberGeometry = new THREE.BufferGeometry();
     this.emberPositions = new Float32Array(140 * 3);
     this.emberSeeds = new Float32Array(140 * 2);
@@ -1020,9 +1011,6 @@ export class BunkerWorld {
     gradient.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = gradient; ctx.fillRect(0, 0, 64, 64);
     const glowMap = new THREE.CanvasTexture(glowCanvas);
-    this.dust.material.map = glowMap;
-    this.dust.material.size = .043;
-    this.dust.material.opacity = .17;
     this.embers.material.map = glowMap;
     for (const p of this.practicals) {
       const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowMap, color: p.light.color, transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
@@ -1059,12 +1047,7 @@ export class BunkerWorld {
       p.light.intensity = p.intensity * powered * pulse;
       if (p.glow) p.glow.material.opacity = 0.45 * Math.min(powered, 1.3);
     }
-    for (let i = 0; dt > 0 && i < this.dustCount; i++) {
-      const j = i * 3;
-      this.dustPositions[j] += Math.sin(time * 0.3 + i) * dt * 0.045 * motion;
-      this.dustPositions[j + 1] += this.dustSpeeds[i] * dt * motion;
-      if (this.dustPositions[j + 1] > 9) this.dustPositions[j + 1] = 0.1;
-    }
+    if(!reducedMotion)this.air.time.value+=dt;
     for (let i = 0; dt > 0 && i < this.emberCount; i++) {
       const j = i * 3, phase = this.emberSeeds[i * 2], speed = this.emberSeeds[i * 2 + 1];
       this.emberPositions[j] += Math.sin(time * 1.7 + phase) * dt * 0.18 * motion;
@@ -1076,9 +1059,9 @@ export class BunkerWorld {
         this.emberPositions[j + 2] = -15.03;
       }
     }
-    if (dt > 0) for (const [points, count] of [[this.dust, this.dustCount], [this.embers, this.emberCount]]) {
-      const attribute = points.geometry.attributes.position;
-      attribute.clearUpdateRanges(); attribute.addUpdateRange(0, count * 3); attribute.needsUpdate = true;
+    if (dt > 0) {
+      const attribute = this.embers.geometry.attributes.position;
+      attribute.clearUpdateRanges(); attribute.addUpdateRange(0, this.emberCount * 3); attribute.needsUpdate = true;
     }
     this.flameSeed.forEach((seed, i) => {
       const height = 0.15 + (0.5 + 0.5 * Math.sin(time * 8 * motion + seed.phase)) * 0.65;
@@ -1156,7 +1139,7 @@ export class BunkerWorld {
     const low = quality === 'low', medium = quality === 'medium';
     this._setDetailQuality(low);
     for (const { geometry, hiddenIndexCount } of this.buriedFaceBatches) {
-      geometry.setDrawRange(0, geometry.index.count - (low ? hiddenIndexCount : 0));
+      geometry.setDrawRange(0, geometry.index.count - hiddenIndexCount);
     }
     this.dustCount = low ? 120 : medium ? 290 : 490;
     this.emberCount = low ? 45 : medium ? 85 : 140;
@@ -1173,6 +1156,11 @@ export class BunkerWorld {
       light.shadow.needsUpdate = !low && !light.shadow.map;
     }
     this.setShaderVariants(low);
+    if(this.moon){
+      this.moon.shadow.autoUpdate=false;
+      this.moon.shadow.needsUpdate=!low&&!this.moon.shadow.map;
+      this.moonWasOccupied=false;
+    }
     if (this.receivingSkylight) {
       this.receivingSkylight.shadow.needsUpdate = !low && !this.receivingSkylight.shadow.map;
     }

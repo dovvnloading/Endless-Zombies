@@ -1,6 +1,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { GoggleMount, goggleOptics } from './goggles.js';
 import { GoggleHardware } from './goggle-hardware.js';
+import { bunkerFog } from './bunker-visibility.js';
 
 const vertex = `varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}`;
 const deferResolve = {deferTargetResolve:true};
@@ -64,15 +65,24 @@ const blur = `uniform sampler2D source;uniform vec2 stepSize;uniform float thres
 vec3 tap(vec2 uv){vec3 c=texture2D(source,uv).rgb;return c*max(0.,max(max(c.r,c.g),c.b)-threshold)/max(.0001,max(max(c.r,c.g),c.b));}
 void main(){vec3 c=tap(vUv)*.227027;c+=tap(vUv+stepSize*1.384615)*.316216;c+=tap(vUv-stepSize*1.384615)*.316216;c+=tap(vUv+stepSize*3.230769)*.070270;c+=tap(vUv-stepSize*3.230769)*.070270;gl_FragColor=vec4(c,1.);}`;
 const composite = `uniform sampler2D source;uniform sampler2D bloom;uniform float time;uniform float exposure;uniform float hurt;uniform float grain;uniform float bloomStrength;varying vec2 vUv;
-vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
+// A softer toe lets the cold bounce separate dark shapes. Keep true black.
+vec3 aces(vec3 x){return clamp((x*(2.51*x+.086))/(x*(2.43*x+.63)+.14),0.,1.);}
 float noise(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233))+time*1.31)*43758.5453);}
-vec3 unaidedView(vec2 uv){vec2 d=uv-.5;float edge=dot(d,d);float shift=.00045+hurt*.0018;
-vec3 c=texture2D(source,uv).rgb;c.r=texture2D(source,uv+d*shift).r;c.b=texture2D(source,uv-d*shift).b;
-c+=texture2D(bloom,uv).rgb*bloomStrength;
-c=linearToOutputTexel(vec4(aces(c*exposure),1.)).rgb;
-c=mix(c,vec3(dot(c,vec3(.2126,.7152,.0722))),.08);c*=vec3(.97,1.015,1.025);c*=1.-smoothstep(.06,.46,edge)*.48;
-c+=vec3(noise(gl_FragCoord.xy)-.5)*grain;return c;}
+vec3 unaidedView(vec2 uv);
 ${goggleOptics}
+vec3 unaidedView(vec2 uv){vec2 d=uv-.5;float edge=dot(d,d);
+vec3 c=texture2D(source,uv).rgb;
+if(hurt>.001 && !steadyOptics){
+  vec2 shift=d*hurt*.0021;
+  c.r=texture2D(source,uv+shift).r;c.b=texture2D(source,uv-shift).b;
+}
+if(bloomStrength>0.)c+=texture2D(bloom,uv).rgb*bloomStrength;
+c=linearToOutputTexel(vec4(aces(c*exposure),1.)).rgb;
+float luma=dot(c,vec3(.2126,.7152,.0722));
+c=mix(c,vec3(luma),.065);
+c*=mix(vec3(.91,1.01,1.075),vec3(1.024,1.,.961),smoothstep(.04,.62,luma));
+c*=1.-smoothstep(.08,.49,edge)*.37;
+c+=vec3(noise(gl_FragCoord.xy)-.5)*grain;return c;}
 void main(){vec2 d=vUv-.5;
 vec3 c=mountPosition>0. ? throughEyepiece(vUv) : unaidedView(vUv);
 c=mix(c,vec3(.32,.012,.008),hurt*smoothstep(.05,.35,dot(d,d))*.7);gl_FragColor=vec4(c,1.);}`;
@@ -84,7 +94,15 @@ export class RenderEngine {
     const context=canvas.getContext('webgl2',options);
     if(!context)throw new Error('Dead Signal requires WebGL 2. Try a current browser with hardware acceleration enabled.');
     THREE.ShaderChunk.lights_fragment_begin=localLighting;
+    THREE.ShaderChunk.fog_fragment=bunkerFog;
     this.renderer=new THREE.WebGLRenderer({canvas,context,...options});
+    // A failed link can otherwise leave an interactive HUD over a black
+    // framebuffer. Route it to the same startup failure UI as a bad target.
+    this.renderer.debug.onShaderError=(gl,program,vs,fs)=>{
+      if(gl.isContextLost())return;
+      const detail=gl.getShaderInfoLog(vs)||gl.getShaderInfoLog(fs)||gl.getProgramInfoLog(program);
+      throw new Error('Could not prepare the bunker lighting. '+(detail||'Shader linking failed.').slice(0,350));
+    };
     this.renderer.outputColorSpace=THREE.SRGBColorSpace;this.renderer.toneMapping=THREE.NoToneMapping;
     this.renderer.shadowMap.enabled=true;this.renderer.shadowMap.type=THREE.PCFSoftShadowMap;
     this.targetBudget=targetBudget;

@@ -660,11 +660,7 @@ function syncLamp(){
   // The goggles and hand torch share one emitter. White light has a long,
   // narrow throw. The active infrared illuminator covers the optical field.
   // Keep the light list stable when the torch is switched off.
-  flashlight.angle=infrared ? .97 : Math.PI/10;
-  flashlight.penumbra=infrared ? .55 : .64;
-  flashlight.intensity=infrared?25:white?76:0;
-  flashlight.decay=infrared?1.32:1.03;
-  flashlight.distance=infrared?44:49;
+  world.illuminate(flashlight,white,infrared);
   // Cloth and exposed skin reflect the active illuminator. World depth and
   // occlusion still determine which parts of a contact reach the tubes.
   actors?.setInfrared(infrared);
@@ -757,6 +753,7 @@ function frame(now){
       const measure=debugReadout&&mode==='playing',combatStart=measure?performance.now():0;
       actors.update(visualDt,{enemies:sim.enemies,projectiles:sim.projectiles,pickups:sim.pickups,player:sim.player,time:renderTime},engine.camera);
       if(measure)combatSamples.push(performance.now()-combatStart);
+      world.prepareView(engine.camera,actors);
       bakeStaticShadows();
     }
     setStyle(el.hitmarker,'opacity',String(clamp(hitTime/.12,0,1)));setStyle(el['score-pop'],'opacity',String(clamp(scoreTime/.25,0,1)));

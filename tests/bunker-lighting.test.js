@@ -1,0 +1,80 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from '../vendor/three.module.js';
+import { BunkerWorld } from '../src/world.js';
+import { BunkerVisibility, bunkerFog, fogEnd } from '../src/bunker-visibility.js';
+import { createAir, setIlluminator, airborneDust } from '../src/bunker-air.js';
+
+function batch(z){
+  const mesh=new THREE.InstancedMesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial(),2);
+  mesh.setMatrixAt(0,new THREE.Matrix4().makeTranslation(-1,0,z));
+  mesh.setMatrixAt(1,new THREE.Matrix4().makeTranslation(1,0,z));
+  mesh.layers.enable(2);
+  return mesh;
+}
+
+test('fog culling only affects the view layer and respects the actual camera direction',()=>{
+  assert.ok(bunkerFog.includes(fogEnd.toFixed(1)));
+  const close=batch(-8),far=batch(-fogEnd-2),behind=batch(4),edge=batch(-fogEnd);
+  close.visible=false;
+  const set=new BunkerVisibility([close,far,behind,edge]);
+  const camera=new THREE.PerspectiveCamera(76,1,.065,180);
+  set.update(camera);
+  assert.equal(close.visible,false);
+  assert.ok(close.layers.isEnabled(0));
+  assert.equal(far.layers.isEnabled(0),false);
+  assert.ok(edge.layers.isEnabled(0));
+  assert.equal(behind.layers.isEnabled(0),false);
+  assert.ok(behind.layers.isEnabled(2));
+  set.update(camera,new THREE.Box3(new THREE.Vector3(-3,-1,3),new THREE.Vector3(3,1,6)));
+  assert.ok(behind.layers.isEnabled(0),'preserve casters for a dynamic moon shadow');
+  camera.rotation.y=Math.PI;
+  set.update(camera);
+  assert.ok(behind.layers.isEnabled(0));
+  assert.equal(close.layers.isEnabled(0),false);
+  camera.position.z=-7;camera.rotation.y=0;
+  set.update(camera);
+  assert.ok(far.layers.isEnabled(0));
+});
+
+test('moon shadow updates on occupation, clears once on departure and then rests',()=>{
+  const world=Object.assign(Object.create(BunkerWorld.prototype),{
+    moon:new THREE.SpotLight(),moonVolume:new THREE.Box3(new THREE.Vector3(-1,-1,-1),new THREE.Vector3(1,1,1)),
+    visibility:new BunkerVisibility([]),
+  });
+  world.moon.castShadow=true;
+  const camera=new THREE.PerspectiveCamera(),actors={actors:new Map(),grenades:new Map()};
+  const refresh=()=>{world.prepareView(camera,actors);return world.moon.shadow.autoUpdate;};
+  assert.equal(refresh(),false);
+  const group=new THREE.Group();
+  actors.actors.set(1,{group});
+  assert.ok(refresh());
+  group.position.z=4;
+  assert.ok(refresh());
+  assert.equal(refresh(),false);
+  actors.grenades.set(1,new THREE.Object3D());
+  assert.ok(refresh());
+  world.moon.castShadow=false;
+  assert.equal(refresh(),false);
+});
+
+test('torch, IR and darkness share a spot and stable dust buffers',()=>{
+  const light=new THREE.SpotLight(),air=createAir();
+  const dust=airborneDust(air,new Float32Array(3),new Float32Array([.06]));
+  setIlluminator(light,air,true,false);
+  const {data,width}=light.map.image;
+  const sample=x=>data[(width*width/2+Math.floor((1+x)*width/2))*4];
+  assert.ok(sample(0)>sample(.3)&&sample(.3)>sample(.6)&&sample(.6)>0);
+  assert.equal(air.lamp.value,1);
+  setIlluminator(light,air,false,true);
+  assert.equal(light.map,air.infrared);
+  assert.equal(light.map.image.data[0],255);
+  setIlluminator(light,air,false,false);
+  assert.equal(light.intensity,0);
+  assert.equal(air.lamp.value,0);
+  setIlluminator(light,air,true,false);
+  assert.equal(light.map,air.white);
+  assert.equal(dust.material.uniforms.lamp,air.lamp);
+  assert.equal(dust.material.uniforms.elapsed,air.time);
+  assert.equal(dust.geometry.attributes.position.usage,THREE.StaticDrawUsage);
+});
