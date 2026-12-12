@@ -413,7 +413,7 @@ function returnMain(w) {
   const a=w.receiving;
   // A large return header with split saddles follows the east wall to the pump aisle.
   const x=7.85,y=2.12;
-  w._pipe([x,y,-50.46],[x,y,-60.38],.29,a.enamel);
+  conduit(w,[[x,y,-50.46],[x,y,-60.38]],.29,a.enamel,1,28);
   elbow(w,[[x,y,-60.34],[x,y,-60.70],[x,1.98,-60.98],[x,1.64,-61.13],[x,.15,-61.13]],.29,a.oxide);
   elbow(w,[[x,y,-50.48],[x,y,-50.12],[x,1.99,-49.84],[x,1.64,-49.73],[x,.12,-49.73]],.29,a.enamel);
   for(const pz of [-50.63,-52.10,-54.90,-57.64,-60.10]){

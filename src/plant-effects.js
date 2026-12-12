@@ -59,6 +59,145 @@ export function kiln(w){
   return time;
 }
 
+// Frosted safety glass in the bricked-up service passages. All four
+// lights share one opaque draw. The outline is projected behind the wire
+// grid, so a sidestep moves the visitor relative to the window bars.
+export function serviceWindows(w) {
+  const material=new THREE.MeshBasicMaterial({color:0xffffff});
+  const mist=turbulence();
+  material.onBeforeCompile=shader=>{
+    shader.uniforms.seconds=w.air.time;
+    shader.uniforms.mist={value:mist};
+    shader.vertexShader='varying vec2 paneUv; varying vec3 panePoint;\n'+shader.vertexShader
+      .replace('#include <begin_vertex>',`#include <begin_vertex>
+        paneUv=uv; panePoint=(modelMatrix*vec4(position,1.)).xyz;`);
+    shader.fragmentShader=`
+      uniform sampler2D mist;
+      uniform float seconds;
+      varying vec2 paneUv;
+      varying vec3 panePoint;
+      float haze(vec2 q){return texture2D(mist,q/64.).r;}
+      float limb(vec2 p,vec2 a,vec2 b,float r,float tip){
+        float s=clamp(dot(p-a,b-a)/dot(b-a,b-a),0.,1.);
+        return length(p-mix(a,b,s))-mix(r,tip,s);
+      }
+      float visitor(vec2 p,float t,float blur){
+        float slump=.102*sin(t*1.7)+.037*sin(t*3.47);
+        // Sloping shoulders, slack neck and an abruptly dropped jaw.
+        vec2 h=p-vec2(.063+slump,.193-.43*slump);
+        h=mat2(.91,.41,-.41,.91)*h;
+        float outline=length(h*vec2(1.,.81))-.129;
+        outline=min(outline,limb(h,vec2(-.079,-.046),vec2(.031,-.165),.051,.054));
+        outline=min(outline,limb(p,vec2(-.032,-.085),vec2(.025+slump,.125),.114,.071));
+        outline=min(outline,limb(p,vec2(-.205,-.179),vec2(.189,-.078),.116,.121));
+        outline=min(outline,limb(p,vec2(-.065,-.22),vec2(-.111,-.86),.236,.175));
+        outline=min(outline,limb(p,vec2(-.191,-.15),vec2(-.326,-.519),.114,.061));
+        outline=min(outline,limb(p,vec2(.192,-.082),vec2(.389,-.242),.104,.062));
+        outline=min(outline,limb(p,vec2(.389,-.242),vec2(.459,.464),.071,.039));
+        vec2 hand=p-vec2(.459,.5);
+        float fingers=length(hand*vec2(1.,.72))-.065;
+        for(int j=0;j<4;j++){
+          float x=float(j)-1.5;
+          fingers=min(fingers,limb(hand,vec2(x*.031,.039),
+            vec2(x*.058,.198-.027*x*x+.009*sin(t*4.+x)),.017,.011));
+        }
+        fingers=min(fingers,limb(hand,vec2(-.044,.012),vec2(-.123,.088),.024,.013));
+        return min(smoothstep(-blur,blur,outline),smoothstep(-.014,.012,fingers));
+      }
+    `+shader.fragmentShader.replace('#include <color_fragment>',`
+      vec2 pane=(paneUv-.5)*vec2(3.59,2.23);
+      vec2 p=pane+panePoint.xz;
+      float dirt=haze(p*3.)*.46+haze(p*15.)*.34+haze(p*67.)*.2;
+      float t=seconds+panePoint.x*.71;
+      float streaks=haze(p*vec2(47.,.83)+.24*dirt);
+      float trail=haze(p*vec2(85.,2.)+vec2(0.,seconds*.21));
+      float bloom=smoothstep(0.,.45,1.-max(abs(paneUv.x-.5),abs(paneUv.y-.5))*2.);
+      float shade=1.;
+      if(panePoint.x*panePoint.z<0.){
+        vec3 eye=cameraPosition-panePoint;
+        vec2 parallax=vec2(-sign(panePoint.x)*eye.z,-eye.y)*.26/max(1.,abs(eye.x));
+        float away=smoothstep(.28,.91,sin(t*.61+.56));
+        vec2 local=pane-vec2(-.43+away*1.4,.015-.32*away)+parallax+.052*(dirt-.5);
+        shade=visitor(local,t,.035+.13*away);
+        shade=mix(shade,1.,.055+away*.67);
+      }
+      vec2 pitch=vec2(pane.x+pane.y,pane.x-pane.y)*13.;
+      vec2 wire=abs(fract(pitch)-.5)/max(fwidth(pitch),vec2(.001));
+      float screen=1.-.44*(1.-smoothstep(.07,.71,min(wire.x,wire.y)))
+        *(1.-smoothstep(.17,.72,fwidth(pitch.x)));
+      float bleed=.25+.36*streaks+.66*dirt+.18*trail;
+      vec3 tint=panePoint.z<0.?vec3(.101,.217,.282):vec3(.26,.141,.056);
+      diffuseColor.rgb=tint*(.08+bloom)*bleed*screen*(.083+shade*.917);
+    `);
+  };
+  for(const side of [-1,1])for(const z of [-8.25,7]){
+    const pane=w._mesh(new THREE.PlaneGeometry(3.59,2.23),material,side*17.873,2.57,z);
+    pane.rotation.y=-side*Math.PI/2;
+    pane.castShadow=pane.receiveShadow=false;
+  }
+}
+
+// A single bounded draw for the split pump fitting. Reconstruct each
+// ballistic strand and its contact ring entirely from the shared clock.
+export function returnLeak(w){
+  const pos=[],uv=[],idx=[];
+  for(let i=0;i<96;i++){
+    const k=i*4;
+    for(const [u,v] of [[0,0],[1,0],[1,1],[0,1]]){
+      pos.push(i/96,Math.sin(i*7.83),Math.cos(i*3.1));uv.push(u,v);
+    }
+    idx.push(k,k+1,k+2,k,k+2,k+3);
+  }
+  const geometry=new THREE.BufferGeometry();
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  geometry.setIndex(idx);
+  geometry.boundingSphere=new THREE.Sphere(new THREE.Vector3(-.48,-.84,0),1.28);
+  const material=new THREE.ShaderMaterial({
+    uniforms:{seconds:w.air.time},transparent:true,depthWrite:false,
+    blending:THREE.AdditiveBlending,side:THREE.DoubleSide,forceSinglePass:true,
+    vertexShader:`
+      uniform float seconds;
+      varying vec2 local;
+      varying float ring;
+      varying float opacity;
+      void main(){
+        float f=fract(seconds*(1.18+.067*position.y)+position.x);
+        float a=position.y,b=position.z;
+        vec3 speed=vec3(-1.24+.54*a,-1.31+.3*b,.46*b);
+        float drop=(speed.y+sqrt(speed.y*speed.y+19.62*1.603))/9.81;
+        float t=min(f*1.71,1.)*drop;
+        vec3 p=speed*t-vec3(0.,4.905*t*t,0.);
+        local=uv*2.-1.;
+        ring=step(1.,f*1.71);
+        if(ring>.5){
+          float age=(f*1.71-1.)/.71;
+          p.xz+=local*(.042+.24*age);
+          p.y+=.003;
+          opacity=.18*(1.-age)*(1.-age);
+        }else{
+          p.x+=a*.042;
+          p.z+=b*.047;
+          p+=(speed-vec3(0.,9.81*t,0.))*local.y*.021;
+          p+=vec3(viewMatrix[0].x,viewMatrix[1].x,viewMatrix[2].x)*local.x*.012;
+          opacity=.29-.08*a;
+        }
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
+      }`,
+    fragmentShader:`
+      varying vec2 local;
+      varying float ring;
+      varying float opacity;
+      void main(){
+        float r=length(local);
+        float a=ring>.5?1.-smoothstep(.01,.11,abs(r-.84)):1.-smoothstep(.14,1.,r);
+        gl_FragColor=vec4(.24,.39,.46,a*opacity);
+      }`
+  });
+  const mesh=w._mesh(geometry,material,7.29,1.66,-50.67);
+  mesh.castShadow=mesh.receiveShadow=false;
+}
+
 // Condensation channels are vertical at every pane orientation. Only the
 // instanced glazing uses this finish, leaving the signal lenses alone.
 export function weatherGlass(glass){

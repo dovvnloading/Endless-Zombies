@@ -1,5 +1,6 @@
 import * as THREE from '../vendor/three.module.js';
 import { conduit, curtain } from './rigging.js';
+import { forgottenReceiver, padding, recorderFeed } from './passage-details.js';
 import { assetUrl } from './asset-url.js';
 import { clockwork, dialFace, disc, rim, sheet, strut } from './receiving-hall.js';
 import { VAULT, vaultStations } from './vault-layout.js';
@@ -104,11 +105,13 @@ function chamber(w) {
   for(const x of [-7.9,7.9]) for(const [z,d] of [[-74.6,6.4],[-92,8.4]]) {
     solid(w,x,1.68,z,.52,3.36,d,a.timber);
     for(const side of [-1,1]){
-      w._box(x+side*.28,1.75,z,.08,2.94,d-.16,v.felt);
+      padding(w,x,z,side,d);
       for(let j=0;j<5;j++)w._box(x+side*.34,1.7,z+(j/4-.5)*(d-.16),.08,3.28,.08,a.iron);
     }
     w._box(x,3.39,z,.72,.11,d+.1,a.brass);
   }
+  forgottenReceiver(w,7.58,-73.82,-1);
+  forgottenReceiver(w,-7.58,-90.98,1);
   for(const x of [-4.1,4.1]) {
     w._box(x,.046,-82,.15,.022,35.5,a.oxide);
     for(let i=0;i<27;i++)w._box(x,.062,-65.1-i*1.30,.16,.012,.27,a.ochre);
@@ -329,7 +332,7 @@ function galleries(w) {
   // East gallery: the paper runs down between actual rollers and into collection boxes.
   for(const z of [-71.8,-80.3,-96.8]){
     solid(w,16.94,1.22,z,1.0,2.44,4.4,a.cast);
-    for(const y of [1.56,3.01])sheet(w,16.40,y,z,3.64,1.42,v.paper,-Math.PI/2);
+    recorderFeed(w,z);
     for(const y of [.92,3.85]){
       w._pipe([16.39,y,z-2],[16.39,y,z+2],.135,a.timber);
       for(const end of [-1,1])disc(w,16.39,y,z+end*2.02,.18,.065,a.brass);

@@ -371,14 +371,14 @@ test('spawn listeners observe the accepted slot and finite budget atomically',()
 test('HUD distinguishes living and pending contacts and does not promise an arrival during a hold or retry',()=>{
   const d=new HordeDirector(createWavePlan(5));
   const lull=d.view(4,2.1,0);
-  assert.deepEqual(hordeHud(lull,null),{primary:'14 LEFT · 0 ACTIVE',secondary:'HUNT 2/4 · LULL 3s',phase:'lull'});
+  assert.deepEqual(hordeHud(lull,null),{primary:'24 LEFT · 0 ACTIVE',secondary:'HUNT 2/7 · LULL 3s',phase:'lull'});
   assert.match(hordeHud(d.view(4,1.1,2),null).secondary,/INBOUND 2s/);
   assert.match(hordeHud(d.view(4,0,ALIVE_CAP),null).secondary,/HOLD$/);
   d.rejectSpawn();
   assert.match(hordeHud(d.view(4,.5,2),null).secondary,/RETRY$/);
   assert.match(hordeHud(d.view(d.plan.total,0,2),null).secondary,/SWEEP$/);
   assert.equal(hordeHud(null,encounterForRound(6)).secondary,'NEXT · THE BREACH');
-  assert.match(hordeWarningText(lull,'group'),/group 2 of 4 inbound/);
+  assert.match(hordeWarningText(lull,'group'),/group 2 of 7 inbound/);
   assert.match(hordeWarningText(lull,'capacity'),/reinforcements resuming/);
 });
 

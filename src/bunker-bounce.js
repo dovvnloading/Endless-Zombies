@@ -56,6 +56,8 @@ const stockVertex=`
   vec3 size=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
   vec2 span=abs(normal.x)>.5 ? size.zy : (abs(normal.y)>.5 ? size.xz : size.xy);
   vSheet=vec4(uv-.5,span);
+  vec3 along=abs(normal.y)>.5 ? vec3(1.,0.,0.) : vec3(normal.z,0.,-normal.x);
+  vAlong=normalize(mat3(modelViewMatrix)*mat3(instanceMatrix)*along);
   #ifdef USE_MAP
     vec3 p=(instanceMatrix*vec4(position,1.)).xyz;
     vec3 n=normalize(mat3(instanceMatrix)*normal);
@@ -78,6 +80,15 @@ const wear=`
   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.24,.22,.18),bare*.35);
   roughnessFactor=mix(roughnessFactor,.38,bare);
 `;
+// Roll the shading normal across a narrow cut edge. Use the physical
+// face span so even tiny metal straps keep a flat centre. Fade sub-pixel
+// bevels before they can shimmer. This uses no additional texture reads.
+const bevel=`
+  float radius=min(.019,min(vSheet.z,vSheet.w)*.17);
+  vec2 roll=clamp(1.-margin/max(radius,.0001),0.,1.);
+  roll=roll*roll*sign(vSheet.xy)*reach*min(1.,radius/pixel);
+  normal=normalize(normal+.84*(roll.x*vAlong+roll.y*cross(normal,vAlong)));
+`;
 
 export function installBounce(material,map,oxide,scale=0) {
   const setup=material.onBeforeCompile,program=material.customProgramCacheKey();
@@ -91,12 +102,13 @@ export function installBounce(material,map,oxide,scale=0) {
       .replace('#include <opaque_fragment>',indirect+'\n#include <opaque_fragment>');
     if(!scale)return;
     shader.uniforms.stockScale={value:scale};
-    const common='#include <common>\nvarying vec4 vSheet;';
+    const common='#include <common>\nvarying vec4 vSheet;\nvarying vec3 vAlong;';
     shader.vertexShader=shader.vertexShader
       .replace('#include <common>',common+'\nuniform float stockScale;')
       .replace('#include <uv_vertex>','#include <uv_vertex>\n'+stockVertex);
     shader.fragmentShader=shader.fragmentShader.replace('#include <common>',common)
-      .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\n'+wear);
+      .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\n'+wear)
+      .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n'+bevel);
   };
   material.customProgramCacheKey=()=>program+(scale?'/rolled':'/plain')+'/probes';
 }
@@ -107,7 +119,8 @@ export function lightBunker(world){
   const a=world.receiving,m=world.mat;
   const scales=new Map();
   for(const [density,finishes] of [
-    [.37,[m.masonry,m.concrete,m.floor,a.plaster]],
+    [.5,[m.masonry]],
+    [.37,[m.concrete,m.floor,a.plaster]],
     [.58,[m.wood,m.sandbag,a.timber,a.oxide,a.enamel,a.cast,a.tread]],
     [.91,[m.steel,m.darkSteel,m.rust,m.copper,m.ochre,m.red,m.enamel,a.worn,a.iron,a.brass,a.ochre]],
   ])for(const mat of finishes)scales.set(world.instancedMaterials.get(mat)||mat,density);

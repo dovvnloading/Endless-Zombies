@@ -1,6 +1,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { buildProceduralSign } from './procedural-signs.js';
-import { buildNorthWing, lightNorthWing, northBrickPieces, northWallSpans, NORTH_PORTALS, WING } from './north-wing.js';
+import { buildNorthWing, lightNorthWing, northWallSpans, NORTH_PORTALS, WING } from './north-wing.js';
+import { damagedPier, packingCase, oilDrum, revetment, roofBreak } from './freight-work.js';
 import { WATERWORKS, WELLS, waterworksMaterials, buildWaterworks, lightWaterworks, updateWaterworksLights, onWaterworksBridge, pumpDoors } from './waterworks.js';
 import { VAULT, vaultDoors, vaultStations } from './vault-layout.js';
 import { assembleVault } from './listening-vault.js';
@@ -17,7 +18,8 @@ import { BunkerVisibility, movingMoonCasters } from './bunker-visibility.js';
 import { airborneDust, createAir, setIlluminator, shaftMaterial } from './bunker-air.js';
 import { groundShadows } from './ground-shadows.js';
 import { lightBunker } from './bunker-bounce.js';
-import { kiln, weatherGlass } from './plant-effects.js';
+import { kiln, serviceWindows, returnLeak, weatherGlass } from './plant-effects.js';
+import { buildPassages } from './passage-details.js';
 import { rubble } from './spall.js';
 
 // Original procedural environment. No asset downloads or runtime dependencies.
@@ -155,6 +157,9 @@ export class BunkerWorld {
     this.mat.ochre.map=this.mat.steel.map;
     this.waterworks = waterworksMaterials();
     this._architecture();
+    // Preserve the old post-shell state (15,755 draws) independently of
+    // changes to wall coursing, aperture trim or structural damage.
+    this.random = seeded(837099390);
     this._furnace();
     this._industrial();
     this._props();
@@ -163,10 +168,11 @@ export class BunkerWorld {
     buildServiceBays(this);
     this._debris();
     buildEnvironmentLayer(this,buildFreightDetails,buildFreightMacro,buildFreightLandmarks,buildFreightDressing);
-    const decalReceivers = [], pavementReceivers = [];
+    const decalReceivers = [...this.pierFaces], pavementReceivers = [];
     this._flushBatches(decalReceivers,pavementReceivers);
     buildNorthWing(this);
     buildWaterworks(this);
+    buildPassages(this);
     buildEnvironmentLayer(this,buildTransmitterDetails,buildPumpDetails,buildTransmitterMacro,buildPumpMacro,
       buildTransmitterLandmarks,buildPumpLandmarks,buildTransmitterDressing,buildPumpDressing);
     this._flushBatches(decalReceivers,pavementReceivers);
@@ -343,11 +349,15 @@ export class BunkerWorld {
   _materials() {
     const loader = new THREE.TextureLoader();
     const concrete = surfaceTexture(loader, new URL('../assets/bunker-materials/concrete.webp', import.meta.url));
-    const brick = surfaceTexture(loader, new URL('../assets/bunker-materials/brick.webp', import.meta.url));
+    const brick = surfaceTexture(loader, new URL('../assets/bunker-materials/clinker.webp', import.meta.url));
+    const pointing = surfaceTexture(loader, new URL('../assets/bunker-materials/pointing.webp', import.meta.url));
+    pointing.colorSpace = THREE.NoColorSpace;
+    const burlap = surfaceTexture(loader, new URL('../assets/bunker-materials/sacking.webp', import.meta.url));
     const steel = surfaceTexture(loader, new URL('../assets/bunker-materials/metal.webp', import.meta.url));
     const standard = (options) => new THREE.MeshStandardMaterial(options);
     this.mat = {
-      masonry: standard({ color: 0x9b9c91, map: brick, bumpMap: brick, bumpScale: 0.045, roughness: 0.93 }),
+      masonry: standard({ map: brick, bumpMap: pointing, bumpScale: .018, roughness: .93 }),
+      hessian: standard({ map: burlap, bumpMap: burlap, bumpScale: .004, roughness: 1 }),
       concrete: standard({ color: 0x9caaa7, map: concrete, bumpMap: concrete, bumpScale: 0.055, roughness: 0.88 }),
       floor: standard({ color: 0x8a9593, map: concrete, bumpMap: concrete, bumpScale: 0.018, roughness: 0.74, metalness: 0.1 }),
       steel: standard({ color: 0x69716c, map: steel, bumpMap: steel, bumpScale: 0.009, roughness: 0.52, metalness: 0.8 }),
@@ -501,20 +511,15 @@ export class BunkerWorld {
           this.receiving?.pavement || m.floor, .79 + r()*.14);
       }
     }
-    // Small staggered masonry, deeply inset mortar, and individually chipped faces.
-    for (let side of [-1, 1]) {
-      this._box(side * 18.3, 4.5, 0, 0.8, 9.0, 44.8, m.grime);
-      for (let row = 0; row < 26; row++) {
-        for (let col = 0; col < 62; col++) {
-          const z = -21.8 + col * 0.71 + (row % 2) * 0.355;
-          const y = 0.18 + row * 0.344;
-          const window = ((z > 5.2 && z < 8.8) || (z > -10 && z < -6.5)) && y > 1.4 && y < 3.7;
-          if (window) continue;
-          this._box(side * (17.95 + r() * 0.08), y, z, 0.52, 0.322, 0.685, m.masonry, 0.67 + r() * 0.53, 0,
-            side > 0 ? WALL_BACK_FACE.east : WALL_BACK_FACE.west);
-          if (r() < 0.075) this._box(side * 17.65, y + r() * 0.13, z, 0.06, 0.06 + r() * 0.1, 0.12 + r() * 0.25, m.concrete, 0.55 + r() * 0.6);
-        }
-      }
+    // Project the courses continuously across reveals. Only the actual
+    // openings split the draw geometry; pointing comes from the relief map.
+    for (const side of [-1,1]) {
+      this._box(side*18.3,4.5,0,.8,9,44.8,m.grime);
+      const wall=(a,b,low,high)=>this._box(side*17.96,(low+high)/2,(a+b)/2,.52,high-low,b-a,
+        m.masonry,.88,0,side>0?WALL_BACK_FACE.east:WALL_BACK_FACE.west);
+      wall(-22.4,22.4,0,1.4);
+      wall(-22.4,22.4,3.72,9);
+      for(const [a,b] of [[-22.4,-10.05],[-6.45,5.2],[8.8,22.4]])wall(a,b,1.4,3.72);
       for (const z of [-8.25, 7.0]) {
         this._coverBox(side * 17.96, 2.55, z, 0.12, 2.4, 3.6, m.grime);
         this._coverBox(side * 17.62, 1.38, z, 0.8, 0.23, 3.9, m.concrete);
@@ -530,44 +535,36 @@ export class BunkerWorld {
         if (side === -1 && z === REPAIR_WINDOW.z) this._buildBarricadePlanks();
       }
     }
-    for (let side of [-1, 1]) {
-      if (side > 0) this._box(0, 4.5, 22.15, 37, 9, 0.6, m.grime);
-      else for (const { left, right, bottom } of northWallSpans()) {
-        this._box((left + right) / 2, (9 + bottom) / 2, -22.15, right - left, 9 - bottom, .6, m.grime);
-      }
-      for (let row = 0; row < 26; row++) {
-        for (let col = 0; col < 51; col++) {
-          const x = -17.75 + col * 0.71 + (row % 2) * 0.355;
-          const y = 0.18 + row * 0.344;
-          const pieces = side < 0 ? northBrickPieces(x, y, .686, .323) : [[x, y, .686, .323]];
-          for (const [cx, cy, width, height] of pieces)
-            this._box(cx, cy, side * 21.96, width, height, .52, m.masonry, .65 + r() * .5, 0,
-              side > 0 ? WALL_BACK_FACE.south : WALL_BACK_FACE.north);
-        }
-      }
+    this._box(0,4.5,22.15,37,9,.6,m.grime);
+    this._box(0,4.5,21.96,37,9,.52,m.masonry,.88,0,WALL_BACK_FACE.south);
+    for(const {left,right,bottom} of northWallSpans()){
+      this._box((left+right)/2,(9+bottom)/2,-22.15,right-left,9-bottom,.6,m.grime);
+      this._box((left+right)/2,(9+bottom)/2,-21.96,right-left,9-bottom,.52,
+        m.masonry,.88,0,WALL_BACK_FACE.north);
     }
-    // Massive load-bearing columns, with flanges and narrow broken voxel edges.
-    for (const x of [-10.5, 10.5]) for (const z of [-12, 7]) {
-      this._coverBox(x, 4.25, z, 1.05, 8.5, 1.05, m.concrete, 0.92);
-      this._coverBox(x, 0.25, z, 1.65, 0.5, 1.65, m.concrete, 0.7);
-      this._coverBox(x, 8.45, z, 1.7, 0.45, 1.7, m.concrete, 0.8);
-      this._solid(x, z, 1.65, 1.65, 9, 0, true);
-      for (let j = 0; j < 24; j++) {
-        this._box(x + (r() - 0.5) * 1.05, r() * 8.2, z - 0.56, 0.07 + r() * 0.17, 0.08 + r() * 0.2, 0.07, m.masonry, 0.55 + r() * 0.65);
-      }
+    this.pierFaces=[];
+    for (const x of [-10.5,10.5]) for (const z of [-12,7]) {
+      damagedPier(this,x,z);
+      this._boxSurface(x,4.25,z,1.05,8.5,1.05);
+      this._boxSurface(x,.25,z,1.65,.5,1.65);
+      this._boxSurface(x,8.45,z,1.7,.45,1.7);
+      this._solid(x,z,1.65,1.65,9,0,true);
+      // Keep the aftermath transfers on the unbroken faces of the casting.
+      this.pierFaces.push({x,y:4.25,z,sx:1.05,sy:8.5,sz:1.05,rotation:0});
     }
     for (const z of [-18, -4, 10, 20]) {
       this._coverBox(0, 8.4, z, 36, 0.65, 0.55, m.steel, 0.6);
       this._coverBox(0, 8.0, z, 36, 0.10, 0.95, m.rust, 0.75);
     }
-    // Irregular, stepped roof fracture; a real opening exposes the night sky.
-    for (let x = -17; x <= 17; x += 2) for (let z = -21; z <= 21; z += 2) {
-      if (x > -8 && x < 8 && z > -12 && z < 8 && (Math.abs(x) < 6 || r() < 0.72)) continue;
-      this._coverBox(x, 9.0 + r() * 0.12, z, 1.98, 0.5 + r() * 0.25, 1.98, m.concrete, 0.55 + r() * 0.4);
-      if (Math.abs(x) < 10 && z > -14 && z < 10) {
-        for (let i = 0; i < 4; i++) this._coverBox(x + (r() - 0.5) * 1.8, 8.65 - r() * 0.3, z + (r() - 0.5) * 1.8, 0.15 + r() * 0.3, 0.2 + r() * 0.45, 0.2 + r() * 0.3, m.concrete, 0.65);
-      }
+    // The skylight sits on fractured slabs rather than a grid of loose blocks.
+    for(const side of [-1,1]){
+      this._coverBox(side*12.45,9.02,0,11.1,.56,44,m.concrete,.68);
+      roofBreak(this,side*6.9,-2,20,-side*Math.PI/2);
     }
+    this._coverBox(0,9.02,-17,13.8,.56,10,m.concrete,.67);
+    this._coverBox(0,9.02,15,13.8,.56,14,m.concrete,.67);
+    roofBreak(this,0,-12,13.8,0);
+    roofBreak(this,0,8,13.8,Math.PI);
     this._sign('SENDEHALLE', 'SEKTOR 04  /  GLEIS 1', 0, 5.38, -21.55, 5.4, .95, 0, { style: 'wayfinding', mount: { standoff: .11 } });
   }
 
@@ -661,43 +658,28 @@ export class BunkerWorld {
   }
 
   _crate(x, z, sx = 1.5, sy = 1.35, sz = 1.4, y = 0) {
-    const m = this.mat;
-    const timber=this.receiving?.timber || m.wood;
-    this._box(x, y + sy / 2, z, sx, sy, sz, timber, 0.85);
-    for (const dx of [-sx / 2 + 0.1, sx / 2 - 0.1]) {
-      this._box(x + dx, y + sy / 2, z + sz / 2 + 0.025, 0.14, sy + 0.05, 0.09, m.wood, 1.25);
-      this._box(x + dx, y + sy / 2, z - sz / 2 - 0.025, 0.14, sy + 0.05, 0.09, m.wood, 1.25);
-      this._box(x + dx, y + sy + 0.035, z, 0.14, 0.08, sz, m.wood, 1.1);
-    }
-    for (let dy = 0.25; dy < sy; dy += 0.28) this._box(x, y + dy, z + sz / 2 + 0.03, sx, 0.018, 0.02, m.grime, 0.6);
-    this._box(x, y + sy * 0.5, z + sz / 2 + 0.04, sx * 0.24, sy * 0.28, 0.014, m.sandbag, 1.4);
+    packingCase(this,x,y,z,sx,sy,sz);
     // Include raised stacks and their top rails in bullet collision, not just the base crate.
     this._solid(x, z, sx + 0.1, sz + 0.14, sy + 0.075, y);
   }
 
   _barrel(x, z, red = false) {
-    const m = this.mat;
-    this._mesh(new THREE.CylinderGeometry(0.38, 0.4, 1.22, 12), red ? m.red : m.darkSteel, x, 0.61, z);
-    for (const y of [0.08, 0.35, 0.92, 1.17]) this._mesh(new THREE.CylinderGeometry(0.41, 0.41, 0.05, 12), m.rust, x, y, z);
-    this._mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.04, 8), m.steel, x + 0.2, 1.25, z);
+    oilDrum(this,x,z,red);
     this._solid(x, z, 0.82, 0.82, 1.22, 0, true);
-    // The tapered twelve-sided drum varies by 2 cm. Keep its rim and cap heights distinct.
+    // Keep the rolled ribs and filling cap at their individual heights.
     this._cylinderSurface(x, z, 0.39, 0, 1.22);
     for (const y of [0.08, 0.35, 0.92, 1.17]) this._cylinderSurface(x, z, 0.41, y-0.025, y+0.025);
     this._cylinderSurface(x + 0.2, z, 0.06, 1.23, 1.27);
   }
 
   _props() {
-    const m = this.mat, r = this.random;
+    const m = this.mat;
     for (const [x, z] of [[-13.6, 11], [-13.5, 12.7], [13.5, 11.5], [14.4, -10], [-12.7, -3.9], [11.9, 19]]) this._crate(x, z);
     this._crate(-13.6, 11, 1.25, 0.95, 1.2, 1.35);
     this._crate(13.5, 11.5, 1.15, 0.8, 1.0, 1.35);
     for (const [x, z, red] of [[15.8, -9.45, true], [16.1, -10.6, true], [15.8, 12.3, false], [-16, -12.7, false], [-15.1, -12.7, true], [15.7, 19.7, true]]) this._barrel(x, z, red);
     for (const side of [-1, 1]) {
-      for (let row = 0; row < 3; row++) for (let i = 0; i < 5 - row % 2; i++) {
-        this._box(side * (11.9 + i * 0.78 + row % 2 * 0.36), 0.17 + row * 0.31, 2.0 + (r() - 0.5) * 0.08, 0.76, 0.28, 0.61, m.sandbag, 0.8 + r() * 0.3, (r() - 0.5) * 0.08);
-        this._box(side * (11.9 + i * 0.78 + row % 2 * 0.36), 0.17 + row * 0.31, 2.32, 0.6, 0.03, 0.025, m.wood, 0.6);
-      }
+      revetment(this,side);
       this._solid(side * 13.45, 2.0, 3.9, 0.7, 1);
     }
     // Rusted gurney beside the medic station.
@@ -829,11 +811,11 @@ export class BunkerWorld {
     return 'stone';
   }
 
-  _decal(x, z, radius, material, stretch = 1) {
+  _decal(x, z, radius, material, stretch = 1, random = this.random) {
     const shape = new THREE.Shape();
     for (let i = 0; i <= 16; i++) {
       const angle = i / 16 * Math.PI * 2;
-      const rad = radius * (0.7 + this.random() * 0.3);
+      const rad = radius * (0.7 + random() * 0.3);
       const px = Math.cos(angle) * rad, py = Math.sin(angle) * rad * stretch;
       if (i === 0) shape.moveTo(px, py); else shape.lineTo(px, py);
     }
@@ -843,7 +825,7 @@ export class BunkerWorld {
       const uv=geometry.attributes.uv, pos=geometry.attributes.position;
       for(let i=0;i<uv.count;i++) uv.setXY(i,.5+pos.getX(i)/(2*radius),.5+pos.getY(i)/(2*radius*stretch));
     }
-    const mesh = this._mesh(geometry, material, x, 0.052 + this.random() * 0.003, z);
+    const mesh = this._mesh(geometry, material, x, 0.052 + random() * 0.003, z);
     mesh.rotation.x = -Math.PI / 2; mesh.castShadow = false;
   }
 
@@ -889,6 +871,15 @@ export class BunkerWorld {
     for (let i=0;i<22;i++) {
       const x=(r()-.5)*28, z=(r()-.5)*31, radius=.55+r()*1.8, stretch=.33+r()*.49;
       this._decal(x,z,radius,water,stretch);
+      this.puddles.push({x,z,width:radius*.84,length:radius*.84*stretch});
+    }
+    // The wet route follows the fall from the burst coupling to the drain.
+    // Use the same footprints for reflections and the footstep mixer.
+    const spill=seeded(418);
+    for(const [x,z,radius,stretch] of [[6.31,-50.71,2,1.23],[4.88,-51.1,1.64,.57],
+      [5.68,-48.51,.84,1.31],[-10.38,-57.59,1.93,.79],[5.71,-34.1,1.89,.74],
+      [-9.39,-30.4,1.71,.74]]){
+      this._decal(x,z,radius,water,stretch,spill);
       this.puddles.push({x,z,width:radius*.84,length:radius*.84*stretch});
     }
     // A dragged casualty left twin streaks and two bloody palm impressions
@@ -990,6 +981,8 @@ export class BunkerWorld {
   _atmosphere() {
     const r = this.random;
     this.air=createAir();
+    serviceWindows(this);
+    returnLeak(this);
     this.contacts=groundShadows(WELLS);
     this.root.add(this.contacts.mesh);
     this.shafts = [];
