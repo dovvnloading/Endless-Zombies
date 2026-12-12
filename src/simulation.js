@@ -1861,7 +1861,14 @@ export class Simulation {
     // Axis-separated movement permits wall sliding and avoids diagonal corner tunnelling.
     const steps = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dz)) / 0.16));
     for (let i = 0; i < steps; i++) {
-      if (this._walkable(body.x + dx / steps, body.z, radius)) body.x += dx / steps;
+      const nx=body.x+dx/steps,nz=body.z+dz/steps;
+      if (this._walkable(nx, body.z, radius)) body.x=nx;
+      else if(body===this.player&&dx&&dz&&this._pathOpen(body,{x:nx,z:nz},radius)){
+        // A clear diagonal skimming a jamb can have a blocked X-only
+        // intermediate point. Preserve the intended step at low frame rates.
+        body.x=nx;body.z=nz;
+        continue;
+      }
       if (this._walkable(body.x, body.z + dz / steps, radius)) body.z += dz / steps;
     }
   }

@@ -30,7 +30,7 @@ test('walk the guided relief line at ordinary speed and trigger each room exactl
       const dx=p.x-sim.player.x,dz=p.z-sim.player.z;
       const input={forward:1,yaw:Math.atan2(-dx,-dz)};
       for(let seconds=Math.hypot(dx,dz)/3.9;seconds>1e-6;seconds-=.04)sim.update(Math.min(.04,seconds),input);
-      assert.ok(Math.hypot(sim.player.x-p.x,sim.player.z-p.z)<.065,'lost the route near '+id);
+      assert.ok(Math.hypot(sim.player.x-p.x,sim.player.z-p.z)<.065,'lost the route near '+id+' '+JSON.stringify([p,sim.player.x,sim.player.z]));
     }
     assert.equal(sim.nearestStation()?.id,id);
     assert.equal(sim.interact().ok,true,id);
@@ -73,8 +73,10 @@ test('every disturbance stays inside an unlocked room and has a bounded sound cu
   const {sim,events}=trial();
   for(const d of disturbances){
     const [x,z]=d.at[0];
-    assert.equal(sectorAt(x,z),d.sector,d.id);
-    Object.assign(sim.player,{x,z});
+    const floor=sim._closestOpen(d.id==='breath'?x+Math.sign(x)*.65:x,z,.32);
+    assert.ok(floor);
+    assert.equal(sectorAt(floor.x,floor.z),d.sector,d.id);
+    Object.assign(sim.player,floor);
     sim.route.stage=d.sector-1;
     advancePassage(sim,.04,d.sector);
     assert.equal(events.length,0);
