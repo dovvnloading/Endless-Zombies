@@ -50,7 +50,11 @@ try{
   });
   page.on('pageerror',err=>{console.error(err);failures.push(err.message);});
   page.on('response',r=>{if(r.status()>=400&&!r.url().endsWith('favicon.ico'))failures.push(r.url());});
-  if(process.argv.includes('--passages')||!process.argv.includes('--play'))await inspect(page);
+  if(process.argv.includes('--frame-check')){
+    const {compareFrames}=await import('./compare-frames.mjs');
+    await compareFrames(page);
+    if(failures.length)throw Error(failures.join('\n'));
+  }else if(process.argv.includes('--passages')||!process.argv.includes('--play'))await inspect(page);
   if(process.argv.includes('--play')){
     // Discard the still renderer before loading the live game in this tab.
     if(process.argv.includes('--passages'))await page.goto('about:blank');

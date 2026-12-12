@@ -42,6 +42,32 @@ jobs:
           path: assets/bunker-materials/imprints.png
           if-no-files-found: error
           retention-days: 2
+  frames:
+    if: contains(github.event.head_commit.message, '[frame-check]')
+    concurrency:
+      group: pages-${{ github.ref }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 091866162e2f46db8570c99bad3b97d348238305
+          path: previous
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: npm install --ignore-scripts --no-save --package-lock=false --no-audit --no-fund playwright-core@1.56.1
+      - name: Compare warm frames to the pre-bake revision
+        run: |
+          python3 -m http.server 8796 --bind 127.0.0.1 >"$RUNNER_TEMP/frames.log" 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          node scripts/render-routes.mjs --frame-check
   routes:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[route-review]') || contains(github.event.head_commit.message, '[district-review]') || contains(github.event.head_commit.message, '[district-bake]') || contains(github.event.head_commit.message, '[passage-bake]') || contains(github.event.head_commit.message, '[play-check]') || contains(github.event.head_commit.message, '[passage-review]') || contains(github.event.head_commit.message, '[lighting-only]')
     env:
