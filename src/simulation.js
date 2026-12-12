@@ -628,6 +628,16 @@ export class Simulation {
       const nav=this._navigation[radius>.32?1:0],value=nav.flow[this._cell(p.x,p.z)];
       return value>=0?Math.max(distance(p,this.player),value*this._cellSize):distance(p,this.player)*1.5;
     };
+    // A pair comes round cover into view before a flanker closes in.
+    // Never force this staging at the expense of concealment or travel time.
+    if(this.round<AUTHORED_DIRECTOR_ROUND && this.waveSlot%3!==2 && concealed.length){
+      const approach=points.filter(p=>{
+        const d=distance(p,this.player);
+        return d>5 && d<17 && (p.x-this.player.x)*facing.x+(p.z-this.player.z)*facing.z>.56*d &&
+          routeDistance(p)<18;
+      });
+      if(approach.length)points=approach;
+    }
     const safe = this._director ? this._director.selectSpawn(points,this.player,spawnRoll,routeDistance)
       : rankIngress(points,this.player,spawnRoll,routeDistance,this._ingress,profile.speed>2?13:9);
     if(!this._director){

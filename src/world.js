@@ -117,7 +117,7 @@ export function createBunkerLayout() {
   spawnPoints: [
     // Inside approaches at the winch, dispatch booth, piers and return aisles.
     // All still pass the same sight, separation and reachable-path filters.
-    { x: -5.3, z: -.6 }, { x: 6.8, z: 1 }, { x: -8.8, z: 5.4 }, { x: 9.2, z: 5.5 },
+    { x: -7.4, z: -.34 }, { x: 6.29, z: .7 }, { x: -9.04, z: 2.91 }, { x: 7.1, z: .57 },
     { x: -7.4, z: 17.8 }, { x: 8.8, z: 17.1 },
     { x: -9.5, z: -13.5 }, { x: 8.9, z: -13.3 },
     { x: -11, z: -25.1 }, { x: 6.1, z: -27.1 },

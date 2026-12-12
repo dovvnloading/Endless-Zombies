@@ -1,13 +1,14 @@
-name: Kaltvar revised light bake
+name: Kaltvar approach review
 on:
   push:
     branches: [codex/kaltvar-dread]
     paths:
+      - scripts/pressure-review.mjs
       - .github/workflows/kaltvar-routes.yml
 permissions:
   contents: read
 jobs:
-  lighting:
+  comparison:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -15,10 +16,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - run: node scripts/bake-bunker.mjs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/checkout@v4
         with:
-          name: rebound
-          path: assets/bunker-materials/return.png
-          if-no-files-found: error
-          retention-days: 1
+          ref: ad1d3e1b11bbc8b64afece15bb40d6f399d016fe
+          path: comparison
+      - run: |
+          cp scripts/bunker-fixture.mjs scripts/pressure-review.mjs comparison/scripts/
+          node comparison/scripts/pressure-review.mjs
+          node scripts/pressure-review.mjs
