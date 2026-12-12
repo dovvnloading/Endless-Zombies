@@ -1,6 +1,6 @@
 // Both portals share their clear widths with the pump-room finish and the approach.
 export const VAULT = Object.freeze({west:-17.6, east:17.6, north:-104, join:-63});
-export const vaultDoors = [{x:-10, width:3.1}, {x:0, width:3.5}];
+export const vaultDoors = [{x:-10, width:3.1,height:3.38}, {x:0, width:3.5,height:3.38}];
 export const vaultStations = [
   {id:'westCut', type:'cutter', label:'WEST LATHE', x:-12, z:-77, cost:0},
   {id:'eastCut', type:'cutter', label:'EAST LATHE', x:12, z:-90, cost:0},
@@ -8,14 +8,14 @@ export const vaultStations = [
 ];
 
 export function vaultThreshold(w) {
-  const a=w.receiving, z=VAULT.join-.20, height=3.38;
+  const a=w.receiving, z=VAULT.join-.20;
   let left=-14.42;
   function span(lo,hi) {
     w._coverBox((hi+lo)/2,4,z,hi-lo,8,.4,w.mat.concrete);
     w._solid((hi+lo)/2,z,hi-lo,.4,8,0,true);
     w._box((hi+lo)/2,2.29,z+.208,hi-lo,4.48,.015,a.plaster);
   }
-  for(const {x,width} of vaultDoors) {
+  for(const {x,width,height} of vaultDoors) {
     const lo=x-width/2, hi=x+width/2;
     span(left,lo);
     w._coverBox(x,(height+8)/2,z,width,8-height,.4,w.mat.concrete);

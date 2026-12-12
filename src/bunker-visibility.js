@@ -8,34 +8,85 @@ export const bunkerFog=THREE.ShaderChunk.fog_fragment.replace(
   `float extinction=exp(-fogDensity*fogDensity*vFogDepth*vFogDepth);
    float fogFactor=1.-extinction*(1.-smoothstep(34.,${fogEnd.toFixed(1)},vFogDepth));`);
 
+// Project an entire box onto the solid section through a partition. Only
+// reject it if every corner lands on masonry. The inflated openings err on
+// the side of showing the object, including as the eye crosses the threshold.
+export function blockedByWall(eye,{min,max},wall){
+  const dz=wall.z-eye.z;
+  if(!(dz<-.04&&max.z<wall.z-.01 || dz>.04&&min.z>wall.z+.01))return false;
+  const a=dz/(min.z-eye.z),b=dz/(max.z-eye.z);
+  const l=eye.x+Math.min((min.x-eye.x)*a,(min.x-eye.x)*b)-.025;
+  const r=eye.x+Math.max((max.x-eye.x)*a,(max.x-eye.x)*b)+.025;
+  const top=eye.y+Math.max((max.y-eye.y)*a,(max.y-eye.y)*b);
+  const bottom=eye.y+Math.min((min.y-eye.y)*a,(min.y-eye.y)*b);
+  if(l<=wall.left||r>=wall.right||top>=wall.height-.025||bottom<0)return false;
+  for(const door of wall.doors){
+    if(l<=door.x+door.width/2&&r>=door.x-door.width/2&&bottom<=door.height+.025)return false;
+  }
+  return true;
+}
+
 // A sphere enclosing a whole wall is usually in the frustum, even if every
 // brick is behind the viewer. Cache the tight extents while *all* trim is
 // resident. Layer two must remain available to the independent shadow bake.
 export class BunkerVisibility {
-  constructor(meshes) {
+  constructor(meshes,walls=[]) {
     this.batches=[];
+    this.eye=new THREE.Vector3();
+    this.walls=walls;
     this.matrix=new THREE.Matrix4();
     this.frustum=new THREE.Frustum();
     this.forward=new THREE.Vector3();
     for(const mesh of meshes){
-      if(!mesh.material.fog || mesh.material.isShaderMaterial)continue;
+      if(!mesh.isMesh||!mesh.material.fog||mesh.material.isShaderMaterial||mesh.userData.dynamicShadow||
+        (mesh.userData.dynamic&&!mesh.userData.redrawSign))continue;
       if(mesh.isInstancedMesh){
         if(!mesh.boundingBox)mesh.computeBoundingBox();
       }else if(!mesh.geometry.boundingBox)mesh.geometry.computeBoundingBox();
-      const bounds=mesh.isInstancedMesh?mesh.boundingBox:mesh.geometry.boundingBox;
-      this.batches.push({mesh,bounds});
+      // Only direct children of the two identity sector roots participate.
+      // A single sign can have a translated and rotated local plane.
+      if(mesh.matrixAutoUpdate)mesh.updateMatrix();
+      const bounds=(mesh.isInstancedMesh?mesh.boundingBox:mesh.geometry.boundingBox).clone().applyMatrix4(mesh.matrix);
+      const spans=mesh.userData.spans;
+      const batch={mesh,bounds,spans,start:0,count:Infinity};
+      if(spans){
+        // These are dedicated merged buffers. Restrict only the colour
+        // draw and restore the complete geometry for every shadow pass.
+        mesh.onBeforeRender=()=>mesh.geometry.setDrawRange(batch.start,batch.count);
+        mesh.onAfterRender=()=>mesh.geometry.setDrawRange(0,Infinity);
+      }
+      this.batches.push(batch);
     }
+  }
+  visible(bounds){
+    if(!this.frustum.intersectsBox(bounds))return false;
+    for(const wall of this.walls)if(blockedByWall(this.eye,bounds,wall))return false;
+    return true;
   }
   update(camera,shadowVolume){
     camera.getWorldDirection(this.forward);
+    this.eye.setFromMatrixPosition(camera.matrixWorld);
     this.frustum.setFromProjectionMatrix(this.matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
     // Plane 4 is the far plane of a Three r160 projection frustum.
     const far=this.frustum.planes[4];
     far.normal.copy(this.forward).negate();
     far.constant=fogEnd+this.forward.dot(camera.position);
-    for(const {mesh,bounds} of this.batches){
+    for(const batch of this.batches){
+      const {mesh,bounds,spans}=batch;
+      let visible=this.visible(bounds);
+      if(visible&&spans){
+        // Trim ends only. Keep one draw even through multiple doors.
+        let lo=0,hi=spans.length-1;
+        while(lo<=hi&&!this.visible(spans[lo].bounds))lo++;
+        while(hi>lo&&!this.visible(spans[hi].bounds))hi--;
+        visible=lo<=hi;
+        if(visible){
+          batch.start=spans[lo].start;
+          batch.count=spans[hi].end-batch.start;
+        }
+      }
       // Offscreen architecture can still cast into an active moonlit pool.
-      if(this.frustum.intersectsBox(bounds)||shadowVolume?.intersectsBox(bounds))mesh.layers.enable(0);
+      if(visible||shadowVolume?.intersectsBox(bounds))mesh.layers.enable(0);
       else mesh.layers.disable(0);
     }
   }

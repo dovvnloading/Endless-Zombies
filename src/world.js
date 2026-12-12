@@ -1,8 +1,8 @@
 import * as THREE from '../vendor/three.module.js';
 import { buildProceduralSign } from './procedural-signs.js';
-import { buildNorthWing, lightNorthWing, northBrickPieces, northWallSpans, WING } from './north-wing.js';
-import { WATERWORKS, WELLS, waterworksMaterials, buildWaterworks, lightWaterworks, updateWaterworksLights, onWaterworksBridge } from './waterworks.js';
-import { VAULT, vaultStations } from './vault-layout.js';
+import { buildNorthWing, lightNorthWing, northBrickPieces, northWallSpans, NORTH_PORTALS, WING } from './north-wing.js';
+import { WATERWORKS, WELLS, waterworksMaterials, buildWaterworks, lightWaterworks, updateWaterworksLights, onWaterworksBridge, pumpDoors } from './waterworks.js';
+import { VAULT, vaultDoors, vaultStations } from './vault-layout.js';
 import { assembleVault } from './listening-vault.js';
 import { buildServiceBays } from './service-bays.js';
 import { buildFreightDetails, buildTransmitterDetails, buildPumpDetails } from './environment-details.js';
@@ -183,7 +183,11 @@ export class BunkerWorld {
     });
     // Layer 2 contains the stationary geometry used to bake local-light shadows.
     this.root.traverse(object => { if (!object.userData.dynamic && !object.userData.dynamicShadow) object.layers.enable(2); });
-    this.visibility=new BunkerVisibility([...this.instances,...this.mergedBatches]);
+    this.visibility=new BunkerVisibility([...this.root.children,...this.vaultGroup.children],[
+      {z:WING.join,left:-18.7,right:18.7,height:9,doors:NORTH_PORTALS},
+      {z:WATERWORKS.join-.22,left:WING.west,right:WING.east,height:6.6,doors:pumpDoors},
+      {z:VAULT.join-.20,left:-14.42,right:8.92,height:8,doors:vaultDoors},
+    ]);
     this.setQuality(quality);
   }
 
@@ -261,11 +265,26 @@ export class BunkerWorld {
         indexCount+=geometry.index?.count??geometry.attributes.position.count;
       }
       const indices = new (vertexCount > 65535 ? Uint32Array : Uint16Array)(indexCount);
+      // Preserve a single material submission, but pack nearby fixtures
+      // together so occluded ends of large index buffers can be omitted.
+      const spans=[];
+      const tile=mesh=>Math.floor(mesh.position.x/3)*128+Math.floor(mesh.position.z/4);
+      const tiled=meshes.length>3&&indexCount>=1500;
+      if(tiled)meshes.sort((a,b)=>tile(a)-tile(b));
       const positions = new Float32Array(vertexCount * 3);
       const normals = new Float32Array(vertexCount * 3);
       const uvs = new Float32Array(vertexCount * 2);
       let offset = 0, indexOffset = 0;
       for (const mesh of meshes) {
+        let span;
+        if(tiled){
+          const id=tile(mesh);
+          span=spans.at(-1);
+          if(span?.id!==id){
+            span={id,start:indexOffset,end:0,bounds:new THREE.Box3()};
+            spans.push(span);
+          }
+        }
         mesh.updateMatrix();
         const geometry=mesh.geometry;
         if (!geometry.attributes.normal) geometry.computeVertexNormals();
@@ -276,6 +295,7 @@ export class BunkerWorld {
         for (let i = 0; i < position.count; i++) {
           const target = offset + i;
           vertex.fromBufferAttribute(position,i).applyMatrix4(mesh.matrix).toArray(positions,target*3);
+          if(span)span.bounds.expandByPoint(vertex);
           vertex.fromBufferAttribute(normal,i).applyNormalMatrix(normalMatrix).toArray(normals,target*3);
           if (uv) { uvs[target * 2] = uv.getX(i); uvs[target * 2 + 1] = uv.getY(i); }
         }
@@ -284,6 +304,7 @@ export class BunkerWorld {
         } else {
           for (let i = 0; i < position.count; i++) indices[indexOffset++] = offset + i;
         }
+        if(span)span.end=indexOffset;
         offset += position.count;
       }
       const geometry = new THREE.BufferGeometry();
@@ -294,6 +315,7 @@ export class BunkerWorld {
       geometry.computeBoundingBox(); geometry.computeBoundingSphere();
       const first = meshes[0];
       const combined = new THREE.Mesh(geometry, first.material);
+      if(spans.length>1)combined.userData.spans=spans;
       combined.matrixAutoUpdate = false;
       combined.name = `Static geometry / ${meshes.length} merged meshes`;
       combined.castShadow = first.castShadow;

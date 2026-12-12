@@ -5,6 +5,10 @@ import { vaultThreshold } from './vault-layout.js';
 import { clockwork, disc, rim, sheet, strut } from './receiving-hall.js';
 
 export const WATERWORKS = Object.freeze({ west:-14, east:8.5, north:-63, join:-40 });
+export const pumpDoors=[
+  {x:-6.7,width:2.78,height:3.12,name:'MESSGANG'},
+  {x:6.12,width:2.93,height:3.32,name:'WASSERWERK III'},
+];
 export const WELLS = [
   { minX:-8, maxX:2, minZ:-50.8, maxZ:-46 },
   { minX:-8, maxX:2, minZ:-58, maxZ:-53.2 },
@@ -81,7 +85,7 @@ function bulk(w,x,y,z,width,height,depth,mat) {
 export function buildWaterworksThresholds(w,left,right,z,roof) {
   const a=w.receiving,m=w.mat;
   let start=left;
-  for(const [x,width,height,name] of [[-6.7,2.78,3.12,'MESSGANG'],[6.12,2.93,3.32,'WASSERWERK III']]) {
+  for(const {x,width,height,name} of pumpDoors) {
     const lo=x-width/2,hi=x+width/2;
     bulk(w,(start+lo)/2,roof/2,z-.22,lo-start,roof,.44,m.concrete);
     w._coverBox(x,(roof+height)/2,z-.22,width,roof-height,.44,m.concrete);

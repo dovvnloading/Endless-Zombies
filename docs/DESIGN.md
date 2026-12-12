@@ -129,6 +129,8 @@ The [offline bake](../scripts/bake-bunker.mjs) traces the stationary lamps and h
 
 Serve the source checkout and open [the sector review](../scripts/sector-review.html) to compare fixed player-height views on High. Switch the torch and power independently. Check the north sign through the crane, the meter needles under the lamp, the gaps in the railings and the vault aisles with the torch down. The page draws on demand and is excluded from the published game. Check motion, enemy readability and frame times separately in live play.
 
+The camera tests static bounds against the openings in the three dividing walls. A sign that is partly visible through a doorway stays in the draw list. Large merged fixtures also keep spatially ordered index ranges. The camera can skip hidden ends of a range without splitting the draw. Shadow passes retain the full geometry, including offscreen casters.
+
 ### Weapon handling
 
 The first-person rig separates the firing hand, support hand, magazine, slide, bolt, pump, and reload shell. These parts share the existing cube geometry and materials, adding a bounded handful of instanced draws. Disposal releases instance buffers while preserving geometry shared with actors and effects.

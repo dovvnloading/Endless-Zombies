@@ -10,6 +10,10 @@ import { dialFace } from '../src/receiving-hall.js';
 import { conduit,curtain } from '../src/rigging.js';
 import { rubble } from '../src/spall.js';
 import { kiln } from '../src/plant-effects.js';
+import { BunkerVisibility,blockedByWall } from '../src/bunker-visibility.js';
+import { NORTH_PORTALS,WING } from '../src/north-wing.js';
+import { WATERWORKS,pumpDoors } from '../src/waterworks.js';
+import { VAULT,vaultDoors } from '../src/vault-layout.js';
 
 function workshop(){
   return Object.assign(Object.create(BunkerWorld.prototype),{
@@ -18,6 +22,51 @@ function workshop(){
     receiving:{timber:new THREE.MeshStandardMaterial(),iron:new THREE.MeshStandardMaterial(),brass:new THREE.MeshStandardMaterial()},
   });
 }
+
+test('doors retain visible corners on both approaches, even when a box center is behind masonry',()=>{
+  const vec=(...p)=>new THREE.Vector3(...p);
+  for(const [z,doors] of [[WING.join,NORTH_PORTALS],[WATERWORKS.join-.22,pumpDoors],[VAULT.join-.2,vaultDoors]]){
+    const wall={z,left:-14,right:8.5,height:6.6,doors};
+    for(const {x,width,height} of doors)for(const approach of [-1,1]){
+      const eye=vec(x,1.7,z+approach*6);
+      const box=(px,y,pz=z-approach*6)=>new THREE.Box3().setFromCenterAndSize(vec(px,y,pz),vec(.6,.4,.3));
+      assert.ok(!blockedByWall(eye,box(x,1.7),wall));
+      assert.ok(!blockedByWall(eye,box(x+width+.16,1.7),wall));
+      assert.ok(blockedByWall(eye,box(x+width+1,1.7),wall));
+      assert.ok(blockedByWall(eye,box(x,2*height-1.7+1.1),wall));
+      assert.ok(!blockedByWall(eye,box(x+width+1,1.7,z),wall));
+      assert.ok(!blockedByWall(eye,box(x+width+1,1.7,z+approach),wall));
+    }
+  }
+});
+
+test('a camera draw trims occluded ends while shadow geometry and individual sign transforms survive',()=>{
+  const w=workshop(),camera=new THREE.PerspectiveCamera(76,1.7,.065,180);
+  camera.position.set(0,1.7,-12);
+  const wheel=new THREE.TorusGeometry(.25,.025,6,18);
+  for(const x of [-10,-.2,.2,10])w._mesh(wheel,w.receiving.iron,x,1.7,-32);
+  w._mergeStaticMeshes();
+  const [mesh]=w.mergedBatches;
+  const sign=w._mesh(new THREE.PlaneGeometry(.4,.5),w.receiving.timber,10,1.7,-32);
+  sign.userData.dynamic=true;sign.userData.redrawSign=()=>{};
+  sign.layers.enable(2);
+  const set=new BunkerVisibility([mesh,sign],[{z:-22,left:-18.7,right:18.7,height:9,doors:NORTH_PORTALS}]);
+  set.update(camera);
+  assert.equal(sign.layers.isEnabled(0),false);
+  assert.equal(sign.layers.isEnabled(2),true);
+  const {drawRange}=mesh.geometry;
+  mesh.onBeforeRender();
+  assert.equal(drawRange.start,wheel.index.count);
+  assert.equal(drawRange.count,2*wheel.index.count);
+  mesh.onAfterRender();
+  assert.deepEqual(drawRange,{start:0,count:Infinity});
+  camera.position.z=-23;
+  set.update(camera);
+  assert.ok(sign.layers.isEnabled(0));
+  mesh.onBeforeRender();
+  assert.equal(drawRange.count,4*wheel.index.count);
+  mesh.onAfterRender();
+});
 
 test('the shipped light field covers every elevation and has local light and occlusion',()=>{
   const png=readFileSync(new URL('../assets/bunker-materials/return.png',import.meta.url));
