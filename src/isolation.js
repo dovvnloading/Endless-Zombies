@@ -5,64 +5,7 @@ import { operations } from './signal-route.js';
 import { cabinet } from './district-layout.js';
 import { plate,clockwork,sheet,disc,rim } from './receiving-hall.js';
 
-function linen(w,x,z,occupied,phase){
-  const pos=[],uv=[],index=[],n=24;
-  for(let j=0;j<=12;j++){
-    const v=j/12*2-1;
-    for(let i=0;i<=n;i++){
-      const u=i/n*2-1;
-      const crease=Math.cos(31*u+phase+4*v)*.015+.017*Math.cos(15*u-8*v);
-      const edge=Math.abs(v)**8;
-      const form=.24*Math.exp(-6*(u+.24)**2-3*v*v)+
-        .16*Math.exp(-48*(u+.68)**2-5*v*v)+.1*Math.exp(-7*(u-.45)**2-4*v*v);
-      const drop=edge*(.25+.12*Math.sin(6*u+phase))+.16*Math.abs(u)**14;
-      pos.push(u*1.14,.95+(occupied?form:0)+crease-drop,v*.55+edge*crease);
-      uv.push(i/n,j/12);
-      if(i&&j){const a=j*(n+1)+i;index.push(a-n-2,a-1,a,a-n-2,a,a-n-1);}
-    }
-  }
-  const g=new THREE.BufferGeometry();
-  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
-  g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
-  g.setIndex(index);g.computeVertexNormals();
-  w._mesh(g,w.receiving.cloth,x,0,z);
-}
-
-function cot(w,x,z,i){
-  const a=w.receiving,m=w.mat;
-  w._coverBox(x,.81,z,2.24,.18,1.0,m.bone,.59);
-  for(const dx of [-1.13,1.13]){
-    const height=dx<0?1.41:1.12;
-    conduit(w,[[x+dx,.15,z-.51],[x+dx,height-.12,z-.51],[x+dx,height,z-.39],
-      [x+dx,height,z+.39],[x+dx,height-.12,z+.51],[x+dx,.15,z+.51]],.037,a.worn,22);
-    for(const end of [-.50,.50]){
-      const wheel=rim(w,x+dx,.146,z+end,.10,.033,a.seal,12);
-      wheel.rotation.y=i*.81;
-      w._box(x,.7,z+end,2.33,.076,.072,a.enamel);
-    }
-    for(let j=-2;j<=2;j++)w._pipe([x+dx,.67,z+j*.155],[x+dx,height,z+j*.155],.019,a.iron);
-    w._box(x+dx,.66,z,.07,.09,1.1,a.oxide);
-  }
-  w._pipe([x-1.08,.2,z-.41],[x+1.08,.66,z+.41],.043,a.enamel);
-  w._pipe([x+1.08,.2,z-.41],[x-1.08,.66,z+.41],.043,a.enamel);
-  linen(w,x,z,i%3!==0,i);
-  if(i%3===0){
-    const pillow=w._mesh(new THREE.SphereGeometry(1,14,10),m.bone,x-.79,.98,z);
-    pillow.scale.set(.276,.101,.357);
-    pillow.rotation.y=.32;
-  }
-  w._box(x+.8,.746,z+.59,.26,.36,.025,a.timber);
-  plate(w,x+.8,.745,z+.614,.224,.30,'schedule');
-  if(i%2){
-    const px=x-1.04,pz=z+.44;
-    w._pipe([px,.42,pz],[px,2.46,pz],.022,a.worn);
-    w._pipe([px-.17,2.46,pz],[px+.17,2.46,pz],.024,a.worn);
-    w._mesh(new THREE.CylinderGeometry(.074,.067,.25,12),m.porcelain,px+.135,2.24,pz);
-    disc(w,px+.135,2.24,pz+.07,.035,.017,m.red,10);
-    conduit(w,[[px+.135,2.17,pz],[px+.23,1.53,pz+.07],[px+.45,1.18,pz+.22],
-      [x-.36,.72,z+.64],[x-.12,1.02,z+.21]],.009,a.cable);
-  }
-}
+import { bedLinen, cot } from './ward-beds.js';
 
 function theatre(w){
   const a=w.receiving,m=w.mat,x=36,z=-80.7;
@@ -108,6 +51,7 @@ function theatre(w){
 }
 
 export function buildWard(w){
+  bedLinen(w);
   const a=w.receiving,m=w.mat;
   for(const x of [29,43]){
     for(const [z,d] of [[-96.5,6],[-83,10],[-70.5,6]]){
@@ -138,7 +82,7 @@ export function buildWard(w){
   w._box(47,2.745,-97.3,2.72,.84,.092,a.oxide);
   w._stationMarker(tag,47,2.745,-97.233);
   for(const dx of [-1.1,1.1])w._pipe([47+dx,3.12,-97.31],[47+dx,6.65,-97.31],.015,a.iron);
-  const band=w._mesh(new THREE.TorusGeometry(.105,.029,6,18),m.bone,47.2,.994,-96.91);
+  const band=w._mesh(new THREE.TorusGeometry(.105,.029,6,18),m.bone,47.2,.993,-96.91);
   band.rotation.x=Math.PI/2;
   const label=w._mesh(new THREE.BoxGeometry(.14,.062,.034),m.red,47.16,1,-96.808);
   band.userData.dynamic=label.userData.dynamic=true;

@@ -20,7 +20,9 @@ const views=passages?[
   ['Aprons',-.7,1.1,-5.18,-6.6,3.31,0],['Hooks',-7.5,-2,-6,-6,3.04,0],
   ['Receiver',3.77,-27.2,5.02,-35.65,3,1],['Wire',-10.91,-25.54,-10,-36,2.5,1],
   ['Weir',2.72,-52,-2.4,-53.2,.77,2],['Deep',-5.1,-51.94,-5,-53.56,.25,2],
-  ['Muffling',10.64,-71.87,8,-76,1.66,3],['Impression',10.7,-75.26,8,-75.26,1.68,3],
+  ['Muffling',10.64,-71.87,8,-76,1.66,3],['Impression',10.7,-76.94,8,-76.94,1.68,3],
+  ['Casters',22.13,-85.32,23.34,-84.07,.53,4],['Footboard',26.56,-85.1,24.92,-84,.94,4],
+  ['Linen',24.1,-85.85,24,-84,1.08,4],['Wristband',47.58,-95.16,47,-97,1.12,4],
   ['Porters',20.42,-86.4,26.5,-79.5,1.45,4],['Shroud',24.97,-81.52,23.55,-84,1.25,4],
   ['Transfers',26.41,-77.9,23.54,-63,1.86,4],['Dispensary',41.76,-68.26,29,-68,2.52,4],
   ['Baggage',26.8,-55.4,24,-53,1,5],['Cinders',36.36,-49,31,-41,1.24,5],
@@ -91,7 +93,20 @@ try{
     if(district){
       if(sim.route.stage!==stage){sim.route.stage=stage;sim._syncDoors();}
       power=stage>0;
-      sim.route.done={call:name==='Isolation',mast:name==='Mast'};
+      sim.route.done={call:name==='Isolation'||name==='Wristband',mast:name==='Mast'};
+      if(passages){
+        const poses={
+          Aprons:['trolley',.95],Hooks:['trolley',1.18],
+          Receiver:['carrier',1.29],Wire:['carrier',1.38,1],
+          Weir:['sump',1.06],Deep:['sump',1.09,1],
+          Muffling:['breath',1.44,1],Impression:['breath',1.94,1],
+          Shroud:['cot',1.18],Linen:['cot',1.28],Baggage:['porter',1.63],
+          Spur:['footfall',1.83,0,true],Underpass:['footfall',2.09],
+          Stormfront:['thunder',.39],Squall:['thunder',.51],
+        };
+        const [id,age=0,index=0,fromEast=false]=poses[name]||[];
+        sim.route.passage={id,age,index,fromEast};
+      }
       sim.route.hold=name==='Mast'?13:0;
       sim.route.purge=name==='Steam'?5:0;
       sim.route.departure=stage>5?10:0;

@@ -4,6 +4,7 @@
  * Distributed under the repository's AGPL-3.0 license.
  */
 import { EncounterAudio } from './encounter-audio.js';
+import { playPassage } from './passage-sound.js';
 import { TRENCH_TIMING, trenchReloadCues } from './weapon-motion.js';
 
 const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
@@ -768,6 +769,9 @@ export class AudioEngine {
         this._noise({kind:'brown',type:'bandpass',frequency:480,endFrequency:180,volume:.085,duration:.23,attack:.025,pan,wet:.24});
         break;
       }
+      case 'passage':
+        playPassage(this,event);
+        break;
       case 'wardring': {
         // Unequal bells strike in pairs at the distant night desk.
         const pan=this._eventPan(event);

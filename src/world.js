@@ -22,6 +22,8 @@ import { kiln, serviceWindows, returnLeak, weatherGlass } from './plant-effects.
 import { buildPassages } from './passage-details.js';
 import { rubble } from './spall.js';
 import { exit, sectorAt, sectors } from './signal-route.js';
+import { initPassages } from './passage-art.js';
+import { buildWestPassages } from './west-passages.js';
 import { assembleDistrict, updateDistrict } from './district.js';
 
 // Original procedural environment. No asset downloads or runtime dependencies.
@@ -153,6 +155,7 @@ export class BunkerWorld {
     this._materials();
     weatherGlass(this.mat.coldGlass);
     this.receiving = receivingMaterials();
+    initPassages(this);
     // Furniture and sleepers share the grain of the load-bearing timbers.
     this.mat.wood.map=this.mat.wood.bumpMap=this.receiving.timber.map;
     this.mat.wood.color.setHex(0xbca78e);
@@ -175,7 +178,7 @@ export class BunkerWorld {
     buildNorthWing(this);
     buildWaterworks(this);
     buildPassages(this);
-    buildEnvironmentLayer(this,buildTransmitterDetails,buildPumpDetails,buildTransmitterMacro,buildPumpMacro,
+    buildEnvironmentLayer(this,buildWestPassages,buildTransmitterDetails,buildPumpDetails,buildTransmitterMacro,buildPumpMacro,
       buildTransmitterLandmarks,buildPumpLandmarks,buildTransmitterDressing,buildPumpDressing);
     this._flushBatches(decalReceivers,pavementReceivers);
     for(const sector of ['freight','transmitter','pump']) buildWeathering(this,sector,pavementReceivers);
@@ -1086,6 +1089,7 @@ export class BunkerWorld {
     time = Number(time) || 0;
     updateWaterworksLights(this,viewZ,viewX);
     updateDistrict(this,dt,viewX,viewZ,route,reducedMotion);
+    for(const update of this.passageUpdates||[])update(route,reducedMotion,viewX,viewZ);
     this.vaultGroup.visible=viewZ < -38&&viewX<48;
     if(this.vaultGroup.visible){
       this.vaultParticles.update(dt,reducedMotion,vaultState);

@@ -1,3 +1,5 @@
+import { advancePassage, freshPassage } from './passage-cues.js';
+
 // The last relief train took a cylinder instead of a patient.
 // Each completed operation opens a permanent connection for this run.
 export const sectors = [
@@ -44,7 +46,7 @@ export const operations=[
 ];
 
 export function newRoute(){
-  return {stage:0,done:{},hold:0,inside:false,alert:0,departure:0,ring:0,purge:0,callDelay:0};
+  return {stage:0,done:{},passage:freshPassage(),hold:0,inside:false,alert:0,departure:0,ring:0,purge:0,callDelay:0};
 }
 
 export function action(s,route){
@@ -115,6 +117,7 @@ export function operate(sim,id){
 export function advanceRoute(sim,dt){
   const r=sim.route;
   if(!r)return;
+  advancePassage(sim,dt,sectorAt(sim.player.x,sim.player.z));
   r.alert=Math.max(0,r.alert-dt);
   if(r.stage===4&&!r.done.call){
     r.ring-=dt;

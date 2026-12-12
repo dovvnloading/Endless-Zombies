@@ -1,4 +1,4 @@
-import * as THREE from '../vendor/three.module.js';
+import { Imprints } from './passage-art.js';
 import { blanket,fabric } from './passage-details.js';
 import { conduit } from './rigging.js';
 import { plate } from './receiving-hall.js';
@@ -38,8 +38,11 @@ function tiledWall(w,z){
 }
 export function reliefTraces(w){
   const a=w.receiving;
-  const ground=new THREE.MeshStandardMaterial({color:0x141b19,map:a.pavement.map,roughness:.29,metalness:.27});
-  const wet=(x,z,r,s)=>w._decal(x,z,r,ground,s);
+  const film=[new Imprints(),new Imprints(),new Imprints()];
+  function wet(x,z,r,s){
+    const area=z<-63?0:z<-22?1:2;
+    film[area].ground(9,x,z,2.44*r,2.44*r*s,.12,0x141b19,.87,.043);
+  }
   tiledWall(w,-104);
   for(const [x,z,l] of [[38.5,-80.2,7.4],[26,-71.7,6],[31.6,8.09,4.53],[40.57,-8,5.1],[22,-34.39,5.9]])grate(w,x,z,l);
   charts(w,35.08,-79.82,6,.3);
@@ -59,6 +62,10 @@ export function reliefTraces(w){
     wet(x,z,r,s);
     for(let j=0;j<7;j++)wet(x+r*Math.cos(j*6.9),z+r*s*Math.sin(j*6.9),.04+j*.011,.65);
   }
+  const stain=w.deposit.clone();
+  stain.onBeforeCompile=w.deposit.onBeforeCompile;
+  stain.roughness=.26;
+  for(const layer of film)layer.build(w,stain);
   blanket(w,39.51,3.93,-3.67,2.77,1.71,.8);
   w._pipe([39.51,3.93,-4.6],[39.51,3.93,-2.64],.061,a.iron);
   blanket(w,29.4,2.92,-50.92,1.86,1.24,1.7);
