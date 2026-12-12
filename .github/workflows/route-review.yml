@@ -46,6 +46,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[route-review]') || contains(github.event.head_commit.message, '[district-review]') || contains(github.event.head_commit.message, '[district-bake]') || contains(github.event.head_commit.message, '[passage-bake]') || contains(github.event.head_commit.message, '[play-check]') || contains(github.event.head_commit.message, '[passage-review]') || contains(github.event.head_commit.message, '[lighting-only]')
     env:
       LIGHT_ONLY: ${{ contains(github.event.head_commit.message, '[lighting-only]') }}
+      LIGHT_QA: ${{ contains(github.event.head_commit.message, '[lighting-qa]') }}
     concurrency:
       group: pages-${{ github.ref }}
       cancel-in-progress: false
@@ -58,8 +59,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
+      - name: Validate and stage the baked game in sequence
+        if: env.LIGHT_QA == 'true'
+        run: |
+          npm run check
+          node --test --test-concurrency=1 tests/*.test.js > "$RUNNER_TEMP/game.tap" || {
+            grep -A 24 '^not ok' "$RUNNER_TEMP/game.tap"
+            exit 1
+          }
+          tail -n 10 "$RUNNER_TEMP/game.tap"
+          npm run build
       - name: Verify passage events and geometry in sequence
-        if: inputs.passages || inputs.views || contains(github.event.head_commit.message, '[passage-review]')
+        if: env.LIGHT_QA != 'true' && (inputs.passages || inputs.views || contains(github.event.head_commit.message, '[passage-review]'))
         run: node --test --test-concurrency=1 tests/passage-*.test.js tests/signal-route.test.js tests/*lighting.test.js tests/darkness.test.js tests/bunker-finish.test.js
       - run: npm install --ignore-scripts --no-save --package-lock=false --no-audit --no-fund playwright-core@1.56.1
         if: env.LIGHT_ONLY != 'true'

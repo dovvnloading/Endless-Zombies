@@ -56,7 +56,7 @@ const views=passages?[
   ['Pumps',.5,-42,-3,-52],['Bridge',1,-52,-11,-52],
   ['Listening',0,-66,0,-82],['Receiver',-3,-76,0,-84],['Discs',-12,-68.5,-12,-72],
 ];
-if(passages)views.push(['Gauge',-10.57,-51.36,-13.5,-52.82,2.1,2],['Switchboard',-11.07,-14,-14.35,-17.2,1.62,0],
+if(passages)views.push(['Furnace',4.5,-9.1,7,-15.2,2.1,0],['Gauge',-10.57,-51.36,-13.5,-52.82,2.1,2],['Switchboard',-11.07,-14,-14.35,-17.2,1.62,0],
   ['Unlit',-.7,1.1,-5.18,-6.6,3.31,0],['Patient',-10.41,-12.8,-13.15,-15.19,1.4,0]);
 const bar=document.querySelector('nav'),label=document.querySelector('output');
 // Opening this helper is inert. Hosted review explicitly starts a single
@@ -98,34 +98,29 @@ try{
   function measure(path){
     renderer.info.reset();
     engine.bakeStaticShadows();
-    let spots=0,pixels=0;
+    let spots=0,points=0,pixels=0,targets=0;
     scene.traverse(l=>{
-      if(l.isSpotLight&&l.layers.isEnabled(0)){
-        spots++;
-        if(l.shadow.map)pixels+=l.shadow.map.width*l.shadow.map.height;
+      if((l.isSpotLight||l.isPointLight)&&l.layers.isEnabled(0)){
+        if(l.isSpotLight)spots++;else points++;
+        if(l.shadow.map){pixels+=l.shadow.map.width*l.shadow.map.height;targets++;}
       }
     });
     const {calls,triangles}=renderer.info.render;
-    return {path,spots,shadowDraws:calls,shadowTriangles:triangles,spotShadowPixels:pixels};
+    return {path,spots,points,targets,shadowDraws:calls,shadowTriangles:triangles,shadowPixels:pixels};
   }
   // Compare the two shadow-only passes from the same camera before the
   // stills. Release native targets before the production path runs.
   if(measureLights){
     const fixed=world.fixedField;
-    fixed.enabled.value=false;
-    for(const light of [...world.fixedSpots,...world.practicals.map(p=>p.light),world.receivingSkylight])
-      light.layers.enable(0);
-    world.receivingSkylight.layers.enable(2);
+    fixed.selectBaked(false);
     world.setQuality('high');
     const native=measure('native');
     world.releaseShadowMaps();
-    for(const light of [...world.fixedSpots,...world.practicals.map(p=>p.light),world.receivingSkylight]){
-      light.layers.disable(0);light.layers.disable(2);light.castShadow=false;
-    }
-    fixed.enabled.value=true;
+    fixed.selectBaked(true);
     world.setQuality('high');
     const baked=measure('baked');
-    if(baked.spots!==native.spots-15||baked.shadowDraws>=native.shadowDraws)throw Error('Lighting regression '+JSON.stringify([native,baked]));
+    if(baked.spots!==native.spots-19||baked.points!==native.points-1||baked.targets!==1||
+        baked.shadowDraws>=native.shadowDraws)throw Error('Lighting regression '+JSON.stringify([native,baked]));
     document.body.dataset.lighting=JSON.stringify({native,baked});
   }
   const buttons=[];
@@ -154,7 +149,7 @@ try{
     }
     if(!district&&name!=='Contact')sim.route.stage=z<-63?3:z<-40?2:z<-22?1:0;
     camera.position.set(x,sim.player.y,z);camera.lookAt(tx,ty,tz);
-    world.illuminate(lamp,torch&&!['Gauge','Switchboard','Unlit','Patient'].includes(name),false);
+    world.illuminate(lamp,torch&&!['Furnace','Gauge','Switchboard','Unlit','Patient'].includes(name),false);
     if(name==='Contact'&&sim.round<1){
       sim.start();sim._nextWave();
       for(let i=0;i<195;i++)sim.update(.04);
