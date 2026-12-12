@@ -16,8 +16,10 @@ const voxel=(x,y,z)=>x+W*z+layer*y;
 // decoding and the merge for draw submission. They supply no occluders.
 THREE.TextureLoader.prototype.load=()=>new THREE.Texture();
 class Architecture extends BunkerWorld {
+  _sign(){return new THREE.Group();}
   _debris(){}
   _atmosphere(){}
+  _indirectLight(){}
   _mergeStaticMeshes(){}
   setQuality(){}
 }
