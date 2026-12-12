@@ -1,4 +1,5 @@
 import * as THREE from '../vendor/three.module.js';
+import { conduit } from './rigging.js';
 import { vaultLamps } from './listening-vault.js';
 import { vaultThreshold } from './vault-layout.js';
 import { clockwork, disc, rim, sheet, strut } from './receiving-hall.js';
@@ -36,8 +37,31 @@ export function waterworksMaterials() {
   normal.minFilter=THREE.LinearMipMapLinearFilter;normal.generateMipmaps=true;normal.needsUpdate=true;
   // The reservoir keeps only a trace of self-illumination, so the wells read as
   // black water until the clerestory, a lamp or the torch catches a ripple.
-  return { print, water:new THREE.MeshPhysicalMaterial({map:surface,color:0xc8e0d8,roughness:.30,metalness:.16,emissiveMap:surface,emissive:0x0d1514,
-    normalMap:normal,normalScale:new THREE.Vector2(.56,.56),clearcoat:.7,clearcoatRoughness:.18}) };
+  const water=new THREE.MeshPhysicalMaterial({map:surface,color:0xc8e0d8,roughness:.30,metalness:.16,emissiveMap:surface,emissive:0x0d1514,
+    normalMap:normal,normalScale:new THREE.Vector2(.56,.56),clearcoat:.7,clearcoatRoughness:.18});
+  // Disturb the surface normals at the actual outfalls. Reflections split
+  // into expanding rings without geometry updates or a reflection camera.
+  const flow={value:0};
+  water.onBeforeCompile=shader=>{
+    shader.uniforms.flow=flow;
+    shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`
+      #include <common>
+      uniform float flow;
+      vec2 disturbance(vec2 delta,float phase){
+        float r=max(.015,length(delta));
+        float ripple=sin(33.*r-8.*phase)+.5*sin(52.*r-11.*phase);
+        return delta/r*ripple*(1.-smoothstep(.16,1.84,r));
+      }
+    `).replace('#include <normal_fragment_maps>',`
+      #include <normal_fragment_maps>
+      vec2 pool=(cameraPosition-vViewPosition*mat3(viewMatrix)).xz;
+      vec2 wave=disturbance(pool-vec2(-1.9,-48.39),flow)
+               +disturbance(pool-vec2(-4.45,-46.77),flow+.7)
+               +disturbance(pool-vec2(-3.56,-55.74),flow+1.3);
+      normal=normalize(normal+mat3(viewMatrix)*vec3(wave.x,0.,wave.y)*.21);
+    `);
+  };
+  return {print,water,flow};
 }
 
 function artwork(w,x,y,z,width,height,index,angle=0) {
@@ -133,6 +157,13 @@ function shell(w) {
 
 function floors(w) {
   const a=w.receiving,m=w.mat;
+  function stanchion(x,z){
+    w._pipe([x,.11,z],[x,1.04,z],.042,a.iron);
+    w._boxSurface(x,.53,z,.085,1.05,.085,0,'steel');
+    for(const [y,r,h] of [[.19,.078,.11],[.56,.055,.093],[1.01,.058,.095]])
+      w._mesh(new THREE.CylinderGeometry(r*.9,r,h,8),a.cast,x,y,z);
+    w._box(x,.175,z,.19,.036,.158,a.iron);
+  }
   // Contiguous slabs stop at the lip. Only the bridge spans both wells.
   function pave(l,r,n,s){
     w._coverBox((l+r)/2,-.14,(n+s)/2,r-l,.34,s-n,m.concrete);
@@ -154,13 +185,19 @@ function floors(w) {
     // The curb, two rails and individual posts allow shots through the gaps.
     for(const pz of [minZ,maxZ]){
       w._coverBox(x,.092,pz,dx+.12,.15,.18,a.oxide);
-      for(const y of [.56,1.02]) w._coverBox(x,y,pz,dx+.10,.065,.067,a.ochre);
-      for(let i=0;i<=5;i++)w._coverBox(minX+2*i,.53,pz,.085,1.05,.085,a.iron);
+      for(const y of [.56,1.02]){
+        w._pipe([minX-.05,y,pz],[maxX+.05,y,pz],.033,a.ochre);
+        w._boxSurface(x,y,pz,dx+.10,.065,.067,0,'steel');
+      }
+      for(let i=0;i<=5;i++)stanchion(minX+2*i,pz);
     }
     for(const px of [minX,maxX]){
       w._coverBox(px,.092,z,.18,.15,dz,a.oxide);
-      for(const y of [.56,1.02])w._coverBox(px,y,z,.067,.065,dz,a.ochre);
-      w._coverBox(px,.53,z,.085,1.05,.085,a.iron);
+      for(const y of [.56,1.02]){
+        w._pipe([px,y,minZ],[px,y,maxZ],.033,a.ochre);
+        w._boxSurface(px,y,z,.067,.065,dz,0,'steel');
+      }
+      stanchion(px,z);
     }
   }
   for(const z of [-53.08,-50.92])w._coverBox(-3,-.10,z,10.2,.24,.16,a.cast);
@@ -171,8 +208,7 @@ function floors(w) {
 }
 
 function elbow(w,points,r,mat) {
-  const path=new THREE.CatmullRomCurve3(points.map(p=>new THREE.Vector3(...p)));
-  w._mesh(new THREE.TubeGeometry(path,Math.max(10,points.length*4),r,12,false),mat,0,0,0);
+  conduit(w,points,r,mat,Math.max(10,points.length*4),12);
 }
 
 function flange(w,x,y,z,r,mat) {
@@ -195,11 +231,37 @@ function horizontalPump(w) {
   w._mesh(new THREE.ExtrudeGeometry(caseShape,{depth:.68,bevelEnabled:true,bevelSize:.075,bevelThickness:.07,bevelSegments:2,curveSegments:14}),a.enamel,x,y,z-.45);
   w._boxSurface(x,y+.13,z-.12,2.0,2.02,.82,0,'steel');
   flange(w,x,y,z+.23,.94,a.cast);
+  rim(w,x,y,z+.332,.69,.047,a.worn,40);
+  rim(w,x,y,z+.342,.43,.058,a.iron);
+  for(let i=0;i<10;i++){
+    const t=i*Math.PI/5;
+    const spoke=w._mesh(new THREE.BoxGeometry(.046,.26,.12),a.iron,
+      x+.56*Math.cos(t),y+.56*Math.sin(t),z+.31);
+    spoke.rotation.z=t-Math.PI/2;
+  }
+  const jacket=Array.from({length:20},(_,i)=>{
+    const t=.82+i*.273,r=1.05-.008*i;
+    return [x+.11+r*Math.cos(t),y+.16+r*Math.sin(t),z+.27];
+  });
+  conduit(w,jacket,.074,a.brass,32,8);
+  conduit(w,[[x-1,y+.08,z],[x-1.32,y+.14,z+.12],[x-1.43,y+.59,z+.18],
+    [x-1.32,y+1.34,z+.18],[x-.91,y+1.67,z+.2],[x-.16,y+1.69,z+.22],
+    [x+.39,y+1.52,z+.14],[x+.39,y+1.14,z+.03]],.043,a.oxide,28);
+  clockwork(w,x-1.33,y+1.15,z+.23,.178,false,.38);
   w._pipe([x,y,z+.32],[x,y,z+1.04],.28,a.oxide);
   elbow(w,[[x,y,z+.95],[x,y-.02,z+1.23],[x,y-.22,z+1.44],[x,.75,z+1.48],[x,-1.08,z+1.48]],.285,a.enamel);
   flange(w,x,y,z+.94,.39,a.brass);
   elbow(w,[[x+1.25,y+.98,z-.14],[x+2.12,y+.98,z-.14],[x+2.44,y+.83,z-.14],[x+2.55,y+.48,z-.14],[x+2.55,-.98,z-.14]],.235,a.oxide);
   for(const px of [x+1.58,x+1.72])w._pipe([px,y+.98,z-.14],[px+.07,y+.98,z-.14],.31,a.cast);
+  const riser=x+2.55;
+  for(const h of [.24,.34,1.33,1.59])
+    w._mesh(new THREE.CylinderGeometry(.312,.312,.067,18),a.cast,riser,h,z-.14);
+  w._pipe([riser,1.46,z],[riser,1.46,z+.48],.072,a.brass);
+  rim(w,riser,1.46,z+.46,.29,.032,w.mat.red,26);
+  for(let i=0;i<5;i++){
+    const t=i*Math.PI*.4;
+    w._pipe([riser,1.46,z+.4],[riser+.29*Math.cos(t),1.46+.29*Math.sin(t),z+.46],.017,a.iron);
+  }
   // The belt wheel is a single moving group. Its frame and bearings remain static.
   const wheel=new THREE.Group();wheel.position.set(x,y,z-.83);w.root.add(wheel);
   wheel.add(new THREE.Mesh(new THREE.TorusGeometry(.90,.097,8,40),a.oxide));

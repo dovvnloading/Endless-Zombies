@@ -16,6 +16,9 @@ import { buildReceivingHall, lightReceivingHall, receivingMaterials } from './re
 import { BunkerVisibility, movingMoonCasters } from './bunker-visibility.js';
 import { airborneDust, createAir, setIlluminator, shaftMaterial } from './bunker-air.js';
 import { groundShadows } from './ground-shadows.js';
+import { lightBunker } from './bunker-bounce.js';
+import { kiln, weatherGlass } from './plant-effects.js';
+import { rubble } from './spall.js';
 
 // Original procedural environment. No asset downloads or runtime dependencies.
 const BOX = new THREE.BoxGeometry(1, 1, 1);
@@ -136,7 +139,12 @@ export class BunkerWorld {
     this.animated = [];
     this.collision = createBunkerLayout();
     this._materials();
+    weatherGlass(this.mat.coldGlass);
     this.receiving = receivingMaterials();
+    // Furniture and sleepers share the grain of the load-bearing timbers.
+    this.mat.wood.map=this.mat.wood.bumpMap=this.receiving.timber.map;
+    this.mat.wood.color.setHex(0xbca78e);
+    this.mat.ochre.map=this.mat.steel.map;
     this.waterworks = waterworksMaterials();
     this._architecture();
     this._furnace();
@@ -164,6 +172,7 @@ export class BunkerWorld {
     this.distantSurfaces = [...new Set(Object.values(this.vault).map(value => value.isTexture ? value : value.map))];
     this.nextDistantSurface = 0;
     this._separateMaterialVariants();
+    this._indirectLight();
     const goreMaterials = new Set([this.mat.blood, this.mat.goreBone,
       this.instancedMaterials.get(this.mat.blood), this.instancedMaterials.get(this.mat.goreBone)].filter(Boolean));
     this.goreMeshes = [];
@@ -176,6 +185,10 @@ export class BunkerWorld {
     this.root.traverse(object => { if (!object.userData.dynamic && !object.userData.dynamicShadow) object.layers.enable(2); });
     this.visibility=new BunkerVisibility([...this.instances,...this.mergedBatches]);
     this.setQuality(quality);
+  }
+
+  _indirectLight() {
+    this.probeMap=lightBunker(this);
   }
 
   illuminate(light,white,infrared) {
@@ -237,34 +250,33 @@ export class BunkerWorld {
       eligible++;
     }
     let removed = 0, added = 0;
+    const vertex=new THREE.Vector3(),normalMatrix=new THREE.Matrix3();
     for (const meshes of groups.values()) {
       if (meshes.length < 2) continue;
-      const geometries = meshes.map((mesh) => {
-        mesh.updateMatrix();
-        const geometry = mesh.geometry.clone();
-        geometry.applyMatrix4(mesh.matrix);
-        if (!geometry.attributes.normal) geometry.computeVertexNormals();
-        return geometry;
-      });
-      const vertexCount = geometries.reduce((count, geometry) => count + geometry.attributes.position.count, 0);
-      const indexCount = geometries.reduce((count, geometry) => count + (geometry.index?.count ?? geometry.attributes.position.count), 0);
+      // Transform directly into the final buffers. A chain link, for
+      // instance, may use the same source geometry in dozens of places.
+      let vertexCount=0,indexCount=0;
+      for(const {geometry} of meshes){
+        vertexCount+=geometry.attributes.position.count;
+        indexCount+=geometry.index?.count??geometry.attributes.position.count;
+      }
       const indices = new (vertexCount > 65535 ? Uint32Array : Uint16Array)(indexCount);
       const positions = new Float32Array(vertexCount * 3);
       const normals = new Float32Array(vertexCount * 3);
       const uvs = new Float32Array(vertexCount * 2);
       let offset = 0, indexOffset = 0;
-      for (const geometry of geometries) {
+      for (const mesh of meshes) {
+        mesh.updateMatrix();
+        const geometry=mesh.geometry;
+        if (!geometry.attributes.normal) geometry.computeVertexNormals();
+        normalMatrix.getNormalMatrix(mesh.matrix);
         const position = geometry.attributes.position;
         const normal = geometry.attributes.normal;
         const uv = geometry.attributes.uv;
         for (let i = 0; i < position.count; i++) {
           const target = offset + i;
-          positions[target * 3] = position.getX(i);
-          positions[target * 3 + 1] = position.getY(i);
-          positions[target * 3 + 2] = position.getZ(i);
-          normals[target * 3] = normal.getX(i);
-          normals[target * 3 + 1] = normal.getY(i);
-          normals[target * 3 + 2] = normal.getZ(i);
+          vertex.fromBufferAttribute(position,i).applyMatrix4(mesh.matrix).toArray(positions,target*3);
+          vertex.fromBufferAttribute(normal,i).applyNormalMatrix(normalMatrix).toArray(normals,target*3);
           if (uv) { uvs[target * 2] = uv.getX(i); uvs[target * 2 + 1] = uv.getY(i); }
         }
         if (geometry.index) {
@@ -273,7 +285,6 @@ export class BunkerWorld {
           for (let i = 0; i < position.count; i++) indices[indexOffset++] = offset + i;
         }
         offset += position.count;
-        geometry.dispose();
       }
       const geometry = new THREE.BufferGeometry();
       geometry.setIndex(new THREE.BufferAttribute(indices, 1));
@@ -566,36 +577,17 @@ export class BunkerWorld {
     this._box(7, 0.24, -16.4, 6.2, 0.48, 4.5, m.concrete, 0.7);
     this._solid(7, -16.4, 6.2, 4.5, 0.48);
     this._box(7, 1.42, -15.39, 4.3, 1.34, 0.12, m.grime);
-    const coal = seeded(410);
-    for (let i = 0; i < 52; i++) {
-      const width = .06 + coal() * .32, height = .035 + coal() * .14;
-      const x = 5.1 + coal() * 3.8, y = .83 + coal() * .45;
-      this._box(x, y, -15.25, width, height, .08, i % 6 === 0 ? m.fire : m.orange, .38 + coal() * .48);
-    }
     for (let y = 3; y < 5.4; y += 0.36) this._box(7, y, -15.39, 4.7, 0.12, 0.18, m.steel, 0.75);
     for (let i = 0; i < 46; i++) {
-      this._box(4.45 + r() * 5.1, r() * 5.5 + 0.25, -15.34, 0.1 + r() * 0.33, 0.1 + r() * 0.35, 0.07, m.rust, 0.4 + r() * 0.7);
+      const x=4.45+r()*5.1, y=r()*5.5+.25, width=.1+r()*.33, height=.1+r()*.35, tint=.4+r()*.7;
+      if(y>2.66||x<4.68||x>9.32)this._box(x,y,-15.34,width,height,.07,m.rust,tint);
     }
     this._pipe([7, 5.6, -17], [7, 10.9, -17], 0.72, m.rust);
     for (const y of [5.8, 7.6, 9.1, 10.5]) this._mesh(new THREE.CylinderGeometry(0.8, 0.8, 0.17, 12), m.darkSteel, 7, y, -17);
     this._sign('VERBRENNUNG', 'KAMMER III  /  NICHT ÖFFNEN', 7, 4.2, -15.2, 3.4, 0.85, 0, { style: 'warning', mount: { standoff: .25 } });
-    // Broad low coals, tapered tips and a bent silhouette behind the fire grate.
-    const flame = new THREE.ConeGeometry(.5,1,5,3);
-    const vertices = flame.attributes.position, hues = [];
-    const ember = new THREE.Color(0xcb320a), core = new THREE.Color(0xffc46d), tip = new THREE.Color(0xcd450d);
-    for (let i=0;i<vertices.count;i++) {
-      const t=vertices.getY(i)+.5;
-      vertices.setX(i,vertices.getX(i)+t*t*.32);
-      color.copy(ember).lerp(core,Math.min(1,t*4)).lerp(tip,Math.max(0,(t-.27)/.73));
-      hues.push(color.r,color.g,color.b);
-    }
-    flame.setAttribute('color',new THREE.Float32BufferAttribute(hues,3));
-    this.flames = new THREE.InstancedMesh(flame,new THREE.MeshBasicMaterial({vertexColors:true}),36);
-    this.flameSeed = [];
-    for (let i=0;i<36;i++) this.flameSeed.push({x:5.18+r()*3.64,z:-15.29+r()*.11,size:.14+r()*.31,phase:r()*8});
-    this.flames.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.flames.frustumCulled = false;
-    this.root.add(this.flames);
+    this.kilnTime=kiln(this);
+    // Preserve placement of props originally seeded after the 36 flame meshes.
+    for(let i=0;i<36*4;i++)r();
     this._box(3.2, 0.55, -15.1, 1.1, 1.1, 1.3, m.rust);
     this._solid(3.2, -15.1, 1.1, 1.3, 1.1);
   }
@@ -828,6 +820,7 @@ export class BunkerWorld {
   _debris() {
     const r = this.random, m = this.mat;
     const tracks = this.collision.shotObstacles.filter(o => o.minY < .17 && o.maxY <= .17);
+    const chips=rubble(this,seeded(908));
     const groundFragment = (x, z, sx, sy, sz, material, tint, rotation) => {
       const reach = Math.hypot(sx, sz) / 2;
       if (this.collision.obstacles.some(o => o.minY < .3 && x+reach > o.minX && x-reach < o.maxX &&
@@ -837,7 +830,9 @@ export class BunkerWorld {
       for (const o of tracks) {
         if (x >= o.minX && x <= o.maxX && z >= o.minZ && z <= o.maxZ) support = Math.max(support,o.maxY);
       }
-      this._box(x, support+sy/2, z, sx, sy, sz, material, tint, rotation);
+      if(material===m.blood||material===m.goreBone)
+        this._box(x,support+sy/2,z,sx,sy,sz,material,tint,rotation);
+      else chips.add(x,support,z,sx,sy,sz,material,tint,rotation);
     };
     for (let i = 0; i < 940; i++) {
       let x = (r() - 0.5) * 34, z = (r() - 0.5) * 42;
@@ -851,6 +846,7 @@ export class BunkerWorld {
       const x = (r() - 0.5) * 31, z = (r() - 0.5) * 39;
       groundFragment(x, z, 0.07, 0.08, 0.6 + r() * 1.5, m.wood, 0.5 + r() * 0.5, r() * Math.PI);
     }
+    chips.finish();
     const film=document.createElement('canvas');film.width=film.height=128;
     const ctx=film.getContext('2d'), gradient=ctx.createRadialGradient(65,62,9,63,65,61);
     gradient.addColorStop(0,'#fff');gradient.addColorStop(.55,'#c8c8c8');gradient.addColorStop(1,'#000');
@@ -942,7 +938,7 @@ export class BunkerWorld {
       this.practicals.push({ light, intensity, powered: i === 4, phase: i * 2.2 });
       const hood = this._mesh(new THREE.CylinderGeometry(0.12, 0.34, 0.18, 8), this.mat.darkSteel, x, y + 0.15, z);
       hood.castShadow = false;
-      const bulb = this._mesh(new THREE.BoxGeometry(0.3, 0.07, 0.3), i === 2 || i === 4 ? this.mat.green : this.mat.lamp, x, y, z);
+      const bulb = this._mesh(new THREE.SphereGeometry(.13,14,8), i === 2 || i === 4 ? this.mat.green : this.mat.lamp, x, y+.016, z);
       bulb.castShadow = false;
       this._mesh(new THREE.BoxGeometry(0.28, 0.32, 0.28), this.mat.steel, x, 8.87, z);
       this._pipe([x, y + 0.25, z], [x, 8.91, z], 0.018, this.mat.grime);
@@ -973,10 +969,13 @@ export class BunkerWorld {
     this._shaft([7, 3.0, -15], [7, 0.1, -11], 3.1, 0xff8333, 0.026);
     this._shaft([-3.2,10.3,8.4],[-.8,.1,1.2],3.18,0x98bccb,.024);
     this._shaft([-5.55,4.29,6.93],[-6,.18,3.45],2.15,0xf4ba76,.014);
+    this._shaft([4.15,7.91,4.48],[3.08,.14,1.81],1.76,0x9dc3d3,.013);
     this._shaft([7.52,3.88,6.24],[7.45,.5,4.65],1.72,0xffc48a,.013);
     this._shaft([.15,5.95,-39.55],[-1.55,.15,-32.48],2.58,0x9acae1,.019);
     this._shaft([-3.42,5.79,-62.55],[-1.8,.25,-55.6],3.28,0x9dc6da,.022);
     this._shaft([-4.9,7.4,-79.1],[1.3,2.6,-85],2.24,0xeab98c,.017);
+    this._shaft([-8.2,6.86,-77.3],[-6.64,.2,-77.85],1.91,0x8fbed5,.017);
+    this._shaft([8.2,6.86,-83.35],[6.52,.12,-84.74],2.14,0xf2bd83,.015);
     const positions=new Float32Array(490*3),speeds=new Float32Array(490);
     for(let i=0;i<speeds.length;i++){
       positions[i*3]=(r()-.5)*14;
@@ -1004,7 +1003,8 @@ export class BunkerWorld {
     emberGeometry.setAttribute('position', new THREE.BufferAttribute(this.emberPositions, 3).setUsage(THREE.DynamicDrawUsage));
     emberGeometry.setAttribute('color', new THREE.BufferAttribute(emberColors, 3));
     this.embers = new THREE.Points(emberGeometry, new THREE.PointsMaterial({ size: 0.048, vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }));
-    this.embers.frustumCulled = false; this.root.add(this.embers);
+    emberGeometry.boundingSphere=new THREE.Sphere(new THREE.Vector3(7,3.8,-14.9),5);
+    this.root.add(this.embers);
     // A fine star field outside the broken roof, not a flat backdrop texture.
     const stars = new Float32Array(220 * 3);
     for (let i = 0; i < 220; i++) {
@@ -1053,9 +1053,11 @@ export class BunkerWorld {
         if(!reducedMotion)mesh.rotateY(dt*(wound?3.1:.21));
       }
     }
-    if (this.waterworks && !reducedMotion) this.waterworks.water.normalMap.offset.x += dt * (power ? .022 : .006);
+    if (this.waterworks && !reducedMotion) {
+      this.waterworks.water.normalMap.offset.x += dt * (power ? .022 : .006);
+      this.waterworks.flow.value+=dt*(power?1:.29);
+    }
     if (this.pumpWheel && power && !reducedMotion) this.pumpWheel.rotation.z += dt * 1.45;
-    const motion = reducedMotion ? 0.12 : 1;
     const flicker = reducedMotion ? 1 : 0.94 + Math.sin(time * 13.4) * 0.045 + Math.sin(time * 7.9) * 0.035;
     this.fireLight.intensity = 22 * flicker;
     for (const p of this.practicals) {
@@ -1065,29 +1067,21 @@ export class BunkerWorld {
       if (p.glow) p.glow.material.opacity = 0.45 * Math.min(powered, 1.3);
     }
     if(!reducedMotion)this.air.time.value+=dt;
-    for (let i = 0; dt > 0 && i < this.emberCount; i++) {
+    if(dt===0||reducedMotion||viewZ < -48)return;
+    this.kilnTime.value+=dt;
+    for (let i = 0; i < this.emberCount; i++) {
       const j = i * 3, phase = this.emberSeeds[i * 2], speed = this.emberSeeds[i * 2 + 1];
-      this.emberPositions[j] += Math.sin(time * 1.7 + phase) * dt * 0.18 * motion;
-      this.emberPositions[j + 1] += speed * dt * motion;
-      this.emberPositions[j + 2] += dt * 0.1 * motion;
+      this.emberPositions[j] += Math.sin(time * 1.7 + phase) * dt * 0.18;
+      this.emberPositions[j + 1] += speed * dt;
+      this.emberPositions[j + 2] += dt * 0.1;
       if (this.emberPositions[j + 1] > 6.7) {
         this.emberPositions[j] = 5.3 + ((i * 0.137) % 3.6);
         this.emberPositions[j + 1] = 1;
         this.emberPositions[j + 2] = -15.03;
       }
     }
-    if (dt > 0) {
-      const attribute = this.embers.geometry.attributes.position;
-      attribute.clearUpdateRanges(); attribute.addUpdateRange(0, this.emberCount * 3); attribute.needsUpdate = true;
-    }
-    this.flameSeed.forEach((seed, i) => {
-      const height = 0.15 + (0.5 + 0.5 * Math.sin(time * 8 * motion + seed.phase)) * 0.65;
-      dummy.position.set(seed.x, 0.88 + height * 0.5, seed.z);
-      dummy.rotation.set(0,seed.phase,Math.sin(time*5*motion+seed.phase)*.16);
-      dummy.scale.set(seed.size, height, seed.size);
-      dummy.updateMatrix(); this.flames.setMatrixAt(i, dummy.matrix);
-    });
-    this.flames.instanceMatrix.needsUpdate = true;
+    const attribute = this.embers.geometry.attributes.position;
+    attribute.clearUpdateRanges(); attribute.addUpdateRange(0, this.emberCount * 3); attribute.needsUpdate = true;
   }
 
   setGore(enabled) {

@@ -1,26 +1,36 @@
 import * as THREE from '../vendor/three.module.js';
+import { craneLoom, curtain } from './rigging.js';
 
 const tau = 2 * Math.PI;
 const vertical = new THREE.Vector3(0, 1, 0);
 
-function inspectionPane(skyMap) {
+function inspectionPane(skyMap,stains) {
   const pane = new THREE.MeshBasicMaterial({ color: 0x91a79d, transparent: true, opacity: .048,
     depthWrite: false, side: THREE.DoubleSide });
   pane.onBeforeCompile = shader => {
     shader.uniforms.glassSky = { value: skyMap };
+    shader.uniforms.stains = { value: stains };
     // Keep the basic-material reflection direction and color blend. The
     // glass can sample the panorama directly, while water retains its PMREM.
     shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>
       #define USE_ENVMAP
-      #define ENVMAP_MODE_REFLECTION`);
+      #define ENVMAP_MODE_REFLECTION
+      varying vec2 glazing;`).replace('#include <uv_vertex>',`
+      #include <uv_vertex>
+      glazing=uv;`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <envmap_pars_fragment>', `varying vec3 vReflect;
-        uniform sampler2D glassSky;`)
+        uniform sampler2D glassSky,stains;
+        varying vec2 glazing;`)
       .replace('#include <envmap_fragment>', `vec2 skyUV = equirectUv(normalize(vReflect));
         vec2 skyDx = dFdx(skyUV), skyDy = dFdy(skyUV);
         skyDx.x -= round(skyDx.x); skyDy.x -= round(skyDy.x);
         vec3 reflection = textureGrad(glassSky, skyUV, skyDx, skyDy).rgb;
-        outgoingLight = mix(outgoingLight, outgoingLight * reflection, .20 * specularStrength);`);
+        float edge=1.-smoothstep(0.,.18,min(glazing.y,1.-glazing.y));
+        float runs=texture2D(stains,glazing*vec2(9.7,.51)).g;
+        float grime=texture2D(stains,glazing*vec2(2.73,1.09)).r;
+        diffuseColor.a+=.058*grime+edge*(.037+runs*.22);
+        outgoingLight = mix(outgoingLight*.42, reflection+.025,.31+.13*runs);`);
   };
   return pane;
 }
@@ -89,18 +99,32 @@ export function receivingMaterials() {
   const brass = finish(new URL('../assets/receiving/brass.jpg', import.meta.url), .45, .32, .005);
   const cast = finish(new URL('../assets/receiving/cast-iron.jpg', import.meta.url), .71, .27);
   const cloth = finish(new URL('../assets/receiving/oilcloth.jpg', import.meta.url), .9, .015, .008);
+  cloth.side=THREE.DoubleSide;
   const skyMap = loader.load(new URL('../assets/receiving/night-sky.jpg', import.meta.url).href);
   skyMap.colorSpace=THREE.SRGBColorSpace;
   skyMap.mapping=THREE.EquirectangularReflectionMapping;
   const archive = finish(new URL('../assets/receiving/archives.jpg', import.meta.url), .95, 0, .0006);
+  const faceMap=loader.load(new URL('../assets/bunker-materials/faceplates.svg',import.meta.url).href);
+  faceMap.colorSpace=THREE.SRGBColorSpace;faceMap.anisotropy=4;
+  const faces=new THREE.MeshStandardMaterial({map:faceMap,color:0xc7bfa7,roughness:.92});
+  faces.onBeforeCompile=shader=>{
+    shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
+      #include <map_fragment>
+      diffuseColor.rgb*=.14+.86*smoothstep(.025,.33,sampledDiffuseColor.r);
+    `).replace('#include <opaque_fragment>',`
+      // Smoked glass rolls off the direct reflection in the lamp hotspot.
+      float hot=dot(outgoingLight,vec3(.21,.72,.07));
+      outgoingLight/=1.+hot*2.14;
+      #include <opaque_fragment>`);
+  };
   const paint = (color, roughness, metalness) => new THREE.MeshStandardMaterial({color, roughness, metalness});
-  return {enamel, oxide, pavement, timber, tread, plaster, tile, print, poster, archive, firebrick, brass, cast, cloth, skyMap,
+  return {faces,enamel, oxide, pavement, timber, tread, plaster, tile, print, poster, archive, firebrick, brass, cast, cloth, skyMap,
     iron: paint(0x536267,.57,.37), worn: paint(0x939995,.38,.48),
     cable: paint(0x55534c,.55,.47), seal: paint(0x222a29,.88,.04),
     dial: paint(0xddd0a6,.74,.025), ochre: paint(0xbf9153,.7,.18),
     // Thin inspection glass carries a subdued sky reflection. A point-light
     // highlight a metre from the camera otherwise hides the instruments.
-    pane: inspectionPane(skyMap),
+    pane: inspectionPane(skyMap,plaster.map),
   };
 }
 
@@ -265,6 +289,7 @@ function overheadCrane(w) {
   w._coverBox(.25,5.71,2.53,4.7,.83,.09,a.oxide);
   plate(w,.25,5.71,2.586,4.57,.77,'crane');
   plate(w,.25,5.74,.58,4.6,.78,'crane',Math.PI);
+  craneLoom(w);
   const hx=-4.42;
   w._coverBox(hx,6.45,1.58,2.07,.54,1.83,a.enamel);
   for (const x of [hx-.71,hx+.71]) for(const z of [.86,2.29])disc(w,x,6.65,z,.21,.16,a.iron);
@@ -293,18 +318,22 @@ function overheadCrane(w) {
   for(const x of [-3.7,3.7])w._box(x,10.02,-2,.12,.14,16.3,a.iron);
 }
 
-export function clockwork(w, x, y, z, r, isClock, reading = -.71) {
-  const a=w.receiving;
-  disc(w,x,y,z,r,r*.30,a.seal,40);
-  disc(w,x,y,z+r*.15,r*.927,r*.045,a.dial,40);
-  rim(w,x,y,z+r*.18,r*.94,r*.042,a.brass,40);
-  const face=z+r*.184;
-  for(let i=0;i<(isClock?60:31);i++) {
-    const t=isClock?i*tau/60:-2.18+i*4.36/30;
-    const dx=Math.sin(t),dy=Math.cos(t),major=i%5===0;
-    strut(w,[x+r*dx*(major?.71:.82),y+r*dy*(major?.71:.82),face],
-      [x+r*.89*dx,y+r*.89*dy,face],r*(major?.055:.018),r*.014,a.seal);
+export function dialFace(radius,slot){
+  const shape=new THREE.CircleGeometry(radius,32);
+  const uv=shape.attributes.uv;
+  for(let i=0;i<uv.count;i++){
+    uv.setXY(i,((slot%4)+.5+(uv.getX(i)-.5)*.985)/4,
+      (1.5-Math.floor(slot/4)+(uv.getY(i)-.5)*.985)/2);
   }
+  return shape;
+}
+
+export function clockwork(w, x, y, z, r, isClock, reading = -.71, slot=3) {
+  const a=w.receiving;
+  disc(w,x,y,z,r,r*.30,a.seal,32);
+  rim(w,x,y,z+r*.18,r*.94,r*.059,a.brass,32);
+  const face=z+r*.184;
+  w._mesh(dialFace(r*.924,isClock?0:slot),a.faces,x,y,face);
   function hand(t,length,width,mat,layer){
     const dx=Math.sin(t),dy=Math.cos(t);
     strut(w,[x-.14*r*dx,y-.14*r*dy,face+layer*r],[x+length*r*dx,y+length*r*dy,face+layer*r],width*r,.026*r,mat);
@@ -361,6 +390,7 @@ function receivingBooth(w) {
     sheet(w,px,2.19,z,depth,1.47,a.pane,Math.PI/2);
     w._boxSurface(px,2.19,z,.04,1.46,depth);
   }
+  curtain(w,left+.15,2.89,2.39,1.19,1.39,Math.PI/2,a.cloth,1.65);
   // Right side of shed is a closed personnel door with a real latch and straps.
   w._coverBox(right+.07,1.42,z-.72,.12,2.17,1.14,a.enamel);
   for(const y of [.54,1.98])w._box(right+.15,y,z-.75,.06,.09,.90,a.iron);
@@ -627,7 +657,7 @@ function apronPaint(w) {
 function northGantry(w) {
   const a=w.receiving,m=w.mat, z=-20.58;
   w._coverBox(.25,6.37,z,18.2,.17,1.41,a.tread);
-  for(const dx of [-8.62,-3.8,1.1,5.94,9.05]){
+  for(const dx of [-8.62,-3.8,3.35,5.94,9.05]){
     strut(w,[dx,5.19,-21.69],[dx,6.25,z+.62],.13,.14,a.enamel);
     w._box(dx,5.91,-21.58,.21,1.46,.16,a.iron);
   }

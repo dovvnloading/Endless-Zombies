@@ -617,8 +617,9 @@ function bindDesktop(){
         world?.releaseShadowMaps();world?.setQuality(settings.quality);
         world?.resetDistantSurfacePreparation();
         if(ready&&!engine.contextLost){
-          bakeStaticShadows();engine.render(renderTime,damage*(settings.reducedMotion?.3:1));
           await Promise.all([prepareCombatEffects(),prepareQuality(settings.quality).done]);
+          if(generation!==graphicsGeneration||engine.contextLost)return;
+          bakeStaticShadows();engine.render(renderTime,damage*(settings.reducedMotion?.3:1));
         }
         if(generation!==graphicsGeneration||engine.contextLost)return;
         if(ready&&engine.resize()){
@@ -834,11 +835,17 @@ async function boot(){
         await (graphicsRecovery?.promise??new Promise(resolve=>requestAnimationFrame(resolve)));
         continue;
       }
-      const finishWarmup=actors.warmup(sim.player);
-      try{bakeStaticShadows();engine.render(0,0);}finally{finishWarmup();weaponView.setVisible(false);}
-      if(engine.contextLost)continue;
-      byId('load-status').textContent='Preparing combat effects…';
+      // Submit the complete selected preset before the first synchronous
+      // render. Otherwise the driver has to finish each program on demand.
       await Promise.all([prepareCombatEffects(),prepareQuality(settings.quality).done]);
+      if(graphicsLost||engine.contextLost)continue;
+      byId('load-status').textContent='Lighting the freight hall…';
+      const finishWarmup=actors.warmup(sim.player);
+      try{
+        world.prepareView(engine.camera,actors);
+        bakeStaticShadows();
+        engine.render(0,0);
+      }finally{finishWarmup();weaponView.setVisible(false);}
       if(!graphicsLost&&!engine.contextLost&&engine.frameReady)break;
     }
     if(mode==='error')return;

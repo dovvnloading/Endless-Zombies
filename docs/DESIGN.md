@@ -121,6 +121,14 @@ The simulation records bullet contacts in bone space. Each survivor can retain t
 
 The starting rails run through the Kaltvar freight receiving hall. A braked cable winch and a glazed dispatch booth divide the near flanks. The crane frames the north gate, and the tiled treatment bay marks the return to the medic. The winch teeth and windings, clock hands, instruments, freight cart and hoist are modeled in three dimensions. Locally bundled surface textures, printed notices and night-sky artwork dress that geometry. Static batches share materials across the hall. All runtime assets load from the game's own directory.
 
+### Bunker lighting and environment review
+
+The freight crane carries cable runs, a chain fall and a torn screen. In the transmitter gallery, the meters share a printed atlas with the dispatch clock and wax archive. The hands remain physical pieces. The waterworks has rounded guardrails, a pump jacket and ripples centered on the pipe outlets. The vault's roof carries the receiver cradle and the gathered sound blankets. The center aisle and the routes around the listening chairs stay open.
+
+The [offline bake](../scripts/bake-bunker.mjs) traces the stationary lamps and high windows against a coarse copy of the level. It stores reflected light, aperture spill and contact shading in [an atlas](../assets/bunker-materials/return.png). After moving structural walls or stationary sources, run `node scripts/bake-bunker.mjs` in the project root on a build runner with Node 20 or later. Keep the atlas with its matching [probe grid](../src/irradiance-grid.js). The browser samples two neighboring height slices per surface. The torch, moving actors and power changes remain live and do not modify the bake.
+
+Serve the source checkout and open [the sector review](../scripts/sector-review.html) to compare fixed player-height views on High. Switch the torch and power independently. Check the north sign through the crane, the meter needles under the lamp, the gaps in the railings and the vault aisles with the torch down. The page draws on demand and is excluded from the published game. Check motion, enemy readability and frame times separately in live play.
+
 ### Weapon handling
 
 The first-person rig separates the firing hand, support hand, magazine, slide, bolt, pump, and reload shell. These parts share the existing cube geometry and materials, adding a bounded handful of instanced draws. Disposal releases instance buffers while preserving geometry shared with actors and effects.

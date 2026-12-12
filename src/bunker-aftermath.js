@@ -51,6 +51,12 @@ export function buildAftermath(receivers) {
   wall(IMPACT,-9.969,1.23,-12,1.02,1.75,1,0);
   wall(PALM,-10.5,1.48,-12.532,.88,1.45,0,-1,.23);
 
+  // The dispatcher's last handhold. Project only on the inside of the
+  // west pane, keeping the counter and its paperwork clear behind it.
+  const pane=[{x:5.326,y:2.19,z:4.06,sx:.002,sy:1.28,sz:1.44}];
+  projectBlood(pane,output,PALM,5.326,1.94,3.94,.61,.85,[-1,0,0],-.21,true);
+  projectBlood(pane,output,SLIDE,5.326,1.55,4.04,.53,.72,[-1,0,0],.12,false);
+
   // Freight incident. The drag enters on the rails, bends off the trolley,
   // and terminates in a pool at the base of the divider.
   floor(POOL,.3,-22.25,5.50,3.7,-.23,false,.058);

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<title>Kaltvar · Environment review</title>
+<style>
+body { margin:0; background:#080b0e; color:#efe6d1; font:12px system-ui }
+canvas { display:block; width:100vw; height:100vh }
+nav { position:fixed; left:0; bottom:0; display:flex;align-items:center;gap:.5rem;
+  padding:.4rem;background:#111b;flex-wrap:wrap }
+button { background:#242422; color:inherit; border:1px solid #665b48; cursor:pointer }
+button[aria-pressed=true] { color:#ffc16e }
+</style>
+<canvas aria-label="Bunker"></canvas>
+<nav><output>Preparing the bunker…</output></nav>
+<script type="module">
+// A single stationary frame on request. Use the production camera, post,
+// light rig, station states and shadow bake without running a second game.
+import * as THREE from '../vendor/three.module.js';
+import { RenderEngine } from '../src/renderer.js';
+import { BunkerWorld } from '../src/world.js';
+import { Simulation } from '../src/simulation.js';
+
+const views=[
+  ['Freight',0,8,0,-12],['Winch',-4,7,-9,1],['Kiln',1,-7,7,-16],['Gate',0,-12,0,-24],
+  ['Gallery',-10,-23,-10,-34],['Sender',0,-25,0,-33],
+  ['Meters',-.61,-28.78,-.61,-32],['Booth',1.7,5,7.5,3.86],
+  ['Pumps',.5,-42,-3,-52],['Bridge',1,-52,-11,-52],
+  ['Listening',0,-66,0,-82],['Receiver',-3,-76,0,-84],['Discs',-12,-68.5,-12,-72],
+];
+const bar=document.querySelector('nav'),label=document.querySelector('output');
+try{
+  await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
+  const engine=new RenderEngine(document.querySelector('canvas'),{quality:'high',brightness:1.1});
+  const {camera,renderer,scene}=engine;
+  renderer.debug.onShaderError=(gl,program,vs,fs)=>{
+    throw new Error([gl.getProgramInfoLog(program),gl.getShaderInfoLog(vs),gl.getShaderInfoLog(fs)].join(' '));
+  };
+  renderer.info.autoReset=false;
+  const ready=new Promise(resolve=>{THREE.DefaultLoadingManager.onLoad=resolve;});
+  const world=new BunkerWorld(scene,{quality:'high'}),sim=new Simulation({world:world.collision});
+  const actors={actors:new Map(),grenades:new Map()};
+  const lamp=new THREE.SpotLight(0xdce8db),target=new THREE.Object3D();
+  lamp.position.set(.09,-.06,.05);target.position.set(0,-.75,-25);
+  camera.add(lamp,target);lamp.target=target;
+  let torch=true,power=false,current=0;
+  await ready;
+  THREE.DefaultLoadingManager.onLoad=undefined;
+  const buttons=[];
+  function draw(){
+    const [name,x,z,tx,tz]=views[current];
+    camera.position.set(x,sim.player.y,z);camera.lookAt(tx,sim.player.y,tz);
+    world.illuminate(lamp,torch,false);
+    sim.power=power;world.syncBarricades(sim.barricades);world.syncStations(sim.stationStates());
+    world.update(0,1,power,false,z,sim.vault);
+    world.prepareView(camera,actors);
+    if(world.hasPendingStaticShadows())engine.bakeStaticShadows();
+    renderer.info.reset();engine.render(1,0);
+    buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===current)));
+    light.setAttribute('aria-pressed',String(torch));supply.setAttribute('aria-pressed',String(power));
+    const {calls,triangles}=renderer.info.render;
+    label.textContent=name+' · '+calls+' draws · '+triangles+' tris';
+  }
+  function button(title,fn){
+    const b=document.createElement('button');b.textContent=title;
+    b.onclick=()=>{fn();draw();};bar.insertBefore(b,label);return b;
+  }
+  // Preparation uses the same asynchronous shader path as the live menu.
+  await world.withQualityShaders('high',()=>engine.compileQuality('high'));
+  views.forEach(([name],i)=>buttons.push(button(name,()=>current=i)));
+  const light=button('Torch',()=>torch=!torch), supply=button('Power',()=>power=!power);
+  window.onresize=()=>{engine.resize();draw();};
+  draw();
+}catch(error){label.textContent=error.message;throw error;}
+</script></html>
