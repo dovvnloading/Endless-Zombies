@@ -114,16 +114,22 @@ export function sheetPoint(u,v,i,lift=0){
   const crease=.009*Math.cos(28*line-6*x)+.01*fan+.006*Math.cos(62*line+16*x);
   h+=crease*(.34+.66*Math.abs(Math.sin(x*7+i)))+.008*folds;
   h-=.068*(1-Math.cos(rim))+drop*hanging;
-  const ends=ease((Math.abs(x)-.932)/.119);
+  const ends=ease((Math.abs(x)-1.019)/.033);
   h=h*(1-ends)+(.828-.021*Math.cos(4*line)-.112*skirt)*ends;
   h+=.014*gauss((t-.96)/.027);
   const tint=(.8+.097*folds+.06*fan)*(1-.32*skirt)*(1-.15*gauss((x+.47)/.3));
+  if(Math.abs(x)<1.036&&Math.abs(z)<=half)h=Math.max(h,top+.018);
   return [x+.014*Math.sin(17*line+3*x)*skirt*(1-ends),h,z,u*1.37,v,tint];
 }
 
 function sheets(w,x,z,i){
   const index=disturbances.find(d=>d.id==='cot').at.findIndex(p=>x===p[0]&&z===p[1]);
-  const make=lift=>fabric(46,36,(u,v)=>sheetPoint(u,v,i,lift));
+  // A supporting row above each rounded mattress end prevents the last
+  // triangles from taking a shortcut through the cushion.
+  const make=lift=>fabric(48,36,(u,v)=>{
+    const s=u===0||u===1?u:.005+(u*48-1)*.99/46;
+    return sheetPoint(s,v,i,lift);
+  });
   const g=make(0);
   if(index>=0){
     const breath=make(1);

@@ -208,7 +208,12 @@ export class BunkerWorld {
       {z:WING.join,left:-18.7,right:18.7,height:9,doors:NORTH_PORTALS},
       {z:WATERWORKS.join-.22,left:WING.west,right:WING.east,height:6.6,doors:pumpDoors},
       {z:VAULT.join-.20,left:-14.42,right:8.92,height:8,doors:vaultDoors},
-      ...[-22,-63].map(z=>({z,left:18,right:54,height:7,doors:[25,48].map(x=>({x,width:4,height:3.65}))})),
+      ...[-22,-63].map(z=>({z,left:18,right:54,height:7,doors:[25,48].map(x=>({x,width:4,height:3.65,unlock:z===-22?6:5}))})),
+      // Clip the view into the original building from the new wing, and
+      // vice versa. Derive openings from the same shutters as collision.
+      ...[[17.84,-104,-63,6.76,4],[18.46,-63,-22,7.95,5],[17.94,-22,21.4,8.75,7]]
+        .map(([z,left,right,height,unlock])=>({side:true,z,left,right,height,
+          doors:this.doors.filter(d=>d.side&&d.unlock===unlock).map(d=>({...d,x:d.z,width:d.width+.15}))})),
     ]);
     this.setQuality(quality);
   }

@@ -11,16 +11,20 @@ export const bunkerFog=THREE.ShaderChunk.fog_fragment.replace(
 // Project an entire box onto the solid section through a partition. Only
 // reject it if every corner lands on masonry. The inflated openings err on
 // the side of showing the object, including as the eye crosses the threshold.
-export function blockedByWall(eye,{min,max},wall){
-  const dz=wall.z-eye.z;
-  if(!(dz<-.04&&max.z<wall.z-.01 || dz>.04&&min.z>wall.z+.01))return false;
-  const a=dz/(min.z-eye.z),b=dz/(max.z-eye.z);
-  const l=eye.x+Math.min((min.x-eye.x)*a,(min.x-eye.x)*b)-.025;
-  const r=eye.x+Math.max((max.x-eye.x)*a,(max.x-eye.x)*b)+.025;
+export function blockedByWall(eye,{min,max},wall,stage=Infinity){
+  const u=wall.side?eye.z:eye.x,v=wall.side?eye.x:eye.z;
+  const l0=wall.side?min.z:min.x,r0=wall.side?max.z:max.x;
+  const near=wall.side?min.x:min.z,far=wall.side?max.x:max.z;
+  const dz=wall.z-v;
+  if(!(dz<-.04&&far<wall.z-.01 || dz>.04&&near>wall.z+.01))return false;
+  const a=dz/(near-v),b=dz/(far-v);
+  const l=u+Math.min((l0-u)*a,(l0-u)*b)-.025;
+  const r=u+Math.max((r0-u)*a,(r0-u)*b)+.025;
   const top=eye.y+Math.max((max.y-eye.y)*a,(max.y-eye.y)*b);
   const bottom=eye.y+Math.min((min.y-eye.y)*a,(min.y-eye.y)*b);
   if(l<=wall.left||r>=wall.right||top>=wall.height-.025||bottom<0)return false;
   for(const door of wall.doors){
+    if(door.unlock>stage)continue;
     if(l<=door.x+door.width/2&&r>=door.x-door.width/2&&bottom<=door.height+.025)return false;
   }
   return true;
@@ -63,12 +67,14 @@ export class BunkerVisibility {
     // Keep sky silhouettes and threshold frames. Interior batches are
     // unnecessary until a door opens onto that part of the relief line.
     if(this.stage!==undefined&&bounds.max.y<8.6){
+      if(this.stage<5&&bounds.min.x>18.71&&bounds.min.z>-62.7&&this.eye.z<-63)return false;
+      if(this.stage<6&&bounds.min.x>18.71&&bounds.min.z>-21.7&&this.eye.z<-22)return false;
       if(this.stage<4&&this.eye.x<17.7&&bounds.min.x>18.71)return false;
       if(this.stage<3&&this.eye.z>-63&&bounds.max.z<-63.68)return false;
       if(this.stage<2&&this.eye.z>-40&&bounds.max.z<-40.68)return false;
       if(this.stage<1&&this.eye.z>-22&&bounds.max.z<-22.65)return false;
     }
-    for(const wall of this.walls)if(blockedByWall(this.eye,bounds,wall))return false;
+    for(const wall of this.walls)if(blockedByWall(this.eye,bounds,wall,this.stage))return false;
     return true;
   }
   update(camera,shadowVolume){
