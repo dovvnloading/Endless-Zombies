@@ -47,10 +47,18 @@ function membrane(w,x,z,side){
     const d=.087+thread+fade*(pressed?rise*1.26+fold:.017*Math.cos(8*u-3*h));
     const shade=(ax,az,sx,sz)=>Math.exp(-(((u-ax)/sx)**2+((h-az)/sz)**2));
     const socket=shade(-.069,.042,.047,.032)+shade(.069,.042,.047,.032)+shade(.005,-.098,.052,.066);
-    const pressure=pressed?Math.max(.098,.72+2.38*rise-1.21*socket):.81;
+    const pressure=pressed?Math.max(.089,.76+1.54*rise-1.47*socket):.81;
     return [side*d,h,-u*side,s,t*1.1,pressure+thread*5];
   });
   const g=meshShape(false),face=meshShape(true);
+  // Contact shadows in the folds move with the hands and face. Only the
+  // fully stretched pose needs this extra occlusion, baked once per panel.
+  const {normal,color}=face.attributes;
+  for(let i=0;i<color.count;i++){
+    const tension=Math.abs(normal.getX(i));
+    const shade=color.getX(i)*(.29+.71*tension*tension)*(.83+.36*normal.getY(i));
+    color.setXYZ(i,shade,shade,shade);
+  }
   for(const key of ['position','normal','color'])g.morphAttributes[key]=[face.attributes[key]];
   const screen=w._mesh(g,w.membrane,x,1.62,z);
   screen.userData.dynamic=true;
@@ -61,10 +69,10 @@ function membrane(w,x,z,side){
 export function buildArchivePassage(w){
   const a=w.receiving;
   const cloth=a.cloth.clone();
-  cloth.color.setHex(0xbeb9a1);
+  cloth.color.setHex(0x8f8977);
   cloth.onBeforeCompile=shader=>{
     shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',
-      'diffuseColor.rgb*=.47+.26*texture2D(map,vMapUv*2.46).g;');
+      'diffuseColor.rgb*=.41+.32*texture2D(map,vMapUv*2.46).g;');
   };
   cloth.bumpScale=.0014;
   cloth.vertexColors=true;

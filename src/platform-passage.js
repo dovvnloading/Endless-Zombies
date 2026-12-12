@@ -38,10 +38,12 @@ function baggage(w,x,y,z,size,h,leather,tag){
     for(const end of [-1,1]){
       const z1=z+end*(d*.5+.015);
       const bx=x+side*.245*size;
-      w._box(bx,y+h*.688,z1,.065,.093,.018,a.brass);
-      w._box(bx,y+h*.622,z1+end*.011,.046,.035,.01,a.seal);
-      w._box(bx,y+h*.622,z1+end*.018,.018,.013,.008,a.worn);
-      w._box(cx,y+h*.56,z1,.048,.052,.012,a.oxide);
+      // These fittings live in the case's coordinate space, including when
+      // a bag rocks on its base. The floor's instance batch is world-space.
+      w._mesh(new THREE.BoxGeometry(.065,.093,.018),a.brass,bx,y+h*.688,z1);
+      w._mesh(new THREE.BoxGeometry(.046,.035,.01),a.seal,bx,y+h*.622,z1+end*.011);
+      w._mesh(new THREE.BoxGeometry(.018,.013,.008),a.brass,bx,y+h*.622,z1+end*.018);
+      w._mesh(new THREE.BoxGeometry(.048,.052,.012),a.brass,cx,y+h*.56,z1);
     }
   }
   const pz=z+(tag%2?-1:1)*(d*.5+.011);
@@ -88,11 +90,18 @@ function handcart(w,x,z,i,leathers){
 
 export function platformPassage(w){
   const a=w.receiving;
-  const cases=[0x96593d,0x585b4e,0x895c35].map(color=>{
-    const m=new THREE.MeshStandardMaterial({color,roughness:.63,map:a.cloth.map,bumpMap:a.cloth.map,bumpScale:.0024});
+  const cases=[0x784429,0x4a5142,0x76532f].map(color=>{
+    const m=new THREE.MeshStandardMaterial({color,roughness:.75,map:a.oxide.map,bumpMap:a.cloth.map,bumpScale:.005});
     m.onBeforeCompile=shader=>{
-      shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',
-        'diffuseColor.rgb*=.51+.74*texture2D(map,vMapUv).ggg;');
+      // The fold darkens around the rolled rim. Recover pale broken grain
+      // where the dyed surface has rubbed off on the exposed corners.
+      shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
+        vec2 lipDistance=min(vMapUv,1.-vMapUv);
+        float binding=1.-smoothstep(.16,.39,min(lipDistance.x,lipDistance.y));
+        vec3 scars=texture2D(map,vMapUv).rgb;
+        float rubbed=smoothstep(.09,.41,scars.g+scars.r*.33);
+        diffuseColor.rgb*=(.43+1.52*scars.r+.51*scars.g)*(1.-binding*.33);
+        diffuseColor.rgb+=vec3(.142,.092,.049)*rubbed*(.18+binding);`);
     };
     return m;
   });
@@ -129,7 +138,7 @@ export function platformPassage(w){
     const t=passageTime(route,'porter',reduced);
     for(let i=0;i<carts.length;i++){
       const c=carts[i];
-      c.visible=Math.abs(x-c.position.x)<32&&Math.abs(z-c.position.z)<32;
+      c.visible=route?.stage>=5&&Math.abs(x-c.position.x)<32&&Math.abs(z-c.position.z)<32;
       c.rotation.x=route?.passage?.index===i&&t>=0?-.092*swell(t,0,.07,.11,.23)
         -.118*swell(t,.39,.46,.52,.67)-.38*swell(t,1.49,1.61,1.93,2.08):0;
     }
@@ -141,7 +150,8 @@ export function platformPassage(w){
 export function conduitPassage(w){
   const a=w.receiving,marks=new Imprints(),lights=[];
   for(const s of [-1,1]){
-    const angle=-s*Math.PI/2+Math.PI/2;
+    // The inward normal points opposite the wall's Z offset.
+    const angle=s>0?Math.PI:0;
     const z=-30+s*1.43;
     for(const y of [.14,.27,.43])w._pipe([8.96,y,z-s*.068],[18.61,y,z-s*.068],.043,a.iron);
     for(let j=0;j<5;j++){
@@ -196,7 +206,7 @@ export function conduitPassage(w){
   for(const east of [false,true]){
     const feet=new Imprints();
     for(let i=0;i<8;i++)feet.ground(2,east?10.2+i*.97:17-i*.97,-30+(i%2?.12:-.12),
-      .341,.451,east?-Math.PI/2:Math.PI/2,0x0c100e,.96,.055);
+      .341,.451,east?-Math.PI/2:Math.PI/2,0x777666,.86,.055);
     const mesh=feet.build(w);
     mesh.userData.dynamic=true;
     footprints.push(mesh);

@@ -5,6 +5,10 @@ on:
       passages:
         type: boolean
         default: false
+      views:
+        description: Optional comma-separated passage camera names
+        type: string
+        required: false
       district:
         type: boolean
         default: false
@@ -16,8 +20,13 @@ on:
 permissions:
   contents: read
 jobs:
+  # Match pages.yml on this ref. A skipped review must not occupy the
+  # queue or displace a pending validation on an ordinary push.
   imprints:
     if: contains(github.event.head_commit.message, '[trace-atlas]')
+    concurrency:
+      group: pages-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
@@ -35,6 +44,9 @@ jobs:
           retention-days: 2
   routes:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[route-review]') || contains(github.event.head_commit.message, '[district-review]') || contains(github.event.head_commit.message, '[district-bake]') || contains(github.event.head_commit.message, '[passage-bake]') || contains(github.event.head_commit.message, '[play-check]') || contains(github.event.head_commit.message, '[passage-review]')
+    concurrency:
+      group: pages-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -44,6 +56,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
+      - name: Verify passage events and geometry in sequence
+        if: inputs.passages || inputs.views || contains(github.event.head_commit.message, '[passage-review]')
+        run: node --test --test-concurrency=1 tests/passage-*.test.js tests/signal-route.test.js
       - run: npm install --ignore-scripts --no-save --package-lock=false --no-audit --no-fund playwright-core@1.56.1
       - name: Bake expanded lighting and contact fields
         if: inputs.bake || contains(github.event.head_commit.message, '[district-bake]') || contains(github.event.head_commit.message, '[passage-bake]')
@@ -65,6 +80,7 @@ jobs:
         env:
           PASSAGES: ${{ inputs.passages || contains(github.event.head_commit.message, '[passage-review]') || contains(github.event.head_commit.message, '[passage-bake]') }}
           PLAY: ${{ contains(github.event.head_commit.message, '[play-check]') }}
+          PASSAGE_VIEWS: ${{ inputs.views }}
           DISTRICT: ${{ inputs.district || inputs.bake || contains(github.event.head_commit.message, '[district-review]') || contains(github.event.head_commit.message, '[district-bake]') || contains(github.event.head_commit.message, '[passage-bake]') }}
         run: |
           python3 -m http.server 8796 --bind 127.0.0.1 >"$RUNNER_TEMP/routes.log" 2>&1 &
@@ -72,7 +88,10 @@ jobs:
           trap 'kill "$server"' EXIT
           if [ "$PLAY" = true ]; then
             node scripts/render-routes.mjs --play
-          elif [ "$PASSAGES" = true ]; then
+          elif [ "$PASSAGES" = true ] || [ -n "$PASSAGE_VIEWS" ]; then
+            if [ "$GITHUB_EVENT_NAME" = push ]; then
+              export PASSAGE_VIEWS="$(git log -1 --format='%(trailers:key=Passage-views,valueonly)')"
+            fi
             node scripts/render-routes.mjs --passages
           elif [ "$DISTRICT" = true ]; then
             node scripts/render-routes.mjs --district

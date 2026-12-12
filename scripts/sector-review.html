@@ -87,7 +87,8 @@ try{
   const lamp=new THREE.SpotLight(0xdce8db),target=new THREE.Object3D();
   lamp.position.set(.09,-.06,.05);target.position.set(0,-.75,-25);
   camera.add(lamp,target);lamp.target=target;
-  let torch=true,power=false,current=0;
+  const first=new URLSearchParams(location.search).get('first');
+  let torch=true,power=false,current=Math.max(0,views.findIndex(([name])=>name===first));
   await ready;
   THREE.DefaultLoadingManager.onLoad=undefined;
   const buttons=[];

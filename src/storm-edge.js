@@ -37,18 +37,31 @@ function stormBank(w){
   storm.castShadow=false;storm.userData.dynamic=true;storm.renderOrder=-3;
   const firs=new Imprints();
   for(let j=0;j<57;j++){
-    const t=-.48+j*.048;
+    const t=-.48+j*.048+.023*Math.sin(3.76*j);
     const d=(j%2?30.39:33.36)+.91*Math.sin(j*1.9424);
-    const h=10.33+4.18*Math.cos(j*7.43)+3.71*Math.sin(j*1.386)+3.5;
+    const h=13.66+1.97*Math.cos(j*7.43)+2.26*Math.sin(j*1.386);
     const x=36+d*Math.sin(t),z=d*Math.cos(t);
     // Start the eastern stand outside the reachable rail line as well.
     if(x>52&&z<-16)continue;
-    const tint=j%2?0x081219:0x15272f;
-    firs.mark(j%7===3?12:6+j%2,x,h*.5+1,z,h*(.28+.142*Math.cos(j)),h,t+Math.PI,tint);
+    const tint=j%2?0x0e1b24:0x1a2a35;
+    const spread=(.396+.089*Math.cos(j*2.31))*(Math.sin(7.33*j)<0?-1:1);
+    const silhouette=j%7===3?12:Math.cos(j*1.71)<0?6:7;
+    firs.mark(silhouette,x,h*.5+1,z,h*spread,h,t+Math.PI,tint);
   }
   const boughs=transferMaterial(new THREE.MeshBasicMaterial({
     alphaMap:w.imprints,vertexColors:true,alphaTest:.36,side:THREE.DoubleSide,fog:false,
   }));
+  // Veil the lower trunks with the same lightning pulse as the sky. No
+  // vertex buffers to update, no transparent quads over the players.
+  const cutout=boughs.onBeforeCompile;
+  boughs.onBeforeCompile=shader=>{
+    cutout(shader);
+    shader.uniforms.gust=glow;
+    shader.vertexShader='uniform float gust;\n'+shader.vertexShader.replace('#include <color_vertex>',`
+      #include <color_vertex>
+      float groundMist=1.-smoothstep(4.,17.,position.y);
+      vColor.rgb+=vec3(.5,.76,1.)*mix(.001+.004*gust,.012+.037*gust,groundMist);`);
+  };
   const wood=firs.build(w,boughs);
   wood.renderOrder=0;
   // Preserve the fourth colour channel. The static merger only packs RGB.

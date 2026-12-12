@@ -180,16 +180,24 @@ export function plantControls(w){
   purgeJets(w);
   for(const s of operations)if(s.id!=='tag')control(w,s);
   const a=w.receiving,m=w.mat;
-  // Repeated yellow station numbers and the lit run of cable tie the side
-  // tunnel back to the original transmitter's inspection staging.
+  // Swaged sockets and curved wall returns on the old service handrails.
   for(let x=9.5;x<18.2;x+=1.85){
     for(const side of [-1,1]){
       w._box(x,1.54,-30+side*1.39,.12,3.08,.086,a.oxide);
-      w._box(x,1.26,-30+side*1.32,.12,.14,.08,a.ochre);
+      const rail=-30+side*1.26;
+      w._pipe([x,1.19,rail],[x,1.19,rail+side*.135],.026,a.cast);
+      w._pipe([x-.036,1.19,rail],[x+.036,1.19,rail],.044,a.oxide);
     }
     w._box(x,3.09,-30,.15,.14,2.84,a.iron);
   }
   for(const z of [-30.96,-30.76,-29.12])w._pipe([8.6,2.87,z],[18.8,2.87,z],.079,a.oxide);
-  for(const z of [-31.29,-28.71])w._box(13.6,1.19,z,9.6,.065,.074,a.ochre);
+  for(const side of [-1,1]){
+    const z=-30+side*1.26;
+    w._pipe([9.08,1.19,z],[18.18,1.19,z],.033,a.brass);
+    for(const [x,s] of [[9.08,-1],[18.18,1]]){
+      conduit(w,[[x,1.19,z],[x+.072*s,1.19,z+side*.021],[x+.098*s,1.19,z+side*.079],
+        [x+.098*s,1.19,z+side*.186]],.033,a.brass,7,8);
+    }
+  }
   w._sign('SENDEHALLE II','SHORTCUT  /  TRANSMITTER',18.79,3.57,-30,2.7,.59,Math.PI/2,{style:'wayfinding'});
 }

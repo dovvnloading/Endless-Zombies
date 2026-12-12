@@ -9,7 +9,8 @@ await mkdir(folder,{recursive:true});
 const browser=await chromium.launch({
   executablePath:execFileSync('which',['google-chrome'],{encoding:'utf8'}).trim(),
   args:['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader',
-    '--enable-webgl','--ignore-gpu-blocklist','--disable-dev-shm-usage','--disable-gpu-watchdog'],
+    '--enable-webgl','--ignore-gpu-blocklist','--disable-dev-shm-usage','--disable-gpu-watchdog',
+    '--renderer-process-limit=1','--num-raster-threads=1','--disable-background-networking'],
 });
 const failures=[];
 async function play(page){
@@ -56,7 +57,10 @@ try{
 
 async function inspect(page){
   const district=process.argv.includes('--district'),passages=process.argv.includes('--passages');
-  await page.goto('http://127.0.0.1:8796/scripts/sector-review.html?'+(passages?'passages':district?'district':'routes'));
+  const selected=passages?[...new Set((process.env.PASSAGE_VIEWS||'').split(',').map(v=>v.trim()).filter(Boolean))]:[];
+  const query=new URLSearchParams(passages?'passages':district?'district':'routes');
+  if(selected.length)query.set('first',selected[0]);
+  await page.goto('http://127.0.0.1:8796/scripts/sector-review.html?'+query);
   await page.getByRole('button',{name:'Render High preview'}).click();
   const status=page.locator('output');
   const results=[];
@@ -70,10 +74,12 @@ async function inspect(page){
     'Coaches','Signal','Tunnel','Court','Mast','Storm','ReturnGate']:
     ['Stores','Sacks','Window','Pier','Roof','Cable','Return','Outlet','Screen','Aisle','Signalman','Contact'];
   if(!views.length)throw Error('No review frames registered');
-  for(const name of views){
-    if(name!==views[0])await page.getByRole('button',{name,exact:true}).click();
+  for(const name of selected)if(!views.includes(name))throw Error('Unknown passage camera '+name);
+  const requested=selected.length?selected:views;
+  for(const name of requested){
+    if(name!==requested[0])await page.getByRole('button',{name,exact:true}).click();
     await page.waitForFunction(view=>document.body.dataset.error||document.querySelector('output').textContent.startsWith(view+' · '),name,
-      {timeout:name===views[0]?240000:60000});
+      {timeout:name===requested[0]?240000:60000});
     const note=await status.innerText();
     if(!note.startsWith(name+' · '))throw Error(note);
     results.push(note);console.log(note);
