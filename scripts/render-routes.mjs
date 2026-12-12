@@ -60,16 +60,22 @@ async function inspect(page){
   await page.getByRole('button',{name:'Render High preview'}).click();
   const status=page.locator('output');
   const results=[];
-  if(passages)await page.locator('nav button[data-view]').first().waitFor({timeout:240000});
+  if(passages){
+    await page.waitForFunction(()=>document.querySelector('nav button[data-view]')||document.body.dataset.error,
+      undefined,{timeout:240000});
+    const problem=await page.locator('body').getAttribute('data-error');
+    if(problem)throw Error(problem);
+  }
   const views=passages?await page.locator('nav button[data-view]').allTextContents():district?['Lock','Relay','Intake','Steam','Crossing','Theatre','Office','Beds','Isolation','Platform',
     'Coaches','Signal','Tunnel','Court','Mast','Storm','ReturnGate']:
     ['Stores','Sacks','Window','Pier','Roof','Cable','Return','Outlet','Screen','Aisle','Signalman','Contact'];
   if(!views.length)throw Error('No review frames registered');
   for(const name of views){
     if(name!==views[0])await page.getByRole('button',{name,exact:true}).click();
-    await page.waitForFunction(view=>document.querySelector('output').textContent.startsWith(view+' · '),name,
+    await page.waitForFunction(view=>document.body.dataset.error||document.querySelector('output').textContent.startsWith(view+' · '),name,
       {timeout:name===views[0]?240000:60000});
     const note=await status.innerText();
+    if(!note.startsWith(name+' · '))throw Error(note);
     results.push(note);console.log(note);
     const nav=await page.getByRole('navigation').boundingBox();
     await page.screenshot({path:folder+'/'+name+'.jpg',quality:92,

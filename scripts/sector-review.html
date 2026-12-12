@@ -67,6 +67,9 @@ try{
     import('../vendor/three.module.js'),import('../src/renderer.js'),import('../src/world.js'),
     import('../src/simulation.js'),import('../src/actors.js'),
   ]);
+  window.addEventListener('error',event=>{
+    label.textContent=document.body.dataset.error=event.message;
+  });
   const engine=new RenderEngine(document.querySelector('canvas'),{quality:'high',brightness:1.1});
   const {camera,renderer,scene}=engine;
   renderer.debug.onShaderError=(gl,program,vs,fs)=>{
@@ -145,5 +148,5 @@ try{
   const light=button('Torch',()=>torch=!torch), supply=button('Power',()=>power=!power);
   window.onresize=()=>{engine.resize();draw();};
   draw();
-}catch(error){label.textContent=error.message;throw error;}
+}catch(error){label.textContent=document.body.dataset.error=error.message;throw error;}
 </script></html>

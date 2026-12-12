@@ -21,9 +21,9 @@ export function bedLinen(w){
       vec2 linenUv=vMapUv;
       vec3 cotton=texture2D(map,vMapUv*vec2(1.17,1.46)).rgb;
       float wash=smoothstep(.018,.43,cotton.g);
-      float patch=texture2D(map,vMapUv*2.83+.06).g;
-      diffuseColor.rgb*=vec3(.52+.29*wash+.31*patch);
-      diffuseColor.rgb*=mix(vec3(.63,.49,.39),vec3(1.),smoothstep(.0,.26,cotton.g+patch*.27));
+      float weave=texture2D(map,vMapUv*2.83+.06).g;
+      diffuseColor.rgb*=vec3(.52+.29*wash+.31*weave);
+      diffuseColor.rgb*=mix(vec3(.63,.49,.39),vec3(1.),smoothstep(.0,.26,cotton.g+weave*.27));
       float edge=abs(linenUv.y-.5);
       float stripes=1.-smoothstep(.001,.003+fwidth(edge),min(abs(edge-.449),abs(edge-.459)));
       diffuseColor.rgb*=mix(vec3(1.),vec3(.38,.56,.56),stripes);
